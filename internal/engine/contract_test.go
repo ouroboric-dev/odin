@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/routing"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -373,5 +374,81 @@ func TestParseRawDiffKeepsNamesAndModes(t *testing.T) {
 	}
 	if _, err := parseRawDiff([]byte("garbage\x00file\x00")); err == nil {
 		t.Error("a line that is not a raw header was read")
+	}
+}
+
+// The shipped index can lack a contract of the leaf: the leaf was private then, or is now, or was listed only after the index was made. A file
+// beside such a contract goes to a person, as it does when the index lists the contract.
+// serial: noOasdiff swaps the package variable contractDiffer.
+func TestAContractThatTheIndexLacksIsFoundByItsName(t *testing.T) {
+	noOasdiff(t)
+	const had = "api/openapi.yaml"
+	entry := routing.ContractEntry{ID: "contract:repos/app/" + had, Path: "repos/app/" + had, Owner: "repos/app", Readers: routing.Reached{Extracted: []string{"repos/web"}, Inferred: []string{}}}
+	for _, c := range []struct {
+		name           string
+		umbrella, leaf gungnir.Visibility // now
+		leftOut        int
+		listed         []routing.ContractEntry
+		has, writes    string // a file of the leaf at the last move, and what the run writes
+		stop           string // in the gate file; "" for a run that is done
+	}{
+		{"private now, and nobody was left out", "public", "private", 0, nil, had, "api/parts/pets.yaml", "folder of the contract"},
+		{"private then and now", "public", "private", 1, nil, had, "api/parts/pets.yaml", "folder of the contract"},
+		{"private then and public now", "public", "public", 1, nil, had, "api/parts/pets.yaml", "folder of the contract"},
+		{"in an umbrella that was public then", "private", "private", 1, nil, had, "api/parts/pets.yaml", "folder of the contract"},
+		{"listed after the index was made", "public", "public", 0, nil, had, "api/parts/pets.yaml", "folder of the contract"},
+		{"the contract itself", "public", "public", 0, nil, had, had, "the index does not list it"},
+		{"public then and private now", "public", "private", 0, []routing.ContractEntry{entry}, had, had, "[repos/web] read by extracted edges"},
+		{"a leaf with no contract", "public", "private", 1, nil, "api/README.md", "api/parts/pets.yaml", ""},
+		{"a file elsewhere", "public", "private", 1, nil, had, "pets.yaml", ""},
+		// What the index never reads for a contract holds none that ships.
+		{"a sample among the test data", "public", "public", 1, nil, "testdata/openapi.yaml", "testdata/pets.json", ""},
+		{"the contract of a package", "public", "public", 1, nil, "node_modules/kit/api/openapi.yaml", "node_modules/kit/api/pets.yaml", ""},
+		{"a copy that a build made", "public", "public", 1, nil, "web/dist/openapi.yaml", "web/dist/assets/pets.json", ""},
+		{"test data below a contract", "public", "public", 1, nil, had, "api/testdata/pets.json", "folder of the contract"},
+	} {
+		o := startOptions(t, setup{mode: "unattended", pack: packChecks, nodes: contractNodes,
+			script: scriptWritingRaw(map[string]string{c.writes: "type: object\\n"}), leafFiles: map[string]string{c.has: "openapi: 3.0.3\n"}})
+		u, err := schema.LoadUmbrella(o.Project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.Visibility = c.umbrella
+		leaf := u.Children["repos/app"]
+		leaf.Visibility = c.leaf
+		u.Children["repos/app"] = leaf
+		if err := u.Save(o.Project); err != nil {
+			t.Fatal(err)
+		}
+		imp := &routing.Impact{Schema: routing.ImpactSchema, Bound: "lower", Contracts: append([]routing.ContractEntry{}, c.listed...), Reach: map[string]routing.Reached{},
+			InferredEdges: []routing.Edge{}, LeftOut: c.leftOut}
+		if err := routing.WriteImpact(o.Project, imp); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"add", "umbrella.yaml", routing.ImpactFile}, {"commit", "-q", "-m", "an umbrella and its index"}} {
+			if _, err := git.Run(bg, o.Project, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := run.Start(bg, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { r.Close() })
+		out, err := Advance(bg, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.stop == "" {
+			if out.Status != run.StatusDone {
+				t.Errorf("%s: %+v; want the run done", c.name, out)
+			}
+			continue
+		}
+		if out.Status != run.StatusStopped || out.Gate != "contract-gate" {
+			t.Errorf("%s: %+v; want a stop at the pointer-contract gate", c.name, out)
+		} else if file := contractGateFile(t, r, "contract-gate-1.md"); !strings.Contains(file, c.stop) {
+			t.Errorf("%s: the gate file lacks %q:\n%s", c.name, c.stop, file)
+		}
 	}
 }

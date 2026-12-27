@@ -102,8 +102,8 @@ func realmRulesBody(r *run.Run, n schema.Node, who string) (string, error) {
 				continue
 			}
 			var in []bool
-			if u := r.Setup.Project.Umbrella; u != nil && u.Children[p].Kind == schema.ChildLeaf {
-				in = []bool{len(u.Children[p].Consumes) == 0}
+			if _, _, c, ok := r.Setup.UmbrellaOf(p); ok && c.Kind == schema.ChildLeaf {
+				in = []bool{len(c.Consumes) == 0}
 			} else {
 				in = []bool{false, true}
 			}

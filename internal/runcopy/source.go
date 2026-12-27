@@ -103,7 +103,7 @@ func (s *source) open(ctx context.Context, top *source, nested bool) (err error)
 		}
 		isProject := s.umbrella.Children[path].Kind == schema.ChildUmbrella
 		if isProject && !nested {
-			return fmt.Errorf("the project lists %s as a project of its own (kind: umbrella), and a run's copy does not hold the leaves of such a one: start the run in %s", path, filepath.Join(s.dir, path))
+			return listsProject(s.dir, path, "a run's copy does not hold the leaves of such a one")
 		}
 		if err := s.find(ctx, l); err != nil {
 			return fmt.Errorf("the %s %s: %w", called(isProject), l.path, err)
@@ -118,6 +118,25 @@ func (s *source) open(ctx context.Context, top *source, nested bool) (err error)
 		l.below = &source{project: &project{dir: filepath.Join(s.dir, path), own: l.gitDir, common: l.gitDir}, commit: l.pin, entry: l}
 		if err := l.below.open(ctx, top, nested); err != nil {
 			return fmt.Errorf("the project %s: %w", l.path, err)
+		}
+	}
+	return nil
+}
+
+func listsProject(dir, path, why string) error {
+	return fmt.Errorf("the project lists %s as a project of its own (kind: umbrella), and %s: start the run in %s", path, why, filepath.Join(dir, path))
+}
+
+// InPlace refuses the project in dir for a run that works in it and makes no copy, when it lists a project of its own: Make refuses it for
+// a run in a copy. An umbrella.yaml that can't be read is for the start of the run to refuse.
+func InPlace(dir string) error {
+	u, err := schema.LoadUmbrella(dir)
+	if err != nil {
+		return nil
+	}
+	for _, path := range u.Paths() {
+		if u.Children[path].Kind == schema.ChildUmbrella {
+			return listsProject(dir, path, "a run that works in the project itself cannot land in the leaves of such a one")
 		}
 	}
 	return nil

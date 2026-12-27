@@ -32,12 +32,12 @@ import (
 type Wait = run.PartWait
 
 // partRecords are the parts of p in the order in which they are built, nil for a plan of one repository.
-func partRecords(u *schema.Umbrella, p schema.Plan) []run.PartRecord {
+func partRecords(consumed consumer, p schema.Plan) []run.PartRecord {
 	if !severalRepositories(p) {
 		return nil
 	}
 	var out []run.PartRecord
-	for _, part := range orderParts(u, p.Parts) {
+	for _, part := range orderParts(consumed, p.Parts) {
 		out = append(out, run.PartRecord{Part: part})
 	}
 	return out
@@ -144,7 +144,7 @@ func standingOf(ctx context.Context, r *run.Run, part run.PartRecord, repository
 		st.wait = &Wait{Repository: repository, Do: what + " " + s.Command("run retry", tasks[0])}
 	}
 	for _, n := range part.Needs {
-		if n.Repository != repository || !waitsForMerge(r.Setup.Project.Umbrella, part.Repository, n) {
+		if n.Repository != repository || !waitsForMerge(r.Setup.Consumes, part.Repository, n) {
 			continue
 		}
 		st.merge = true
@@ -452,7 +452,7 @@ func builtOn(r *run.Run, repository string) []string {
 	for _, p := range r.State.Parts {
 		leaf := r.State.Leaves[p.Repository]
 		if leaf.Landed != "" && leaf.Landed != leaf.Base && slices.ContainsFunc(p.Needs, func(n schema.Need) bool {
-			return n.Repository == repository && !waitsForMerge(r.Setup.Project.Umbrella, p.Repository, n)
+			return n.Repository == repository && !waitsForMerge(r.Setup.Consumes, p.Repository, n)
 		}) {
 			out = append(out, p.Repository)
 		}

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -71,15 +72,20 @@ func (c *command) repoGuardrails(dir string) bool {
 	if g == nil {
 		g = &schema.Guardrails{}
 	}
-	out, err := git.Output(c.ctx, dir, "ls-files", "-z")
+	out, err := git.Output(c.ctx, dir, "ls-files", "-z", "--stage")
 	if err != nil {
 		shell.Tell(c.err, "%s: cannot list tracked files: %s\n", shown(dir), shown(err.Error()))
 		return false
 	}
-	var tracked []string
-	for _, p := range strings.Split(string(out), "\x00") {
-		if p != "" {
-			tracked = append(tracked, p)
+	var tracked, below []string // below are the repositories that this one lists: git tracks each as one entry
+	for _, rec := range strings.Split(string(out), "\x00") {
+		about, p, ok := strings.Cut(rec, "\t")
+		if !ok {
+			continue
+		}
+		tracked = append(tracked, p)
+		if strings.HasPrefix(about, "160000 ") {
+			below = append(below, p)
 		}
 	}
 	sound := true
@@ -97,6 +103,14 @@ func (c *command) repoGuardrails(dir string) bool {
 		}
 		shell.Tell(c.out, "%s\n", s)
 	}
+	warn := func(label, pattern string) {
+		for _, p := range below {
+			if reachesInto(pattern, p) {
+				shell.Tell(c.err, "%s: warning: %s guards nothing inside %s, which is a repository of its own: put the pattern in the guardrails.yaml of that repository, with the path from its top\n",
+					shown(dir), shown(label), shown(p))
+			}
+		}
+	}
 	glob := func(pattern string) func(string) bool {
 		return func(p string) bool { return schema.MatchGlob(pattern, p) }
 	}
@@ -105,12 +119,21 @@ func (c *command) repoGuardrails(dir string) bool {
 	}
 	for _, e := range g.Guarded {
 		line(e.Path, e.Why, glob(e.Path), true)
+		warn(e.Path, e.Path)
 	}
 	for _, e := range g.Suite {
 		line("suite "+e.Path, e.Tests, glob(e.Path), true)
+		warn("suite "+e.Path, e.Path)
 	}
 	for _, e := range guardrail.BuiltIn(guardrail.InLayers(tracked)) {
 		line(e.Pattern, e.Why, e.Matches, false)
 	}
 	return sound
+}
+
+// reachesInto reports whether pattern names something inside the repository at p: it goes on after segments that match p. One with a **
+// before that is for any folder, and is no sign that somebody meant p.
+func reachesInto(pattern, p string) bool {
+	segments, n := strings.Split(pattern, "/"), strings.Count(p, "/")+1
+	return len(segments) > n && !slices.Contains(segments[:n], "**") && schema.MatchGlob(strings.Join(segments[:n], "/"), p)
 }

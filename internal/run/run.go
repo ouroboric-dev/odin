@@ -151,6 +151,7 @@ type Setup struct {
 	Root        string               // the tree's root: the project, or an umbrella above it
 	ProjectPath string               // the project's path from the root
 	Project     tree.Node            // the project umbrella
+	below       []umbrella           // the umbrellas below it, a parent before its own
 	Repos       map[string]tree.Node // every repo the graph names, by path from the project; "." is the project
 	Create      []string             // leaves the project lacks, which Start creates from the realm's templates
 }
@@ -438,7 +439,7 @@ func (s *Setup) findProject(ctx context.Context, project string) error {
 		return fmt.Errorf("%s is a leaf; --project names a project umbrella", project)
 	}
 	s.Repos["."] = s.Project
-	return nil
+	return s.findBelow(ctx)
 }
 
 // olderRun is what a person does with a run that an older ygg started.
@@ -719,22 +720,6 @@ func (s *Setup) agentOptions() agents.Options {
 	return agents.Options{Privacy: s.Config.Privacy, Models: s.Models, Getenv: s.credentials.Getenv}
 }
 
-// projectPins returns the realm pins of the project's leaves, and the pin of its runtime realm.
-func (s *Setup) projectPins() []schema.Pin {
-	var pins []schema.Pin
-	if u := s.Project.Umbrella; u != nil {
-		for _, p := range u.Pins() {
-			if u.Children[p.Where].Kind == schema.ChildLeaf {
-				pins = append(pins, p)
-			}
-		}
-		if p, ok := u.RuntimePin(); ok {
-			pins = append(pins, p)
-		}
-	}
-	return pins
-}
-
 // checkGraphPin checks the graph the run was given against the project's graph pin, by name or by path,
 // name and version, before any realm is collected or anything is created. A project that pins no graph
 // is pinned by its first run when the graph was named in the store (byName); a graph given as a path is a
@@ -830,6 +815,12 @@ func (s *Setup) collectRealms(extra []schema.Pin) (*realm.Set, *realm.Realm, err
 			break
 		}
 	}
+	for _, u := range s.below {
+		if p, ok := u.node.Umbrella.RuntimePin(); ok && set.Realms[p.Realm].Pack.Leaf != nil {
+			return nil, nil, fmt.Errorf("the runtime realm of %s would be %s %s, which is a build realm (its pack.yaml names leaf): pin a realm whose pack names provides under runtime in %s",
+				u.at, p.Realm, p.Version, filepath.Join(u.node.Dir, schema.UmbrellaFile))
+		}
+	}
 	if runtime != nil && runtime.Pack.Leaf != nil {
 		return nil, nil, fmt.Errorf("the project's runtime realm would be %s %s, which is a build realm (its pack.yaml names leaf): a runtime realm provides services and no leaf; pin a realm whose pack names provides",
 			runtime.Name, runtime.Version)
@@ -841,7 +832,7 @@ func (s *Setup) collectRealms(extra []schema.Pin) (*realm.Set, *realm.Realm, err
 // now, and says how it goes on. A run that runs no stage any more keeps its own.
 func (s *Setup) keptPins() ([]schema.Pin, error) {
 	pins := s.projectPins()
-	for i, p := range pins {
+	for i, p := range s.treePins() { // in the same order
 		dir, ok := s.recorded[p.Realm]
 		if !ok {
 			continue
@@ -861,7 +852,7 @@ func (s *Setup) keptPins() ([]schema.Pin, error) {
 			pins[i].Version = x.Version
 		} else if x.Version != p.Version {
 			return nil, fmt.Errorf("this run keeps %s %s, which it took from %s, and the project now pins %s for %s (%s). %s", p.Realm, x.Version, dir, p.Version, p.Where,
-				filepath.Join(s.Project.Dir, schema.UmbrellaFile), newRun{}.wayOut("Pin "+x.Version+" there again", ""))
+				filepath.Join(s.Project.Dir, p.file), newRun{}.wayOut("Pin "+x.Version+" there again", ""))
 		}
 	}
 	return pins, nil
@@ -910,19 +901,16 @@ func (r *Run) AddRealms(extra []schema.Pin) error {
 // the leaf pins none and the pack holds a recipe. Any other leaf with no pin is an error: every leaf of a
 // project pins its realm.
 func (s *Setup) RealmOf(repo string) (*realm.Realm, error) {
-	if u := s.Project.Umbrella; u != nil {
-		if c, ok := u.Children[repo]; ok && c.Realm != "" {
-			if r := s.Realms.Realms[c.Realm]; r != nil {
-				return r.ForLeaf(c.Consumes), nil
-			}
-			return nil, fmt.Errorf("the realm %s, which the leaf %s pins, is not loaded", c.Realm, repo)
+	_, _, c, listed := s.UmbrellaOf(repo)
+	if c.Realm != "" {
+		if r := s.Realms.Realms[c.Realm]; r != nil {
+			return r.ForLeaf(c.Consumes), nil
 		}
+		return nil, fmt.Errorf("the realm %s, which the leaf %s pins, is not loaded", c.Realm, repo)
 	}
 	if s.GraphPack.Pack.HoldsRecipe() {
-		if u := s.Project.Umbrella; u != nil {
-			if c, ok := u.Children[repo]; ok {
-				return s.GraphPack.ForLeaf(c.Consumes), nil
-			}
+		if listed {
+			return s.GraphPack.ForLeaf(c.Consumes), nil
 		}
 		return s.GraphPack, nil
 	}
@@ -936,10 +924,8 @@ func (s *Setup) NodeRealm(n schema.Node) (*realm.Realm, error) {
 		return s.RealmOf(n.Repo)
 	}
 	if r := s.Realms.Realms[n.Realm]; r != nil {
-		if u := s.Project.Umbrella; u != nil {
-			if c, ok := u.Children[n.Repo]; ok {
-				return r.ForLeaf(c.Consumes), nil
-			}
+		if _, _, c, ok := s.UmbrellaOf(n.Repo); ok {
+			return r.ForLeaf(c.Consumes), nil
 		}
 		return r, nil
 	}
@@ -976,7 +962,7 @@ func (s *Setup) addLeaf(ctx context.Context, repo string) error {
 	if _, ok := s.Repos[repo]; ok {
 		return nil
 	}
-	if u := s.Project.Umbrella; u == nil || u.Children[repo].Kind != schema.ChildLeaf {
+	if !s.lists(repo) {
 		return fmt.Errorf("%s is not a leaf of the project", repo)
 	}
 	nodes, err := tree.Resolve(ctx, s.Root, filepath.Join(s.ProjectPath, repo))
@@ -1207,7 +1193,7 @@ func (s *Setup) initAhead(st *State) bool {
 
 // recipeOf says what the realm of the leaf at layer offers its tasks.
 func (s *Setup) recipeOf(layer string) (plan.Recipe, error) {
-	if u := s.Project.Umbrella; u == nil || u.Children[layer].Kind != schema.ChildLeaf {
+	if !s.lists(layer) {
 		return plan.Recipe{}, fmt.Errorf("the project has no leaf %s", layer)
 	}
 	r, err := s.RealmOf(layer)

@@ -51,6 +51,12 @@ func withOasdiff(t *testing.T, d routing.Differ) {
 // stands after the approval of p-T001's contract gate, which a contract that is new in its move always needs.
 func studioRun(t *testing.T, d routing.Differ, second string, extra ...string) *run.Run {
 	t.Helper()
+	return studioRunWith(t, d, 0, []string{"web"}, second, extra...)
+}
+
+// studioRunWith is studioRun with an index that left leftOut repositories out and knows readers of the contract.
+func studioRunWith(t *testing.T, d routing.Differ, leftOut int, readers []string, second string, extra ...string) *run.Run {
+	t.Helper()
 	withOasdiff(t, d)
 	second2 := "        - write: { path: api.openapi.yaml, content: " + quote(second) + " }\n"
 	for _, f := range extra {
@@ -69,8 +75,8 @@ func studioRun(t *testing.T, d routing.Differ, second string, extra ...string) *
 		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}})
 	imp := &routing.Impact{Schema: routing.ImpactSchema, Bound: "lower", Contracts: []routing.ContractEntry{
 		{ID: "contract:repos/api/api.openapi.yaml", Path: "repos/api/api.openapi.yaml", Owner: "repos/api",
-			Readers: routing.Reached{Extracted: []string{"web"}, Inferred: []string{}}}},
-		Reach: map[string]routing.Reached{}, InferredEdges: []routing.Edge{}}
+			Readers: routing.Reached{Extracted: readers, Inferred: []string{}}}},
+		Reach: map[string]routing.Reached{}, InferredEdges: []routing.Edge{}, LeftOut: leftOut}
 	if err := routing.WriteImpact(r.Project, imp); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +184,40 @@ func TestAContractChangeOutsideTheTasksContractTextStillStops(t *testing.T) {
 		}
 		if r.State.Features[1].Status == schema.TaskBlocked || r.State.Features[1].Status == schema.TaskDone {
 			t.Errorf("%s: the second task is %s before a person decided", c.name, r.State.Features[1].Status)
+		}
+	}
+}
+
+// A public index that left repositories out does not know who reads a contract. That alone does not stop a change that the approved spec holds,
+// since a person approved it there. Every other change stops.
+// serial: withOasdiff swaps the package variable contractDiffer.
+func TestAChangeWithReadersThatTheIndexDoesNotNameIsAskedOfTheSpec(t *testing.T) {
+	notBreaking := fakeOasdiff{delta: routing.Delta{Changed: true}}
+	for _, c := range []struct {
+		name   string
+		d      routing.Differ
+		second string
+		extra  []string
+		want   string // in the gate file
+		done   bool
+	}{
+		{"in the spec", notBreaking, studioContract + studioGalleries, nil, "- In the approved spec: yes: the contract text of task p-T002", true},
+		{"a change that adds no operation", notBreaking, studioContract + "# A note.\n", nil, "- In the approved spec: no: the move adds no operation", false},
+		{"a third operation", notBreaking, studioContract + studioGalleries + studioThird, nil, "- In the approved spec: no: repos/api/api.openapi.yaml: the move adds DELETE", false},
+		{"a breaking change", fakeOasdiff{delta: routing.Delta{Changed: true, Breaking: true}}, studioContract + studioGalleries, nil, "- In the approved spec: no: repos/api/api.openapi.yaml: oasdiff reports", false},
+		{"no oasdiff on the host", nil, studioContract + studioGalleries, nil, "- In the approved spec: no: no oasdiff on the host", false},
+		{"a YAML file beside the contract", notBreaking, studioContract + studioGalleries, []string{"schemas.yaml"}, "repos/api/schemas.yaml: a YAML or JSON file under the folder", false},
+	} {
+		r := studioRunWith(t, c.d, 2, []string{}, c.second, c.extra...)
+		out, err := Advance(bg, r)
+		if err != nil || (out.Status == run.StatusDone) != c.done || !c.done && out.Gate != "p-t002-contract-gate" {
+			t.Fatalf("%s: Advance() = %+v, %v; want it done: %v", c.name, out, err, c.done)
+		}
+		file := contractGateFile(t, r, "p-t002-contract-gate-1.md")
+		for _, want := range []string{"- Verdict: escalate", c.want} {
+			if !strings.Contains(file, want) {
+				t.Errorf("%s: the gate file lacks %q:\n%s", c.name, want, file)
+			}
 		}
 	}
 }

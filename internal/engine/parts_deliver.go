@@ -32,7 +32,7 @@ func deliverParts(ctx context.Context, r *run.Run) error {
 	if p == nil {
 		return nil
 	}
-	parts := orderParts(r.Setup.Project.Umbrella, p.Parts)
+	parts := orderParts(r.Setup.Consumes, p.Parts)
 	ready := slices.DeleteFunc(slices.Clone(parts[:len(parts)-1]), func(part schema.Part) bool {
 		over, givenUp := partOver(r.State.Features, part.Repository)
 		return !over || givenUp && neededBy(parts, part.Repository)

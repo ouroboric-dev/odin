@@ -30,6 +30,7 @@ type ContractEntry struct {
 	Owner   string  `json:"owner"`
 	SHA256  string  `json:"sha256"`
 	Readers Reached `json:"readers"` // leaves, other than the owner, that a change to the contract reaches
+	ByName  bool    `json:"-"`       // no entry of the index: a file of the leaf that is named like a contract, for the folder rule alone
 }
 
 // Impact is the impact index: what a change to a leaf, a contract or a package reaches. It is a lower
@@ -42,7 +43,8 @@ type Impact struct {
 	Inferred      int                `json:"inferred"`
 	Contracts     []ContractEntry    `json:"contracts"`
 	Reach         map[string]Reached `json:"reach"`
-	InferredEdges []Edge             `json:"inferred_edges"` // every guess, listed apart from the facts
+	InferredEdges []Edge             `json:"inferred_edges"`     // every guess, listed apart from the facts
+	LeftOut       int                `json:"left_out,omitempty"` // how many repositories a public index leaves out, unnamed: one may read any contract
 }
 
 // ImpactOf builds the index from a wiring. A change to X reaches every node that has an edge to X, and
@@ -51,6 +53,7 @@ func ImpactOf(res *Result) *Impact {
 	imp := &Impact{Schema: ImpactSchema, Bound: "lower", Edges: len(res.Edges), Contracts: []ContractEntry{},
 		Reach: map[string]Reached{}, InferredEdges: []Edge{}}
 	imp.Extracted, imp.Inferred = Counts(res.Edges)
+	imp.LeftOut = res.LeftOut
 	back := map[string][]Edge{} // node: the edges that point at it
 	nodes := map[string]bool{}
 	for _, e := range res.Edges {
@@ -134,10 +137,10 @@ func (i *Impact) Reaches(node string) Reached {
 	return Reached{Extracted: []string{}, Inferred: []string{}}
 }
 
-// Contract returns the contract in the file at path (from the project root).
+// Contract returns the contract that the index lists in the file at path (from the project root).
 func (i *Impact) Contract(path string) (ContractEntry, bool) {
 	for _, c := range i.Contracts {
-		if c.Path == path {
+		if c.Path == path && !c.ByName {
 			return c, true
 		}
 	}
@@ -282,6 +285,9 @@ func ParseImpact(b []byte) (*Impact, error) {
 	}
 	if i.Edges != i.Extracted+i.Inferred || i.Inferred != len(i.InferredEdges) {
 		return nil, fmt.Errorf("impact index: edges %d, extracted %d, inferred %d, listed guesses %d do not add up", i.Edges, i.Extracted, i.Inferred, len(i.InferredEdges))
+	}
+	if i.LeftOut < 0 {
+		return nil, fmt.Errorf("impact index: left_out is %d", i.LeftOut)
 	}
 	for _, e := range i.InferredEdges {
 		if e.Tag != Inferred {

@@ -73,14 +73,16 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	if m := s.Sandbox.Models; m != nil && strings.EqualFold(m.Name, gateway.Host) {
 		return fmt.Errorf("the model server of the model list is named %s, the name of the gateway: give it another", m.Name)
 	}
-	leaves := sortedUnique(slices.Concat(s.projectLeaves(), s.Create))
-	svcs, err := services.For(s.Project.Umbrella, leaves, setupLoader{s})
-	var unmet *services.Unmet // a need that init is still to meet: the sandbox's own check sees its service
-	if err != nil && !errors.As(err, &unmet) {
-		return err
-	}
-	if err := noGatewayName(svcs); err != nil {
-		return err
+	byUmbrella := s.byUmbrella(sortedUnique(slices.Concat(s.projectLeaves(), s.Create)))
+	for _, u := range s.umbrellas() { // each alone: two of them may have different services of one name
+		svcs, err := services.For(u.node.Umbrella, byUmbrella[u.at], setupLoader{s, u})
+		var unmet *services.Unmet // a need that init is still to meet: the sandbox's own check sees its service
+		if err != nil && !errors.As(err, &unmet) {
+			return u.names(err)
+		}
+		if err := noGatewayName(svcs); err != nil {
+			return u.names(err)
+		}
 	}
 	has, err := s.gateways.HasImage(ctx, s.Sandbox.Engine, s.Sandbox.Config)
 	if err != nil {

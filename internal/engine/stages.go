@@ -64,7 +64,7 @@ func runTasks(ctx context.Context, r *run.Run, n schema.Node) error {
 		if err != nil {
 			return &nodeFailure{fmt.Errorf("the plan can't be read: %w", err)}
 		}
-		s.Parts = partRecords(r.Setup.Project.Umbrella, p)
+		s.Parts = partRecords(r.Setup.Consumes, p)
 	}
 	for _, f := range fs {
 		s.Features = append(s.Features, schema.FeatureRecord{Feature: f, Status: schema.TaskTodo})
@@ -188,14 +188,8 @@ func checkLeavesNeeds(r *run.Run, spec *schema.Leaves) error {
 // in the leaves file the node points at, which init has not created yet. spec is that file, parsed: nil when
 // the node points at none.
 func planLeaves(r *run.Run, n schema.Node) (leaves []string, spec *schema.Leaves, refusal string, err error) {
-	leaves = []string{} // never nil: no leaf at all is a list a layer is checked against, not no check
-	if u := r.Setup.Project.Umbrella; u != nil {
-		for _, p := range u.Paths() {
-			if u.Children[p].Kind == schema.ChildLeaf {
-				leaves = append(leaves, p)
-			}
-		}
-	}
+	// Never nil: no leaf at all is a list a layer is checked against, not no check.
+	leaves = append([]string{}, r.Setup.ProjectLeaves()...)
 	if n.Leaves != "" {
 		// The leaves file is the one Odin wrote from the spec's typed leaves when it published the spec (spec-docs),
 		// read back as data Odin wrote, not as anything an agent wrote.

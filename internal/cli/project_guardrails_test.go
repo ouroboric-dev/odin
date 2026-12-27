@@ -99,3 +99,36 @@ func TestProjectGuardrailsMissingFolderWritesNothing(t *testing.T) {
 		t.Fatalf("code %d, out %q, err %q", code, out, errs)
 	}
 }
+
+// A list guards the files of its own repository. A pattern for a path inside a repository that the project lists looks as if it guarded
+// that path, also when it matches the pointer, so the command says that it does not.
+func TestAPatternInsideAListedRepositoryGuardsNothingThere(t *testing.T) {
+	t.Parallel()
+	st := newSyncTree(t, "shop")
+	root := st.project
+	writeGuardFile(t, filepath.Join(root, "guardrails.yaml"), "version: 1\nguarded:\n"+
+		"  - path: \"repos/shop/**\"\n    why: the shop\n"+
+		"  - path: \"repos/*/umbrella.yaml\"\n    why: the pins\n"+
+		"  - path: \"repos/shop\"\n    why: the pointer\n"+
+		"  - path: \"repos/**\"\n    why: all pointers\n"+
+		"  - path: \"docs/shop/*.md\"\n    why: pages\n"+
+		"suite:\n  - path: \"repos/shop/a_test.go\"\n    tests: ^TestX$\n")
+	writeGuardFile(t, filepath.Join(root, "docs/shop/one.md"), "x")
+	sg(t, root, "add", ".")
+	code, out, errs := runGuardrails(t, "--project", root)
+	says := func(pattern string) string {
+		return root + ": warning: " + pattern + " guards nothing inside repos/shop, which is a repository of its own: put the pattern in the guardrails.yaml of that repository, with the path from its top\n"
+	}
+	if want := says("repos/shop/**") + says("repos/*/umbrella.yaml") + says("suite repos/shop/a_test.go"); errs != want {
+		t.Errorf("err\n%s\nwant\n%s", errs, want)
+	}
+	if code != 1 || !strings.Contains(out, root+"\trepos/shop/**\t1 files\tthe shop\n") {
+		t.Errorf("code %d, out\n%s; a pattern that matches the pointer is counted as before", code, out)
+	}
+
+	// The warning alone fails nothing.
+	writeGuardFile(t, filepath.Join(root, "guardrails.yaml"), "version: 1\nguarded:\n  - path: \"repos/shop/**\"\n    why: the shop\n")
+	if code, _, errs := runGuardrails(t, "--project", root); code != 0 || errs != says("repos/shop/**") {
+		t.Errorf("code %d, err %q", code, errs)
+	}
+}

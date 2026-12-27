@@ -97,7 +97,7 @@ func (c *command) trackerConfig(project, folder, path string) (*backlog.Config, 
 	return backlog.Resolve(c.ctx, project, path, c.env(), loadFactory, c.trackerToken(path))
 }
 
-// privateProject says whether the umbrella of project or any of its children is private. An umbrella that cannot be read counts as private.
+// privateProject says whether a repository of project's tree is private. An umbrella that cannot be read counts as private.
 func privateProject(project string) bool {
 	u, err := schema.LoadUmbrella(project)
 	if err != nil {
@@ -106,8 +106,8 @@ func privateProject(project string) bool {
 	if u.Visibility == gungnir.VisibilityPrivate {
 		return true
 	}
-	for _, ch := range u.Children {
-		if ch.Visibility == gungnir.VisibilityPrivate {
+	for path, ch := range u.Children {
+		if ch.Visibility == gungnir.VisibilityPrivate || ch.Kind == schema.ChildUmbrella && privateProject(filepath.Join(project, path)) {
 			return true
 		}
 	}

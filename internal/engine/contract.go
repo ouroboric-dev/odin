@@ -91,6 +91,21 @@ func contractJudgement(ctx context.Context, r *run.Run, gateNode schema.Node) (r
 				Reason: fmt.Sprintf("the shipped %s can't be read (%v), so the move can't be judged", routing.ImpactFile, err)}, move, nil, nil
 		}
 	}
+	if imp.Schema != "" {
+		// The index lacks a leaf that a public umbrella left out (routing.Wiring), or that was listed after the index was made. What the entry says
+		// now does not tell, so the leaf itself does: each file with the name of a contract that the index does not list has its folder watched, but
+		// for one in a folder that the index does not read.
+		files, err := l.Output(ctx, "ls-tree", "-r", "-z", "--name-only", from)
+		if err != nil {
+			return routing.Judgement{}, "", nil, err
+		}
+		for _, f := range strings.Split(string(files), "\x00") {
+			at := path.Join(child, f)
+			if _, listed := imp.Contract(at); !listed && routing.IsContractName(f) && !routing.Skipped(f) {
+				imp.Contracts = append(imp.Contracts, routing.ContractEntry{Path: at, Owner: child, ByName: true})
+			}
+		}
+	}
 	raw, err := l.Output(ctx, "diff", "-z", "--raw", "--no-renames", from, to)
 	if err != nil {
 		return routing.Judgement{}, "", nil, err
@@ -162,7 +177,8 @@ const (
 // the approved spec (spec §3.4, §7.1)? It is when the gate is in a task and that task's contract text holds
 // every operation the move adds, the move removes none and oasdiff reports no breaking change
 // (routing.InApprovedSpec). Only then does the gate table open the gate by itself; the section and the ledger
-// line say which operations, and of which task. An escalation is never asked: no contract text opens it.
+// line say which operations, and of which task. An escalation is asked for one reason alone, that the index left repositories out
+// and so names no reader (Unnamed): the approved spec holds the addition, whoever reads it. A change that adds nothing stays an escalation. No contract text opens another.
 func contractFacts(ctx context.Context, r *run.Run, n schema.Node, attempt int) (gate.Facts, string, error) {
 	j, move, changes, err := contractJudgement(ctx, r, n)
 	if err != nil {
@@ -170,9 +186,12 @@ func contractFacts(ctx context.Context, r *run.Run, n schema.Node, attempt int) 
 	}
 	facts := gate.Facts{NoContractChange: j.Verdict == routing.Pass, Escalate: j.Verdict == routing.Escalate}
 	result, inSpec := j.Reason, ""
-	if j.Verdict == routing.Fail {
+	if j.Verdict == routing.Fail || j.Unnamed {
 		task, held := inApprovedSpec(ctx, r, n, changes)
-		facts.ContractInSpec = held.OK
+		if j.Unnamed && held.OK && len(held.Added) == 0 {
+			held = routing.SpecHolds{Why: "the move adds no operation, so no person approved one, and nobody is known to read the contract"}
+		}
+		facts.ContractInSpec, facts.Escalate = held.OK, facts.Escalate && !held.OK
 		if held.OK {
 			// An operation's path is a key of an agent's file: it reads as one line of bounded length.
 			ops := make([]string, len(held.Added))

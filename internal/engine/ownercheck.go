@@ -98,7 +98,7 @@ func newRepositories(r *run.Run, node string) ([]string, error) {
 	}
 	var lacks []string
 	for _, p := range spec.Leaves.Paths() {
-		if _, ok := r.Setup.Project.Umbrella.Children[p]; !ok {
+		if _, _, _, ok := r.Setup.UmbrellaOf(p); !ok {
 			lacks = append(lacks, p)
 		}
 	}
@@ -162,7 +162,7 @@ func specCheck(r *run.Run, n schema.Node) error {
 			return &nodeFailure{errors.New(r.Setup.NoNewRepository(namesNew(lacks)))}
 		}
 		reasons = append(reasons, fmt.Sprintf("%s, and %s: use the project's own (%s), or return the spec blocked with the reason why a new one is needed",
-			namesNew(lacks), noNewRepository, strings.Join(r.Setup.Project.Umbrella.Paths(), ", ")))
+			namesNew(lacks), noNewRepository, strings.Join(r.Setup.ProjectLeaves(), ", ")))
 	}
 	if len(missing) > 0 {
 		reasons = append(reasons, uncitedRefusal(missing))

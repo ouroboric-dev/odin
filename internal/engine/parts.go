@@ -41,17 +41,16 @@ func repositoriesOf(p schema.Plan) []string {
 
 // waitsForMerge reports whether need n of the part of repository is met by the merge of the other part. The landed commit
 // is enough when repository is built on it, which is what consumes says in their umbrella, and nothing has to be live.
-func waitsForMerge(u *schema.Umbrella, repository string, n schema.Need) bool {
-	return n.Live != "" || !consumes(u, repository, n.Repository)
+func waitsForMerge(consumed consumer, repository string, n schema.Need) bool {
+	return n.Live != "" || !slices.Contains(consumed(repository), n.Repository)
 }
 
-func consumes(u *schema.Umbrella, repository, other string) bool {
-	return u != nil && slices.Contains(u.Children[repository].Consumes, other)
-}
+// consumer gives what a repository consumes, by its umbrella: run.Setup's Consumes.
+type consumer func(repository string) []string
 
 // orderParts is the order in which the parts are built: each after all that it needs. Of those that can come next, one that
 // waits for no merge, itself or through what it needs, comes first, and then the plan's own order decides.
-func orderParts(u *schema.Umbrella, parts []schema.Part) []schema.Part {
+func orderParts(consumed consumer, parts []schema.Part) []schema.Part {
 	placed, waiting := map[string]bool{}, map[string]bool{} // waiting: of the placed ones
 	var out []schema.Part
 	left := slices.Clone(parts)
@@ -61,7 +60,7 @@ func orderParts(u *schema.Umbrella, parts []schema.Part) []schema.Part {
 			if slices.ContainsFunc(p.Needs, func(n schema.Need) bool { return !placed[n.Repository] }) {
 				continue
 			}
-			w := slices.ContainsFunc(p.Needs, func(n schema.Need) bool { return waiting[n.Repository] || waitsForMerge(u, p.Repository, n) })
+			w := slices.ContainsFunc(p.Needs, func(n schema.Need) bool { return waiting[n.Repository] || waitsForMerge(consumed, p.Repository, n) })
 			if next < 0 || waits && !w {
 				next, waits = i, w
 			}
@@ -102,7 +101,7 @@ func inParts(ctx context.Context, r *run.Run, p schema.Plan, fs []schema.Feature
 	if len(stops) > 0 {
 		return nil, "", &nodeFailure{fmt.Errorf("%w\nThen go on with: %s", errors.Join(stops...), r.State.Command("run resume"))}
 	}
-	problems, err := needProblems(ctx, r.Setup.Project.Umbrella, p.Parts, pins)
+	problems, err := needProblems(ctx, r.Setup.Consumes, p.Parts, pins)
 	if err != nil {
 		return nil, "", &nodeFailure{err}
 	}
@@ -110,7 +109,7 @@ func inParts(ctx context.Context, r *run.Run, p schema.Plan, fs []schema.Feature
 		return nil, "the parts of the plan are not ready:\n- " + strings.Join(problems, "\n- "), nil
 	}
 	at := map[string]int{}
-	for i, part := range orderParts(r.Setup.Project.Umbrella, p.Parts) {
+	for i, part := range orderParts(r.Setup.Consumes, p.Parts) {
 		at[part.Repository] = i
 	}
 	fs = slices.Clone(fs)
@@ -143,14 +142,14 @@ func pinOfPart(ctx context.Context, r *run.Run, repository string) (runcopy.Pin,
 
 // needProblems is what the planner has to mend in the needs: one that waits for a merge and says nothing that would reach
 // the next part, and two repositories that are joined with no need between them, so that nothing gives their order.
-func needProblems(ctx context.Context, u *schema.Umbrella, parts []schema.Part, pins map[string]runcopy.Pin) ([]string, error) {
+func needProblems(ctx context.Context, consumed consumer, parts []schema.Part, pins map[string]runcopy.Pin) ([]string, error) {
 	var problems []string
 	needed := map[[2]string]bool{}
 	modules, requires := map[string]string{}, map[string][]string{} // by repository
 	for _, p := range parts {
 		for _, n := range p.Needs {
 			needed[[2]string{p.Repository, n.Repository}] = true
-			if waitsForMerge(u, p.Repository, n) && len(n.Files) == 0 && n.Live == "" {
+			if waitsForMerge(consumed, p.Repository, n) && len(n.Files) == 0 && n.Live == "" {
 				problems = append(problems, fmt.Sprintf("%q needs %q and waits for its merge, but nothing of it would reach that part: name the files that it reads there in files, or what has to be live in live",
 					p.Repository, n.Repository))
 			}
@@ -169,7 +168,7 @@ func needProblems(ctx context.Context, u *schema.Umbrella, parts []schema.Part, 
 			}
 			why := ""
 			switch {
-			case consumes(u, a, b):
+			case slices.Contains(consumed(a), b):
 				why = fmt.Sprintf("%q consumes %q", a, b)
 			case modules[b] != "" && slices.Contains(requires[a], modules[b]):
 				why = fmt.Sprintf("the go.mod of %q requires %q", a, b)
@@ -207,13 +206,12 @@ func partItem(n int) string { return strings.Repeat(" ", len(fmt.Sprintf("%d. ",
 // partsSection is the part of the gate file on the parts of p. What the planner wrote stays on one line, after words of
 // Odin's own, with no character that nobody sees or that turns the text. Each path is quoted.
 func partsSection(ctx context.Context, r *run.Run, p schema.Plan) (string, error) {
-	u := r.Setup.Project.Umbrella
 	if len(p.Parts) == 0 {
 		return "", errors.New("the plan changes several repositories and has no parts, so there is nothing to confirm")
 	}
 	var b strings.Builder
 	b.WriteString("## The parts, in their order\n\nEach part is one repository, and is merged on its own. Approving confirms this order, and answers each question here with yes.\n\n")
-	for i, part := range orderParts(u, p.Parts) {
+	for i, part := range orderParts(r.Setup.Consumes, p.Parts) {
 		pin, err := pinOfPart(ctx, r, part.Repository)
 		if err != nil {
 			return "", err
@@ -235,7 +233,7 @@ func partsSection(ctx context.Context, r *run.Run, p schema.Plan) (string, error
 			if len(n.Files) > 0 && fromPrivate(r, n.Repository, part.Repository) {
 				b.WriteString(partItem(i+1) + "**" + privateFiles(n.Repository, part.Repository) + "** " + mdsafe.Line(metrics.Clean(quoted(n.Files)+lookAtTheChange)) + "\n")
 			}
-			if !waitsForMerge(u, part.Repository, n) {
+			if !waitsForMerge(r.Setup.Consumes, part.Repository, n) {
 				item("", "The landed commit meets it: this part waits for no merge.")
 				continue
 			}

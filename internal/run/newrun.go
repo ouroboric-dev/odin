@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -97,15 +98,8 @@ func (n newRun) pins(ctx context.Context, s *State, project string) (*schema.Umb
 		}
 		return schema.LoadUmbrella(project)
 	}
-	at := func(dir, commit string) (*schema.Umbrella, error) {
-		data, err := git.ForeignOutput(ctx, dir, "cat-file", "blob", commit+":./"+schema.UmbrellaFile)
-		if err != nil {
-			return nil, err
-		}
-		return schema.ParseUmbrella(schema.UmbrellaFile+" of "+commit+" in "+dir, data)
-	}
-	now, err := at(project, from.Start) // the copy has that commit
-	was, where := now, filepath.Join(from.Project, schema.UmbrellaFile)
+	now, err := umbrellaAt(ctx, project, from.Start) // the copy has that commit
+	was, where, latest := now, filepath.Join(from.Project, schema.UmbrellaFile), ""
 	if err == nil && from.Branch != "" {
 		head := "HEAD"
 		for _, ref := range []string{"refs/remotes/origin/" + from.Branch, "refs/heads/" + from.Branch} {
@@ -116,15 +110,93 @@ func (n newRun) pins(ctx context.Context, s *State, project string) (*schema.Umb
 		if head == "HEAD" {
 			where += " at HEAD, since the branch " + from.Branch + " is not there any more"
 		}
-		now, err = at(from.Project, head)
+		now, err = umbrellaAt(ctx, from.Project, head)
+		latest = head
 	}
 	var own *schema.Umbrella
 	if err == nil {
 		own, err = schema.LoadUmbrella(project)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("what the project pins can't be read now (%s), so nobody can tell what guards a new run would have: %w. %s", where, err, n.wayOut("Put it back", ""))
+		return nil, n.unreadPins(where, err)
 	}
+	if err := n.samePins(s, "", where, was, now, own); err != nil {
+		return nil, err
+	}
+	if latest == "" { // --from: a new run would begin at the same commit
+		return now, nil
+	}
+	return now, n.pinsBelow(ctx, s, "", project, from.Project, from.Start, latest, was, now, own)
+}
+
+func (n newRun) unreadPins(where string, err error) error {
+	return fmt.Errorf("what the project pins can't be read now (%s), so nobody can tell what guards a new run would have: %w. %s", where, err, n.wayOut("Put it back", ""))
+}
+
+func umbrellaAt(ctx context.Context, dir, commit string) (*schema.Umbrella, error) {
+	data, err := git.ForeignOutput(ctx, dir, "cat-file", "blob", commit+":./"+schema.UmbrellaFile)
+	if err != nil {
+		return nil, err
+	}
+	return schema.ParseUmbrella(schema.UmbrellaFile+" of "+commit+" in "+dir, data)
+}
+
+// pinsBelow is pins for the umbrellas that the one at the path at lists, was at the start and now. The run has it in dir and the operator in
+// theirs. Each is compared at the commits that the one above pins: at start in dir, and at latest in theirs. One that came after the start
+// is compared once the run has it too, own, as the run has it.
+func (n newRun) pinsBelow(ctx context.Context, s *State, at, dir, theirs, start, latest string, was, now, own *schema.Umbrella) error {
+	for _, p := range now.Paths() {
+		start := start
+		if _, had := was.Children[p]; !had {
+			start = "HEAD"
+			if own.Children[p].Kind != schema.ChildUmbrella {
+				continue
+			}
+		} else if was.Children[p].Kind != schema.ChildUmbrella {
+			continue // samePins refused what is gone or of another kind
+		}
+		if now.Children[p].Kind != schema.ChildUmbrella {
+			continue
+		}
+		name, mine, other := path.Join(at, p), filepath.Join(dir, p), filepath.Join(theirs, p)
+		where := filepath.Join(other, schema.UmbrellaFile)
+		pinned := func(in, commit, repository string) (at string, u *schema.Umbrella, err error) {
+			out, err := git.ForeignOutput(ctx, in, "rev-parse", "--verify", "--quiet", commit+":./"+p)
+			if err != nil {
+				return "", nil, fmt.Errorf("%s does not pin %s at %.12s", in, p, commit)
+			}
+			at = strings.TrimSpace(string(out))
+			u, err = umbrellaAt(ctx, repository, at)
+			return at, u, err
+		}
+		if _, err := os.Lstat(filepath.Join(other, ".git")); errors.Is(err, fs.ErrNotExist) { // git would take the repository above it
+			return n.unreadPins(where, fmt.Errorf("%s is not checked out there. Run: %s", name, shell.Line("git", "-C", theirs, "submodule", "update", "--init", "--", p)))
+		}
+		began, before, err := pinned(dir, start, mine)
+		if err != nil {
+			return n.unreadPins(where, err)
+		}
+		goes, after, err := pinned(theirs, latest, other)
+		if err != nil {
+			return n.unreadPins(where, fmt.Errorf("%w. If the commit is not there yet, run: %s", err, shell.Line("git", "-C", other, "fetch")))
+		}
+		own, err := schema.LoadUmbrella(mine)
+		if err != nil {
+			return n.unreadPins(where, err)
+		}
+		if err := n.samePins(s, name, where, before, after, own); err != nil {
+			return err
+		}
+		if err := n.pinsBelow(ctx, s, name, mine, other, began, goes, before, after, own); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// samePins refuses what the umbrella at the path at pins now and did not pin at the start, was, in what guards, unless the run has it too, as
+// own. where is its file. The graph and the libraries of a run are those of the project itself, "".
+func (n newRun) samePins(s *State, at, where string, was, now, own *schema.Umbrella) error {
 	// A repository that came after the start is compared once the run has it too, as it has it.
 	since := *was
 	since.Children = maps.Clone(was.Children)
@@ -138,11 +210,13 @@ func (n newRun) pins(ctx context.Context, s *State, project string) (*schema.Umb
 		}
 	}
 	compared := func(u *schema.Umbrella) *schema.Umbrella {
-		if s.ProcessSHA256 == "" {
-			return u
-		}
 		c := *u
-		c.Libraries = nil // the graph that is made from them is compared
+		if s.ProcessSHA256 != "" || at != "" {
+			c.Libraries = nil // the graph that is made from them is compared
+		}
+		if at != "" {
+			c.Graph, c.GraphVersion = "", ""
+		}
 		return &c
 	}
 	d := differences("project", compared(&since), compared(now), false)
@@ -151,10 +225,14 @@ func (n newRun) pins(ctx context.Context, s *State, project string) (*schema.Umb
 		return !slices.ContainsFunc(notOwn, func(y difference) bool { return x.name == y.name })
 	})
 	if len(d) > 0 {
-		return nil, fmt.Errorf("what the project pins changed since the run started, in what guards: %s (%s). %s %s",
-			listSome(texts(d), 5), where, olderGuards, n.wayOut("Put it back there", ""))
+		said := listSome(texts(d), 5)
+		if at != "" {
+			said = at + ": " + said
+		}
+		return fmt.Errorf("what the project pins changed since the run started, in what guards: %s (%s). %s %s",
+			said, where, olderGuards, n.wayOut("Put it back there", ""))
 	}
-	return now, nil
+	return nil
 }
 
 // libraryGraph compares the library graph that the run began with, was, with the one that a new run would take from the pins of u: the

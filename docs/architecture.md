@@ -258,6 +258,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   is on disk (`realm.LoadOnDisk`), and the run says that a new run refuses it. A source that can't be read stops the run.
 - Reads the project's pins once (`newRun.pins`), for a run in a copy: `umbrella.yaml` in the last commit of the branch that the run started from, or in the commit of `--from` when that named no branch (`branch` and `start` of
   `copy.json`). All of the file counts but the versions and one more repository, and for a library graph the libraries. It is compared with that of the start, so a run that nobody updated never stops, and a pin that the run's own copy has too is none that differs. When the branch is gone, `HEAD` is read, and the refusal says so. A run in place reads its own pins at each open and refuses there.
+- Does the same for each umbrella below the project (`newRun.pinsBelow`): its `umbrella.yaml` at the commit that the umbrella above pins, in the run's copy for the start and in the operator's
+  checkout for now. A refusal names the umbrella and its file. A graph or a library that such an umbrella pins does not count, since a run takes both from the project. A commit that the operator's checkout lacks stops the run, with the fetch to give.
 - Makes a library graph again to compare it (`newRun.libraryGraph`), with the config, the `--set` values and the `--library` folders of the run (`set`, `local_libraries` in `run.json`) and those pins. A library that the config
   does not name, or that lacks the commit of the run, and a graph that can't be made, stop the run.
 - Ends each refusal with the way back: `git checkout --detach` at the commit that `run.json` has, for a realm that is the top of its repository; `git restore --source <commit> -- .` for one that is a folder in
@@ -437,6 +439,19 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   that only reads it (`status`, `report`, `doctor`, the tracker, the bridge's spend, the UI review page and the run
   view) uses `run.LoadStateToRead`, which reads the fields it knows and names the others in `State.Unknown`;
   `ygg doctor` reports such a run as a WARN.
+- Judges a leaf by the umbrella that lists it (change changes-across-repositories, R18). A project may list projects of its own, as a
+  company lists its products. `Setup.UmbrellaOf` finds the umbrella of a repository, which a run names by its path from the project. The leaf's realm, what it
+  consumes, its services and its runtime realm are what that umbrella says, and never those of the one above. A part of a plan
+  may need any other part, also one of another umbrella. The merge meets such a need, since `consumes` holds inside one umbrella. One version of a realm serves
+  the whole tree: two are refused before a session, with the file of each pin. An umbrella that is not checked out is refused with
+  the command that checks it out, since nobody can say what it lists (`findBelow`). A repository that the tree lists at two paths is refused
+  too, with both: else the path that a plan names would choose what judges it (`listedOnce`). Two entries are one repository when an
+  address of the one, in `.gitmodules` or as the origin of its git folder, is that of the other (`tree.Address`). Scheme, password, letter case,
+  `.git` and a slash at the end tell nothing. Two ports of one scheme tell two repositories apart, and so do two queries, and two ssh users where the path is from the
+  user's home. A host that only the machine's ssh or git settings rename is not seen. The refusal gives the two paths and no address, which can hold a password.
+  Two branches of one repository as two submodules are refused as well: a run has one branch, `ygg/<run-id>`, in a repository, and both would land on it. `ygg run`
+  still refuses a project whose umbrella lists another, also with `--disposable-clone` and under `ygg bridge` (`runcopy.InPlace`),
+  until a landing there is built.
 - Loads the project's runtime realm (change gallery-runtime, spec §9.4): a realm with no leaf that names
   services and the needs they provide (`provides`), pinned once per project as `runtime` and
   `runtime_version` in `umbrella.yaml`. The spec stage names it under `runtime` in `docs/leaves.yaml`, and
@@ -1385,6 +1400,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   read with a bound of 8 MiB, as a regular file and not a link, and it is written atomically (a temporary
   file, synced, then renamed), so a failed write leaves the old index whole. Each build writes
   `routing_index_built`.
+  The indexes of a public umbrella add no name of anything private: they leave out each private repository, each project below that is private or cannot be
+  read, and every edge to one. `left_out` in the impact index and the ledger line say how many, with no name.
+  The `go.mod` or `package.json` of a public leaf can name a private one all the same: everybody reads that already, and an index does not take it out.
+  In such an umbrella the first pointer move after the update of `ygg` that brought this makes smaller indexes, and it can stop once at each of two places. The shrink
+  guard stops when fewer than half of the rows are left: approve it when what is gone is private. The bench fails the node when its questions ask for a private
+  repository: take these out of `.ygg/routing-bench.yaml` and commit that before the run. If the node failed already, do it in the project that the run works in, and resume.
 - Guards the generated files with the shrink guard: a pointer move is refused, at the hard approval point
   `shrink-guard`, when a generated file keeps fewer than half of the rows of its last version. It counts the rows of the tree that is committed.
 - Reads each name under `generated:` as the literal path of one file. The move builds the tree of its commit in an index of
@@ -1399,7 +1420,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Judges a pointer move that changes a contract (the `pointer-contract` gate). It compares the commit the
   project points at with the leaf's `main`, against the impact index of the last shipped version. A change is
   judged by `extracted` edges or by `oasdiff`. A guess alone never passes: the verdict is `escalate`, and a
-  person decides in every mode. A shipped index that is over 8 MiB or cannot be read also gives `escalate`,
+  person decides in every mode. So does a change of a contract that nobody is known to read, when the index left repositories out: one of
+  them may read it. A contract that the index lacks is found by its name in the leaf, at the commit the project points at, and its folder is watched too, but not when it is in a folder
+  that the index does not read (`testdata`, `vendor`, `node_modules`, `dist`, `.factory`). The folders of every other such file stay watched with all below them, their `testdata` too:
+  the leaf was private when the index was made, or is now, or was listed later. A shipped index that is over 8 MiB or cannot be read also gives `escalate`,
   and so does a move that changes too many contract files. The commit it judged is recorded in `run.json`,
   and the pointer move refuses any other commit. The ledger line is `pointer_contract_checked`.
 - Decides whether a contract change that a leaf reads (the verdict `fail`) is in the approved spec (spec §3.4,
@@ -1410,7 +1434,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   no, and the gate stops as before: a file or a text that is not OpenAPI, a contract that is new or deleted in
   the move, a symlink, a host with no `oasdiff`, an `oasdiff` that fails. Paths are compared as they are
   written, methods in small letters only, and a path item that is a reference is not read. The verdict
-  `escalate` is never asked: no contract text opens it. The fields of an operation are not compared here; the
+  `escalate` is asked only when its one reason is that the index left repositories out: the approved spec holds the addition, whoever reads the contract. It must add an operation: a change that adds none stays with a person. No contract text opens another escalation. The fields of an operation are not compared here; the
   spec-compliance reviewer and the leaf's `contract` check do that.
 - Bumps a dependency with `ygg project deps bump <package> <version> --canary <leaf> [--rollout <leaf>]...`. It
   refuses a leaf whose manifest or lock file has uncommitted changes, so that git is the way back. The
