@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -15,11 +16,16 @@ import (
 )
 
 // This file says what goes from a private repository to a public one: the names in the documents that the run publishes, and the
-// contract that a session reads. Nothing is refused. A project with nothing private gets no word of it.
+// contract that a session reads. Nothing is refused, and nothing here fails a run: what cannot be read is said to be unknown. A project with
+// nothing private gets no word of it.
 
-// privateNames are the names of the project's private repositories, nil when it publishes nothing that everybody reads, or has none.
+// privateNames are the names of the project's private repositories, nil when it publishes nothing that everybody reads, or has none. Of a project
+// that is not public it reads no file.
 func privateNames(ctx context.Context, r *run.Run) (*private.Names, error) {
-	names, err := private.Of(ctx, r.Project)
+	if u := r.Setup.Project.Umbrella; u == nil || u.Visibility != gungnir.VisibilityPublic {
+		return nil, nil
+	}
+	names, err := private.Of(ctx, r.Project, r.Operator)
 	if err != nil {
 		return nil, err
 	}
@@ -69,19 +75,25 @@ func sentences(all []naming) (out []string) {
 	return out
 }
 
+// cannotTell is the sentence on what why keeps Odin from telling.
+func cannotTell(what string, why error) string {
+	return metrics.Clean(fmt.Sprintf("Odin can't tell whether %s: %v.", what, why))
+}
+
 // keepPrivate keeps in the run what the documents name that publish node n just committed, for its status and its report. The ledger
 // line ev says that they do, and names nothing, since the evidence of a run has that line whole.
-func keepPrivate(ctx context.Context, r *run.Run, n schema.Node, docs []document, ev *gungnir.Event) error {
+func keepPrivate(ctx context.Context, r *run.Run, n schema.Node, docs []document, ev *gungnir.Event) {
 	names, err := privateNames(ctx, r)
 	if err != nil {
-		return &nodeFailure{err}
+		keepSaid(r, n.ID, []string{cannotTell("the documents of "+n.From+" name a private repository", err)})
+		ev.Note += "; Odin can't tell whether they name a private repository"
+		return
 	}
 	all, _ := namings(names, docs)
 	keepSaid(r, n.ID, sentences(all))
 	if len(all) > 0 {
 		ev.Note += fmt.Sprintf("; %d of them name a private repository", len(all))
 	}
-	return nil
 }
 
 // keepSaid makes said the sentences that the run keeps of node id.
@@ -100,22 +112,33 @@ func keepSaid(r *run.Run, id string, said []string) {
 // the plan needs of another, which the gate file has with that part.
 type gatePrivate struct {
 	documents, contracts, files []string
+	unsure                      []string // what Odin could not tell
 	listed                      []string // the private repositories that the documents name and the project's own files show
 	open, committed             bool     // of the documents that name another: some are not committed yet, and some are
 	where                       string   // that is committed in
 }
 
-// read are the sentences on what a session reads.
-func (p gatePrivate) read() []string { return slices.Concat(p.files, p.contracts) }
+// kept are the sentences that the run keeps of a gate that passed with no person: the publication keeps what its documents name.
+func (p gatePrivate) kept() []string { return slices.Concat(p.files, p.contracts, p.unsure) }
+
+// note is what the ledger has of a gate that passed with no person, whose file is file. The retrospective's session, the run page and the
+// evidence of a run read the ledger, so it names nothing.
+func (p gatePrivate) note(file string) string {
+	n := len(p.documents) + len(p.kept())
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d line(s) on what goes from a private repository to a public one, in %s", n, filepath.ToSlash(file))
+}
 
 // privateAtGate is that of the gate n at the run's position. The plan gate has every document so far, and what the sessions of the plan's
 // tasks read. Any other gate has the documents that it decides on, when one names a repository
 // that no document before it named: who decides there is the last who can still have it taken out. A name that the project's own files show is
 // apart, since it is no news to who reads the project.
-func privateAtGate(ctx context.Context, r *run.Run, n schema.Node) (out gatePrivate, err error) {
+func privateAtGate(ctx context.Context, r *run.Run, n schema.Node) (out gatePrivate) {
 	if n.Gate == gungnir.GatePlan {
 		if err := privateReads(r, &out); err != nil {
-			return out, err
+			out.unsure = append(out.unsure, cannotTell("a session that writes a public repository reads files of a private one", err))
 		}
 	}
 	nodes := r.Nodes()[:r.State.Position]
@@ -128,15 +151,17 @@ func privateAtGate(ctx context.Context, r *run.Run, n schema.Node) (out gatePriv
 		}
 	}
 	if len(from) == 0 {
-		return out, nil
+		return out
 	}
 	names, err := privateNames(ctx, r)
-	if err != nil || names == nil {
-		return out, err
+	if err != nil {
+		out.unsure = append(out.unsure, cannotTell("the documents of this run name a private repository", err))
+	}
+	if names == nil {
+		return out
 	}
 	since := sinceLastGate(r)
 	var shown []naming
-	var unsure []string
 	if out.where = "the run's copy"; r.Operator == "" {
 		out.where = "this project"
 	}
@@ -147,7 +172,7 @@ func privateAtGate(ctx context.Context, r *run.Run, n schema.Node) (out gatePriv
 		}
 		docs, _, err := publication(r, p)
 		if err != nil {
-			unsure = append(unsure, metrics.Clean(fmt.Sprintf("Odin can't tell whether the documents of %s name a private repository: %v.", p.From, err)))
+			out.unsure = append(out.unsure, cannotTell("the documents of "+p.From+" name a private repository", err))
 			continue
 		}
 		all, listed := namings(names, docs)
@@ -174,13 +199,16 @@ func privateAtGate(ctx context.Context, r *run.Run, n schema.Node) (out gatePriv
 		}
 	}
 	slices.Sort(out.listed)
-	out.documents = append(sentences(shown), unsure...)
-	return out, nil
+	out.documents = sentences(shown)
+	return out
 }
 
 // privateReads puts into out which session of the plan's tasks writes a public repository and reads files of a private one: those that its
-// part needs, and the contract that is its input api_contract.
+// part needs, and the contract that is its input api_contract. A project with no public repository has no such session.
 func privateReads(r *run.Run, out *gatePrivate) error {
+	if !slices.ContainsFunc(r.Setup.ProjectLeaves(), func(leaf string) bool { return r.Setup.VisibilityOf(leaf) == gungnir.VisibilityPublic }) {
+		return nil
+	}
 	plan, err := planSoFar(r)
 	if err != nil || plan == nil {
 		return err
@@ -188,7 +216,7 @@ func privateReads(r *run.Run, out *gatePrivate) error {
 	for _, part := range plan.Parts {
 		for _, n := range part.Needs {
 			if severalRepositories(*plan) && len(n.Files) > 0 && fromPrivate(r, n.Repository, part.Repository) {
-				out.files = append(out.files, metrics.Clean(privateFiles(n.Repository, part.Repository)+" "+quoted(n.Files)))
+				out.files = append(out.files, metrics.Clean(privateFiles(n.Repository, part.Repository)+" "+quoted(n.Files)+lookAtTheChange))
 			}
 		}
 	}
@@ -225,7 +253,7 @@ func privateReads(r *run.Run, out *gatePrivate) error {
 		if err != nil {
 			return err
 		}
-		out.contracts = append(out.contracts, metrics.Clean(privateFiles(owners[0], t.Layer)+" "+quoted([]string{owner.Pack.Leaf.Contract})))
+		out.contracts = append(out.contracts, metrics.Clean(privateFiles(owners[0], t.Layer)+" "+quoted([]string{owner.Pack.Leaf.Contract})+lookAtTheChange))
 	}
 	return nil
 }
@@ -250,21 +278,25 @@ func privateFiles(from, to string) string {
 	return fmt.Sprintf("%q is private and %q is public: the session that writes %q reads these files of %q:", from, to, to, from)
 }
 
+// lookAtTheChange ends that line. Odin cannot tell what a session took over, and the change itself is where most of it can be.
+const lookAtTheChange = ". What it reads can end up in the code, the tests and the documents that it writes: look at the change for it before you push."
+
 // section is evidence, the text of the gate file so far, and what the file has no word of yet.
 func (p gatePrivate) section(evidence string) string {
-	if len(p.documents)+len(p.contracts)+len(p.listed) == 0 {
+	lines := slices.Concat(p.documents, p.unsure, p.contracts)
+	if len(lines)+len(p.listed) == 0 {
 		return evidence
 	}
 	var b strings.Builder
 	if b.WriteString(evidence); evidence != "" {
 		b.WriteString("\n")
 	}
-	if len(p.documents)+len(p.contracts) == 0 {
+	if len(lines) == 0 {
 		b.WriteString(mdsafe.Line(private.Listed("The documents of this run name", p.listed)) + "\n")
 		return b.String()
 	}
 	b.WriteString("## From a private repository to a public one\n\n")
-	for _, s := range slices.Concat(p.documents, p.contracts) {
+	for _, s := range lines {
 		b.WriteString("- " + mdsafe.Line(s) + "\n")
 	}
 	if len(p.listed) > 0 {
@@ -277,10 +309,10 @@ func (p gatePrivate) section(evidence string) string {
 	}
 	b.WriteString("\nOdin refuses none of this. ")
 	if p.open {
-		b.WriteString("To have the names taken out of the documents, reject with that as the reason. ")
+		b.WriteString("To have the names taken out of the documents, reject with that as the reason, and write no private name in it. ")
 	}
 	if len(p.contracts) > 0 {
-		b.WriteString("What a session reads can end up in what it writes: reject with the reason if it must not. ")
+		b.WriteString("If a session must not read such files, reject with that as the reason, and write no private name in it. ")
 	}
 	b.WriteString("To go on as it is, approve.\n")
 	return b.String()

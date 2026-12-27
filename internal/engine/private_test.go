@@ -39,6 +39,13 @@ func makePublic(t *testing.T, dir string, public ...string) {
 	}
 }
 
+// publicRun is makePublic for the project of r, which has loaded it already.
+func publicRun(t *testing.T, r *run.Run, public ...string) {
+	t.Helper()
+	makePublic(t, r.Project, public...)
+	r.Setup.Project.Umbrella.Visibility = gungnir.VisibilityPublic
+}
+
 // changeWithGates are the nodes of a change, with a gate before each publication and the plan gate at the end.
 var changeWithGates = strings.NewReplacer("  - { id: proposal-docs,", "  - { id: proposal-gate, kind: gate, gate: spec }\n  - { id: proposal-docs,",
 	"  - { id: spec-docs,", "  - { id: spec-gate, kind: gate, gate: spec }\n  - { id: spec-docs,").Replace(changeNodes) + planGate
@@ -91,7 +98,7 @@ func TestAGateSaysWhichDocumentsNameAPrivateRepository(t *testing.T) {
 	t.Parallel()
 	r := start(t, "step-by-step", "", changeWithGates, tillScript)
 	startedOn(r)
-	makePublic(t, r.Project)
+	publicRun(t, r)
 	withShop(t, r.Project)
 	const (
 		quiet   = "documents of this run also name "
@@ -104,7 +111,7 @@ func TestAGateSaysWhichDocumentsNameAPrivateRepository(t *testing.T) {
 		listed := `The documents of this run also name "products/shop", "repos/app". This repository lists them already.` + "\n"
 		switch gate {
 		case "proposal-gate":
-			if !strings.Contains(text, privateHeading+"\n\n"+first+"- "+listed) || !strings.Contains(text, "reject with that as the reason") || strings.Contains(text, history) || !strings.Contains(text, "To go on as it is, approve.") {
+			if !strings.Contains(text, privateHeading+"\n\n"+first+"- "+listed) || !strings.Contains(text, "reject with that as the reason, and write no private name in it") || strings.Contains(text, history) || !strings.Contains(text, "To go on as it is, approve.") {
 				t.Errorf("%s says\n%s", gate, text)
 			}
 		case "spec-gate":
@@ -132,7 +139,7 @@ func TestANameThatTheProjectListsGetsAQuietLine(t *testing.T) {
 	t.Parallel()
 	r := start(t, "unattended", "", changeWithGates, changeScript)
 	startedOn(r)
-	makePublic(t, r.Project)
+	publicRun(t, r)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
 	}
@@ -156,7 +163,7 @@ func TestARejectionLeavesTheEarlierCommitInTheBranch(t *testing.T) {
 	i := strings.Index(changeScript, "  plan:\n")
 	r := start(t, "step-by-step", "", changeNodes+planGate, changeScript[:i]+again)
 	startedOn(r)
-	makePublic(t, r.Project)
+	publicRun(t, r)
 	withShop(t, r.Project)
 	advanceTo(t, r, "plan-gate")
 	if text := saidAt(t, r, "plan-gate"); !strings.Contains(text, till) {
@@ -176,13 +183,13 @@ func TestARejectionLeavesTheEarlierCommitInTheBranch(t *testing.T) {
 	}
 }
 
-// With no person at the gates the ledger has the line, and the run keeps it for its status and its report. The line of the publication
-// names nothing: the evidence of a run has it whole.
+// With no person at the gates the run keeps what the documents name for its status. No line of the ledger names it: a session and the
+// evidence of a run have these whole.
 func TestARunThatNobodyWatchesKeepsWhatItsDocumentsName(t *testing.T) {
 	t.Parallel()
 	r := start(t, "unattended", "", changeWithGates, tillScript)
 	startedOn(r)
-	makePublic(t, r.Project)
+	publicRun(t, r)
 	withShop(t, r.Project)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -192,7 +199,11 @@ func TestARunThatNobodyWatchesKeepsWhatItsDocumentsName(t *testing.T) {
 	for _, e := range eventsNamed(t, r, gungnir.EventGateAutoPassed) {
 		noted[e.Node] = e.Note
 	}
-	if !strings.Contains(noted["proposal-gate"], names) || noted["spec-gate"] != "" || !strings.Contains(noted["plan-gate"], names) {
+	// The retrospective's session and the run page have the ledger, so its line gives the number and the file.
+	line := func(gate string) string {
+		return "1 line(s) on what goes from a private repository to a public one, in gates/" + gate + "-1.md"
+	}
+	if noted["proposal-gate"] != line("proposal-gate") || noted["spec-gate"] != "" || noted["plan-gate"] != line("plan-gate") {
 		t.Errorf("the notes of the gates are %q", noted)
 	}
 	if said := r.State.Private["proposal-docs"]; len(r.State.Private) != 1 || len(said) != 1 || !strings.Contains(said[0], names) || strings.Contains(said[0], "repos/app") {
@@ -208,13 +219,15 @@ func TestARunThatNobodyWatchesKeepsWhatItsDocumentsName(t *testing.T) {
 // Nobody hears of it when the project is private, or when nothing in it is.
 func TestAProjectWithNothingToTellGetsNoWordOfIt(t *testing.T) {
 	t.Parallel()
-	for name, change := range map[string]func(string){
-		"a private project": func(string) {},
-		"all public":        func(dir string) { makePublic(t, dir, "repos/app") },
+	for name, change := range map[string]func(*run.Run){
+		"a private project": func(*run.Run) {},
+		"all public":        func(r *run.Run) { publicRun(t, r, "repos/app") },
+		// Nothing is read for this in a private project, so a file that cannot be read stops no run there.
+		"a private project whose .gitmodules cannot be read": func(r *run.Run) { breakModules(t, r.Project) },
 	} {
 		r := start(t, "unattended", "", changeWithGates, changeScript)
 		startedOn(r)
-		change(r.Project)
+		change(r)
 		if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 			t.Fatalf("%s: Advance() = %+v, %v", name, out, err)
 		}
@@ -248,17 +261,17 @@ func TestARunThatNobodyWatchesKeepsWhichPrivateFilesAPartReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	said, err := privateAtGate(bg, r, r.Nodes()[r.State.Position])
-	want := []string{fmt.Sprintf(`%q is private and %q is public: the session that writes %q reads these files of %q: "openapi.yaml"`, api, web, web, api)}
-	if err != nil || !slices.Equal(said.read(), want) || said.section("so far\n") != "so far\n" {
-		t.Errorf("privateAtGate() = %+v, %v, want the files %q, which the section leaves to the part", said, err, want)
+	said := privateAtGate(bg, r, r.Nodes()[r.State.Position])
+	want := []string{fmt.Sprintf(`%q is private and %q is public: the session that writes %q reads these files of %q: "openapi.yaml"`, api, web, web, api) + lookAtTheChange}
+	if !slices.Equal(said.kept(), want) || said.section("so far\n") != "so far\n" {
+		t.Errorf("privateAtGate() = %+v, want the files %q, which the section leaves to the part", said, want)
 	}
 }
 
 // The contract of a private repository that the session of a public one gets is said at the plan gate, as files that a part needs are.
 func TestTheGateSaysThatAPrivateContractReachesAPublicRepository(t *testing.T) {
 	t.Parallel()
-	const line = `"repos/api" is private and "repos/web" is public: the session that writes "repos/web" reads these files of "repos/api": "openapi.yaml"`
+	const line = `"repos/api" is private and "repos/web" is public: the session that writes "repos/web" reads these files of "repos/api": "openapi.yaml". What it reads can end up in the code, the tests and the documents that it writes: look at the change for it before you push.`
 	for name, c := range map[string]struct {
 		public []string
 		nodes  string
@@ -281,6 +294,40 @@ func TestTheGateSaysThatAPrivateContractReachesAPublicRepository(t *testing.T) {
 			if kept := slices.ContainsFunc(r.State.Private["plan-gate"], func(s string) bool { return strings.HasPrefix(s, line) }); kept != (c.want && mode == "unattended") {
 				t.Errorf("%s, %s: the run keeps %q", name, mode, r.State.Private)
 			}
+		}
+	}
+}
+
+// breakModules leaves a .gitmodules in dir that git cannot read, in no commit.
+func breakModules(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, ".gitmodules"), []byte("[submodule \"repos/app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// In a public project the names may be impossible to read. The run says that it cannot tell, and goes on.
+func TestNamesThatCannotBeReadStopNoRun(t *testing.T) {
+	t.Parallel()
+	r := start(t, "unattended", "", changeWithGates, changeScript)
+	startedOn(r)
+	publicRun(t, r)
+	breakModules(t, r.Project)
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	const unknown = "Odin can't tell whether the documents of "
+	for _, gate := range []string{"proposal-gate", "spec-gate", "plan-gate"} {
+		if text := saidAt(t, r, gate); !strings.Contains(text, unknown+"this run name a private repository: ") || !strings.Contains(text, ".gitmodules") {
+			t.Errorf("%s says\n%s", gate, text)
+		}
+		if said := r.State.Private[gate]; len(said) != 1 || !strings.HasPrefix(said[0], unknown) {
+			t.Errorf("the run keeps %q of %s", said, gate)
+		}
+	}
+	for _, e := range eventsNamed(t, r, gungnir.EventDocsPublished) {
+		if !strings.HasSuffix(e.Note, "; Odin can't tell whether they name a private repository") {
+			t.Errorf("docs_published of %s says %q", e.Node, e.Note)
 		}
 	}
 }

@@ -227,9 +227,15 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   The plan gate also says which session of a public repository gets the `api_contract` of a private one, in the words that it has for `merged_files`, also when the project lists both.
   A name is the path from the project, `owner/name`, the name in the address, or the name of the submodule, as a whole word. A bare name does not count when it is an everyday word
   such as `api` (`everyday`) or a public repository has it too. An umbrella that cannot be read counts as private.
-  `run.json` keeps the sentences (`private`): of a document from its publication on, and of what a session reads where a gate passed with no person, whose ledger line `gate_auto_passed` has all of them.
-  `ygg view status` prints them. The report, the line `docs_published` and the evidence of `--redact` have the number alone, since these can be passed on.
-  `ygg run report --commit`, the lines of a delivery and `ygg run push` say it of the report and of `spec.md`, which a person puts into a public repository.
+  A name with a dot, such as `.github` or `acme.dev`, counts only so too: a folder and a site have such names. The names of the project's folder and of its address can stand before
+  a path, as in `/work/company/repos/api`. Not found is a name that is written in another way: in parts, with other signs or a line break in it, short for the whole one, or in a picture.
+  What a session writes in a public leaf is not searched. The line on what it reads says so, and that a person has to look at the change before the push.
+  `run.json` keeps the sentences (`private`): of a document from its publication on, and of what a session reads where a gate passed with no person.
+  `ygg view status` prints them. The report, the ledger lines `docs_published` and `gate_auto_passed`, and the evidence of `--redact` have the number alone, the second with the gate file:
+  a session of the retrospective reads the ledger, the run page shows it, and the others can be passed on.
+  None of this fails a run. Names that cannot be read, as with a broken `.gitmodules`, give a sentence that Odin can't tell. In a project that is not public no file is read for the names of
+  documents, and in one with no public leaf nothing is looked at.
+  `ygg run report`, the lines of a delivery and `ygg run push` say it of the report and of `spec.md`, which a person puts into a public repository.
   A project with nothing private gets no word of this anywhere.
 - Keeps what a run started with (`internal/run/kept.go`; change changes-across-repositories, T022): each realm, the skills that the graph names, as a
   session gets them, and a graph given as a folder, in `<run>/kept/`. A library graph is in `<run>/process/`. The run reads the copies from its
