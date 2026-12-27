@@ -308,7 +308,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   off, and pushes one commit to `refs/heads/ygg/<run-id>`, without force, tags or submodules. `TestOnlyPushUsesTheOperatorsSettings` fails when another function starts `git` itself.
   It pushes the commit by its id, so a branch that moves while git asks for a password changes nothing. `OpenPush` refuses before
   any push, with the run's lock held: it compares each `git_dir` of `delivery.json` with the one that Odin works out from `copy.json`, and reads the
-  ledgers of the run and of the project's runs in place for a session with no sandbox; a ledger that cannot be read counts as one. Each stretch of a ledger, from `run_started`, `run_resumed` or `config_changed` to the next, needs a `sandbox_up` of its own when it has a session, or a `run_failed` or a stop at `policy-violation` that says that the sandbox did not start (`run.SandboxNotStarted`). `Push.Do` then goes on whatever becomes of one repository. A
+  ledgers of the run and of the runs in place, in the project and in each project below, for a session with no sandbox; a ledger that cannot be read counts as one. Each stretch of a ledger, from `run_started`, `run_resumed` or `config_changed` to the next, needs a `sandbox_up` of its own when it has a session, or a `run_failed` or a stop at `policy-violation` that says that the sandbox did not start (`run.SandboxNotStarted`). `Push.Do` then goes on whatever becomes of one repository. A
   repository is pushed when its branch is still where the delivery put it. A `kept` leaf goes through a new bare repository in `<work>/push/`
   (`runcopy.PushFolder`), into which Odin's own git fetches the commit from the copy, to `Copy.LeafAddress`: the address in `.gitmodules` of the start commit, judged by `git.CheckURL`
   and with no password or token. Before that, the commit must be on the copy's `main` or be the `landed` of `run.json`, the copy's repository must hold no `objects/info/alternates`, no `commondir` and no symbolic link in `objects`, and the commit must come from the one where the run, or the leaf's part, started. The project waits while its branch has a submodule that the start commit lacks. Each push that arrived is written
@@ -349,7 +349,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the delivered commit; a ref behind that `main` is counted as if `main` did not have it, since a later commit may have removed its files.
   In a project below, a commit with which the run moved pointers is no work (`isMove`, `internal/runclean/moves.go`). It has one parent and
   changes nothing but pins of leaves that the copy has there, and the run's records name it: a `pointer_moved` line of the ledger has the
-  commit, or each new pin is the commit that `run.json` has as landed. Each commit is judged by itself, and every other one is work.
+  commit, or it is one move to the commit that `run.json` has as landed, with the message that `ygg` writes. Each commit is judged by itself,
+  and every other one is work. An annotated tag on such a commit has words of a person, and keeps the copy.
   A commit that is in none of these is held all the same when it was squash-merged (`internal/runclean/squash.go`): `git merge-tree
   --write-tree` of the operator's default branch (`runcopy.DefaultRefs`: the local branch and the one last fetched) and the commit
   ends clean and gives the very tree of that branch. When one of the two is an ancestor of the other, the newer alone is asked,
