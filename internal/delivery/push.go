@@ -119,8 +119,8 @@ func (u *Push) compare(ctx context.Context) error {
 	return nil
 }
 
-// sandboxed refuses the push when this run, or one in place that the project still has the records of, had a session with no sandbox:
-// such a run could write any folder of the operator, what ygg reads here too.
+// sandboxed refuses the push when this run, or one in place that the project, or a project that it lists, still has the records of, had a session
+// with no sandbox: such a run could write any folder of the operator, what ygg reads here too.
 func (u *Push) sandboxed(ctx context.Context) error {
 	why := ""
 	if open, err := hadNoSandbox(u.runDir, true); err != nil {
@@ -129,9 +129,13 @@ func (u *Push) sandboxed(ctx context.Context) error {
 		why = fmt.Sprintf("run %s had a session with no sandbox", u.state.ID)
 	}
 	if why == "" {
-		list, _, err := runcopy.RunsOf("", u.place.Project)
-		if err != nil {
-			return fmt.Errorf("ygg cannot tell which runs worked in place in the project: %w", err)
+		var list []runcopy.Run
+		for _, project := range u.projects() {
+			in, _, err := runcopy.RunsOf("", project)
+			if err != nil {
+				return fmt.Errorf("ygg cannot tell which runs worked in place in %s: %w", shell.Shown(project), err)
+			}
+			list = append(list, in...)
 		}
 		for _, r := range list {
 			if open, err := hadNoSandbox(r.Records(), false); err != nil {
@@ -163,6 +167,17 @@ func (u *Push) sandboxed(ctx context.Context) error {
 		lines = append(lines, "  "+line)
 	}
 	return errors.New(strings.Join(lines, "\n"))
+}
+
+// projects is the folders of the operator's project and of each one that it lists, at any depth.
+func (u *Push) projects() []string {
+	all := []string{u.place.Project}
+	for _, path := range slices.Sorted(maps.Keys(u.place.Copy.Leaves)) {
+		if u.place.Copy.Leaves[path].Kind == schema.ChildUmbrella {
+			all = append(all, filepath.Join(u.place.Project, path))
+		}
+	}
+	return all
 }
 
 // hadNoSandbox reports whether the run with the records in dir had a session with no sandbox. The config decides that there is one, and a
