@@ -28,15 +28,18 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"io/fs"
 	"math/big"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -56,12 +59,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 )
 
-var real, runImage, testImage, standIn, limits string
+var real, runImage, testImage, standIn, limits, cpuset string
 
 func refuse(why string) {
 	fmt.Fprintln(os.Stderr, "the test's podman wrapper: "+why)
@@ -89,13 +93,21 @@ func rewrite(line []byte, want string) []byte {
 			if json.Unmarshal(m[key], &a) != nil || len(a) == 0 {
 				refuse("no address to replace")
 			}
-			return []byte("{\"addresses\":[\"" + standIn + "\"]}\n")
+			return []byte("{\"addresses\":[\"" + or("address", standIn) + "\"]}\n")
 		case "begin", "end", "beat":
 		default:
 			refuse("a line that it does not know")
 		}
 	}
 	return line
+}
+
+// or gives what the test's file of this name beside the cpuset file says, and else is.
+func or(name, is string) string {
+	if b, err := os.ReadFile(filepath.Join(filepath.Dir(cpuset), name)); err == nil {
+		return strings.TrimSpace(string(b))
+	}
+	return is
 }
 
 // limited adds the test's compose file after the last one of a compose call.
@@ -134,7 +146,7 @@ func main() {
 		}
 		for i, a := range args {
 			if a == runImage {
-				args[i] = testImage
+				args[i] = or("swap", testImage)
 			}
 		}
 	}
@@ -153,7 +165,16 @@ func main() {
 	}
 	// Both are read and looked at before the engine is asked for anything.
 	token, addresses := read("token"), read("addresses")
-	cmd := exec.Command(real, append([]string{"run", "--cpus", "1"}, args[1:]...)...)
+	// Each start of a gateway is a line, for the check that counts them.
+	if f, err := os.OpenFile(filepath.Join(filepath.Dir(cpuset), "starts"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		fmt.Fprintln(f, "gateway")
+		f.Close()
+	}
+	first := []string{"run", "--cpus", "1"}
+	if b, err := os.ReadFile(cpuset); err == nil {
+		first = append(first, "--cpuset-cpus", strings.TrimSpace(string(b)))
+	}
+	cmd := exec.Command(real, append(first, args[1:]...)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	to, err := cmd.StdinPipe()
@@ -186,14 +207,42 @@ func main() {
 // stack is the toy realm's (testdata/toy-sandbox/pack.yaml): `ygg sandbox build --realm` builds its images.
 const stack = "docker.io/library/golang:1.26.7-bookworm@sha256:e8c859f5632dcfde7b32d2012b4351728f6437930887c2f6a91ea242459e5514"
 
-// serial: changes the process environment or folder.
-func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
+// named adds a name of what the test makes to the file that YGG_SMOKE_NAMES names: the script removes by these what an
+// interrupted test leaves.
+func named(kind, name string) {
+	f, err := os.OpenFile(os.Getenv("YGG_SMOKE_NAMES"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return // no script asks
+	}
+	defer f.Close()
+	fmt.Fprintln(f, kind, name)
+}
+
+// gatewayRig is what a real-engine check of the gateway needs: the stand-in, the test's build of the gateway's image,
+// the wrapper and ygg.
+type gatewayRig struct {
+	t                                          *testing.T
+	ctx                                        context.Context
+	socket, tree, dir, bin, ygg                string
+	token, mine, work, image, standIn, address string
+	base, link                                 string    // of the build of the gateway's image
+	ctl                                        string    // the folder that the stand-in reads its orders from
+	own                                        *sync.Map // the process ids of the ygg that the test started
+	podman                                     func(args ...string) string
+	try                                        func(args ...string) (string, error)
+}
+
+func newGatewayRig(t *testing.T, limit time.Duration) *gatewayRig {
+	t.Helper()
 	socket, tree := os.Getenv("YGG_SANDBOX_ENGINE"), os.Getenv("YGG_SANDBOX_TREE")
 	if socket == "" || tree == "" {
 		t.Skip("set YGG_SANDBOX_ENGINE and YGG_SANDBOX_TREE to run it")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer cancel()
+	// An interrupt ends what the test started, and the cleanups then remove what it made.
+	signalled, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	t.Cleanup(stop)
+	ctx, cancel := context.WithTimeout(signalled, limit)
+	t.Cleanup(cancel)
 	podmanPath, err := exec.LookPath("podman")
 	if err != nil {
 		t.Fatal(err)
@@ -224,6 +273,7 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	token, mine := "made-up-token-"+hex.EncodeToString(random[:12]), "oj-t015-"+hex.EncodeToString(random[12:])
+	named("prefix", mine) // every container and image that the test names begins with it
 	dir := t.TempDir()
 	write := func(path, body string, mode os.FileMode) string {
 		t.Helper()
@@ -301,9 +351,10 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 	if image == gleipnir.Image() {
 		t.Fatal("the image of the test build has the tag of a run's")
 	}
+	link := "LINK=-X main.portOverride=8443 -X main.authorityOverride=" + base64.StdEncoding.EncodeToString(certPEM)
 	podman("pull", "-q", base[1])
 	podman("build", "--pull=never", "--network=none", "--layers=false", "--memory", "1g", "--memory-swap", "1g", "--cpu-quota", "100000", "-t", image, "-f", containerfile,
-		"--build-arg", "BASE="+base[1], "--build-arg", "LINK=-X main.portOverride=8443 -X main.authorityOverride="+base64.StdEncoding.EncodeToString(certPEM), build)
+		"--build-arg", "BASE="+base[1], "--build-arg", link, build)
 	t.Cleanup(func() { _, _ = try("rmi", image) })
 
 	// The stand-in: Gleipnir's, with the steps of a session of this test beside its own. It is told the token's hash
@@ -319,12 +370,35 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 	write(filepath.Join(standIn, "standin.js"), script, 0o644)
 	write(filepath.Join(standIn, "cert.pem"), string(certPEM), 0o644)
 	write(filepath.Join(standIn, "key.pem"), string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})), 0o644)
+	const answering = "    if (!good) return json(401,"
+	if !strings.Contains(script, answering) {
+		t.Fatal("standin.js has no place for the orders")
+	}
+	const stepping = "const s = STEPS[name] || ['ok']"
+	if !strings.Contains(script, stepping) {
+		t.Fatal("standin.js has no steps to order")
+	}
+	// New orders for a session start its steps again, as for a try that follows.
+	script = strings.Replace(script, stepping, "const given = JSON.stringify((order && order.steps) || null);\n      if (ordered[name] !== given) { ordered[name] = given; at[name] = -1; }\n      const s = (order && order.steps) || STEPS[name] || ['ok']", 1)
+	script = strings.Replace(script, answering, ordersSource+answering, 1)
+	const sending = "if (!name.startsWith('pair-') || at[name] > 0) return answer();"
+	if !strings.Contains(script, sending) {
+		t.Fatal("standin.js has no place for a delay")
+	}
+	script = strings.Replace(script, sending, "if (order && order.delay) return setTimeout(answer, order.delay);\n    "+sending, 1)
+	script = strings.Replace(script, "const at = {}", "const cutOf = {}, usedOf = {}, ordered = {};\nconst at = {}", 1)
+	// What the smoke checks read of each request: the values of anthropic-beta.
+	script = strings.Replace(script, "made_up_credential: good,", "made_up_credential: good, beta: req.headers['anthropic-beta'] || '', results: raw.match(/RESULT\\[[a-z0-9 -]*\\]/g) || [],", 1)
+	write(filepath.Join(standIn, "standin.js"), script, 0o644)
+	ctl := filepath.Join(dir, "ctl")
+	write(filepath.Join(ctl, "orders.json"), "{}", 0o644)
 	sum := sha256.Sum256([]byte(token))
 	name := mine + "-standin"
 	mount := func(f string) string { return filepath.Join(standIn, f) + ":/" + f + ":ro,z" }
-	podman("run", "-d", "--pull=never", "--name", name, "--memory", "1g", "--cpus", "1", "--network", "podman", "--user", "1000:1000",
+	// It ends by itself and is removed, also when the test is killed.
+	podman("run", "-d", "--rm", "--timeout", strconv.Itoa(int(limit.Seconds())+600), "--pull=never", "--name", name, "--memory", "1g", "--cpus", "1", "--network", "podman", "--user", "1000:1000",
 		"--cap-drop", "all", "-e", "STANDIN_PORT=8443", "-e", "MADE_UP_SHA256="+hex.EncodeToString(sum[:]),
-		"-v", mount("standin.js"), "-v", mount("cert.pem"), "-v", mount("key.pem"), "--entrypoint", "node", work, "/standin.js")
+		"-v", ctl+":/ctl:ro,z", "-v", mount("standin.js"), "-v", mount("cert.pem"), "-v", mount("key.pem"), "--entrypoint", "node", work, "/standin.js")
 	t.Cleanup(func() { _, _ = try("rm", "-f", "-i", "-t", "0", name) })
 	for i := 0; !strings.Contains(podman("logs", name), "standin-ready"); i++ {
 		if i == 100 {
@@ -335,15 +409,15 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 	address := podman("inspect", "--format", `{{(index .NetworkSettings.Networks "podman").IPAddress}}`, name)
 
 	// The wrapper, the limits of the sandbox's services, and ygg as it is released.
-	const limit = "    mem_limit: 1g\n    memswap_limit: 1g\n    cpus: 1\n"
-	limits := write(filepath.Join(dir, "limits.yml"), "services:\n  fw:\n"+limit+"  work:\n"+limit, 0o644)
+	const service = "    mem_limit: 1g\n    memswap_limit: 1g\n    cpus: 1\n"
+	limits := write(filepath.Join(dir, "limits.yml"), "services:\n  fw:\n"+service+"  work:\n"+service, 0o644)
 	wrapper := filepath.Join(dir, "wrapper")
 	write(filepath.Join(wrapper, "go.mod"), "module wrapper\n\ngo 1.26.0\n", 0o644)
 	write(filepath.Join(wrapper, "main.go"), wrapperSource, 0o644)
 	bin := filepath.Join(dir, "bin")
 	command(wrapper, append(os.Environ(), "GOFLAGS=", "GOWORK=off"), "go", "build", "-o", filepath.Join(bin, "podman"), "-ldflags",
 		"-X main.real="+podmanPath+" -X main.runImage="+gleipnir.Image()+" -X main.testImage="+image+" -X main.standIn="+address+
-			" -X main.limits="+limits, ".")
+			" -X main.limits="+limits+" -X main.cpuset="+filepath.Join(dir, "cpuset"), ".")
 	// The wrapper refuses, before it asks the engine for anything, what would let a run reach the provider.
 	for _, lines := range []string{"{\"token\":\"x\"}\n{\"addresses\":[]}\n", "{\"token\":\"x\"}\n{\"other\":1}\n", "{\"addresses\":[\"192.0.2.1\"]}\n"} {
 		refused := exec.CommandContext(ctx, filepath.Join(bin, "podman"), "run", "--label", gleipnir.Label+"=none", gleipnir.Image())
@@ -352,8 +426,71 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 			t.Fatalf("the wrapper took %q: %s", lines, out)
 		}
 	}
-	ygg := filepath.Join(dir, "ygg")
-	command(filepath.Join("..", ".."), os.Environ(), "go", "build", "-o", ygg, "./cmd/ygg")
+	// The released ygg that ygg-build.sh made, when the smoke names one; else one built here the same way.
+	ygg := os.Getenv("YGG_SMOKE_YGG")
+	if ygg == "" {
+		ygg = filepath.Join(dir, "ygg")
+		command(filepath.Join("..", ".."), os.Environ(), "go", "build", "-o", ygg, "./cmd/ygg")
+	}
+
+	return &gatewayRig{t: t, ctx: ctx, socket: socket, tree: tree, dir: dir, bin: bin, ygg: ygg, token: token, mine: mine,
+		work: work, image: image, base: base[1], link: link, standIn: name, address: address, ctl: ctl, own: &sync.Map{}, podman: podman, try: try}
+}
+
+// named is named, for a helper that has the rig.
+func (g *gatewayRig) named(kind, name string) { named(kind, name) }
+
+// starts counts the gateways that the wrapper was asked to start.
+func (g *gatewayRig) starts() int {
+	b, _ := os.ReadFile(filepath.Join(g.dir, "starts"))
+	return strings.Count(string(b), "\n")
+}
+
+// ordersSource is added to the stand-in: what a test orders it to answer, by the session's name.
+const ordersSource = `    const order = (() => { try { const o = JSON.parse(fs.readFileSync('/ctl/orders.json')); return o[name] || o['*']; } catch { return undefined; } })();
+    if (order && good && order.cut && !(cutOf[name]++)) {
+      cutOf[name] = 1;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('event: message_start\ndata: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"claude-sonnet-5-5","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}\n\n');
+      return setTimeout(() => res.destroy(), 100);
+    }
+    if (order && good && order.hang && (usedOf['hang-' + name] = (usedOf['hang-' + name] || 0) + 1) <= (order.times || 1e9)) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      return res.write('event: ping\ndata: {"type":"ping"}\n\n');
+    }
+    if (order && good && order.status && (usedOf[name] = (usedOf[name] || 0) + 1) <= (order.times || 1e9) + (order.after || 0) && usedOf[name] > (order.after || 0)) {
+      if (order.ratelimit) res.setHeader('anthropic-ratelimit-unified-status', order.ratelimit);
+      res.writeHead(order.status, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ type: 'error', error: { type: order.type || 'api_error', message: 'made up' } }));
+    }
+`
+
+func (g *gatewayRig) write(path, body string, mode os.FileMode) string {
+	g.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		g.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), mode); err != nil {
+		g.t.Fatal(err)
+	}
+	return path
+}
+
+func (g *gatewayRig) read(path string) string {
+	g.t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return string(b)
+}
+
+// serial: changes the process environment or folder.
+func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
+	g := newGatewayRig(t, 15*time.Minute)
+	ctx, dir, tree, socket, token, bin, ygg, name, podman, try := g.ctx, g.dir, g.tree, g.socket, g.token, g.bin, g.ygg, g.standIn, g.podman, g.try
+	write := g.write
+	read := g.read
 
 	realm := filepath.Join(dir, "realm")
 	write(filepath.Join(realm, "pack.yaml"), "name: test\nversion: 0.1.0\ngraph: graph.yaml\nsandbox:\n  stack: "+stack+"\n", 0o644)

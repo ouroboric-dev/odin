@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -108,4 +109,8 @@ func TestSandboxEscapes(t *testing.T) {
 	if code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config); code != ExitDone || !strings.Contains(out, "0 container(s) of ygg runs") {
 		t.Errorf("doctor after the runs: exit %d\n%s", code, out)
 	}
+
+	// A Claude Code session, whose token a gateway outside the sandbox holds (change credential-gateway-claude-code). The
+	// provider is a stand-in and the token is made up.
+	t.Run("a session that looks for the token finds none", func(t *testing.T) { hostileSession(t, newGatewayRig(t, 10*time.Minute)) })
 }
