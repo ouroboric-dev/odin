@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir"
@@ -21,6 +22,7 @@ func withoutPlaceholder(placeholder string, res gungnir.Result, err error, rep g
 	if res.Submitted != nil {
 		res.Submitted = bytes.ReplaceAll(res.Submitted, []byte(placeholder), []byte("[placeholder]"))
 	}
+	rep.Refused, rep.CountFailed = slices.Clone(rep.Refused), slices.Clone(rep.CountFailed) // the gateway may still add to its own
 	for _, answers := range [][]gateway.Answer{rep.Refused, rep.CountFailed} {
 		for i := range answers {
 			a := &answers[i]
