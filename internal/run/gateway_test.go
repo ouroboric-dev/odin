@@ -99,6 +99,46 @@ func TestWhichSandboxesGetAGateway(t *testing.T) {
 	}
 }
 
+// The gateway is sized for the most sessions that the graph may run at once, and ygg starts no more: the screens of a
+// fanout run together, and so do the reviewers of a loop, also of one in a foreach body. The two are never added.
+func TestTheGatewayIsOpenedForTheSessionsAtOnce(t *testing.T) {
+	t.Parallel()
+	fanout := func(parallel int) schema.Node {
+		return schema.Node{ID: "screens", Kind: schema.KindFanout, Parallel: parallel}
+	}
+	loop := func(reviewers int) schema.Node {
+		return schema.Node{ID: "build", Kind: schema.KindLoop, Reviewers: make([]schema.Reviewer, reviewers)}
+	}
+	for name, c := range map[string]struct {
+		nodes []schema.Node
+		want  int
+	}{
+		"one session after another":      {[]schema.Node{fanout(1), loop(1)}, 1},
+		"a fanout with parallel":         {[]schema.Node{loop(1), fanout(3)}, 3},
+		"reviewers side by side":         {[]schema.Node{loop(3), fanout(1)}, 3},
+		"reviewers in a foreach body":    {[]schema.Node{{ID: "tasks", Kind: schema.KindForeach, Body: []schema.Node{loop(4)}}}, 4},
+		"more reviewers than a fanout's": {[]schema.Node{fanout(2), loop(5)}, 5},
+		"a wider fanout than reviewers":  {[]schema.Node{loop(2), fanout(6)}, 6},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o, _, engines := gatewayRun(t, claudeRole, "")
+			r, err := Start(ctx, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { r.Close() })
+			r.Setup.Graph = &schema.Graph{Nodes: c.nodes} // the gateway opens at the first sandbox, and reads it then
+			if _, err := r.Runner(ctx, "repos/app"); err != nil {
+				t.Fatal(err)
+			}
+			if len(engines.Opened) != 1 || engines.Opened[0].Sessions != c.want {
+				t.Errorf("opened %+v; want one gateway for %d sessions", engines.Opened, c.want)
+			}
+		})
+	}
+}
+
 // refusedBeforeTheToken starts a run whose credential's command writes a file, and checks that the start is refused
 // with each of want and that the command never ran.
 func refusedBeforeTheToken(t *testing.T, implementer, extra string, change func(*Options, *gatewayfake.Engines), want ...string) {
