@@ -76,15 +76,18 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 	if err := deliverParts(ctx, r); err != nil {
 		return nil, nil, err
 	}
-	defer func() { // a refusal after a delivery that changed something leaves a gate file that says so
-		if err == nil || ctx.Err() != nil {
+	recording := false // from then on an error is no refusal
+	defer func() {     // a refusal after a delivery that changed something leaves a gate file that says so
+		if err == nil || recording || ctx.Err() != nil {
 			return
 		}
 		is, lerr := delivery.Recorded(r.Dir, s.ID)
 		if lerr == nil && !reflect.DeepEqual(was, is) {
 			var waits []Wait
 			if waits, lerr = waitsFor(ctx, r, nodes); lerr == nil && len(waits) > 0 {
-				_, lerr = writePartFile(r, nodes, waits)
+				if _, lerr = writePartFile(r, nodes, waits); lerr == nil {
+					lerr = r.Save()
+				}
 			}
 		}
 		err = errors.Join(err, lerr)
@@ -117,7 +120,7 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 		var unsure []string // commits elsewhere, which can still matter after a rebase
 		switch leaf := s.Leaves[repository]; {
 		case isNamed && (!st.merged || st.commit != "" && !sameCommit(st.commit, named)): // or another one than the recorded
-			commit, changes, err := namedMerge(ctx, r, st, leaf, named)
+			commit, same, changes, err := namedMerge(ctx, r, st, leaf, named)
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
 			}
@@ -126,6 +129,9 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 			}
 			if !changes {
 				unchanged = append(unchanged, fmt.Sprintf("%q: the commit %.12s that you named has no change in the files of this part.", repository, commit))
+			} else if len(same) > 0 {
+				unchanged = append(unchanged, fmt.Sprintf("%q: at the commit %.12s that you named, these files of the part are as they were before it: %s.",
+					repository, commit, metrics.Clean(fewOf(same))))
 			}
 			if st.commit != commit {
 				st.unsaid = st.live // what was live goes with the merge
@@ -189,6 +195,7 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 		}
 	}
 
+	recording = true
 	record := func(repository, commit string) {
 		p := &s.Parts[slices.IndexFunc(s.Parts, func(p run.PartRecord) bool { return p.Repository == repository })]
 		if p.Merged != "" && p.Merged != commit { // what was live went with the merge
@@ -259,17 +266,17 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 	return taken, warnings, nil
 }
 
-// namedMerge is the commit that a person named as the merge of leaf, and whether it changes a file of the part. The person's word stands
+// namedMerge is the commit that a person named as the merge of leaf, with what delivery.NamedMerge says of the files of the part. The person's word stands
 // for what nobody can tell. It is an error against what git says: the default branch does not have the work now, or has the merge later.
-func namedMerge(ctx context.Context, r *run.Run, st standing, leaf run.LeafRecord, named string) (commit string, changes bool, err error) {
+func namedMerge(ctx context.Context, r *run.Run, st standing, leaf run.LeafRecord, named string) (commit string, same []string, changes bool, err error) {
 	branch := run.Branch(r.State.ID)
-	commit, changes, err = delivery.NamedMerge(ctx, st.theirs.GitDir, leaf.Base, leaf.Landed, named, branch)
+	commit, same, changes, err = delivery.NamedMerge(ctx, st.theirs.GitDir, leaf.Base, leaf.Landed, named, branch)
 	if err != nil {
-		return "", false, err
+		return "", nil, false, err
 	}
 	has, err := hasWork(ctx, st.theirs, leaf, commit, st.theirs.Head)
 	if err != nil {
-		return "", false, err
+		return "", nil, false, err
 	}
 	// When the merge cannot be looked for, the person's word is all there is.
 	found, ferr := delivery.FindMerge(ctx, st.theirs.GitDir, leaf.Base, leaf.Landed, branch)
@@ -278,18 +285,18 @@ func namedMerge(ctx context.Context, r *run.Run, st standing, leaf run.LeafRecor
 	}
 	switch there := cmp.Or(found.Commit, st.commit); {
 	case !has && (there != "" || changes):
-		return "", false, fmt.Errorf("%s. If it was taken back, merge it again. If the work is still there in another form, name the newest commit that has it. %s", removedLater(cmp.Or(there, commit)), planHolds)
+		return "", nil, false, fmt.Errorf("%s. If it was taken back, merge it again. If the work is still there in another form, name the newest commit that has it. %s", removedLater(cmp.Or(there, commit)), planHolds)
 	case !has:
-		return "", false, fmt.Errorf("the default branch, as last fetched, does not have the work of this part now. Merge it first. If it is there in another form, name the newest commit that has it. %s", planHolds)
+		return "", nil, false, fmt.Errorf("the default branch, as last fetched, does not have the work of this part now. Merge it first. If it is there in another form, name the newest commit that has it. %s", planHolds)
 	case found.Commit != "":
 		before, err := delivery.IsBefore(ctx, st.theirs.GitDir, commit, found.Commit)
 		if err != nil {
-			return "", false, err
+			return "", nil, false, err
 		} else if before {
-			return "", false, fmt.Errorf("%.12s is before the merge, which is %.12s: name that one", commit, found.Commit)
+			return "", nil, false, fmt.Errorf("%.12s is before the merge, which is %.12s: name that one", commit, found.Commit)
 		}
 	}
-	return commit, changes, nil
+	return commit, same, changes, nil
 }
 
 // samePlan refuses an answer when the plan, or what run.json has of its parts, is no longer what a person approved at the plan gate.

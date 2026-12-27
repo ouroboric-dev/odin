@@ -154,6 +154,30 @@ func TestRunPushOutput(t *testing.T) {
 		t.Errorf("a run that is not done: exit %d:\n%s%s\nwant the end\n%s", code, out, errOut, want)
 	}
 	saved.Status = run.StatusDone
+
+	// What was built on work that is not merged says what to merge first.
+	api := run.LeafRecord{Base: strings.Repeat("0", 40), Landed: d.Repositories[0].Landed}
+	leaves := saved.Leaves
+	saved.Leaves = map[string]run.LeafRecord{"repos/app": api}
+	part := func(repository string, on ...string) run.PartRecord {
+		return run.PartRecord{Part: schema.Part{Repository: repository}, Start: api.Base, On: on}
+	}
+	saved.Parts = []run.PartRecord{part("repos/app"), part("repos/web", "repos/app")}
+	if err := saved.Save(records); err != nil {
+		t.Fatal(err)
+	}
+	const first = "repos/web was built on repos/app, so merge repos/app first, if it is not merged yet.\n"
+	if _, out, errOut = ygg(t, "run", "push", id); !strings.Contains(out, "\n"+first) {
+		t.Errorf("a part that was built on another:\n%s%s\nwant\n%s", out, errOut, first)
+	}
+	saved.Parts[0].Merged = api.Landed
+	if err := saved.Save(records); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, errOut = ygg(t, "run", "push", id); strings.Contains(out, "first,") {
+		t.Errorf("once that is merged:\n%s%s", out, errOut)
+	}
+	saved.Parts, saved.Leaves = nil, leaves
 	if err := saved.Save(records); err != nil {
 		t.Fatal(err)
 	}

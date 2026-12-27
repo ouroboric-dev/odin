@@ -38,6 +38,12 @@ func standsAt(t *testing.T, r *run.Run, part string, on ...string) Outcome {
 	t.Helper()
 	out, err := Advance(bg, r)
 	var got []string
+	for _, w := range out.Waits { // the shortest form is one line with the command of the whole one
+		command := w.Do[strings.LastIndex(w.Do, "un: ")+1:]
+		if strings.Contains(w.Short, "\n") || w.Short != "" && !strings.HasSuffix(w.Short, command) || len(w.Short) > len(w.Do) {
+			t.Errorf("the short form %q is not that of %q", w.Short, w.Do)
+		}
+	}
 	for _, w := range out.Waits {
 		got = append(got, w.Repository)
 	}
@@ -102,17 +108,17 @@ func TestStopBeforeAPartThatWaits(t *testing.T) {
 		t.Errorf("the ledger has %+v", pending)
 	}
 
-	// The line, in the file and on the terminal, holds the whole command.
+	// The lines, in the file and on the terminal, hold the whole commands: the push, and what comes after the merge.
 	text := partFile(t, r, "part-done-4.md")
-	if strings.Count(text, "\n- \"") != 1 || !strings.Contains(text, "\n- "+out.Waits[0].Line()+"\n") {
-		t.Errorf("the gate file has not the one line\n%s\n%s", out.Waits[0].Line(), text)
+	if len(out.Waits) != 2 || !strings.Contains(text, "\n- "+out.Waits[0].Line()+"\n- "+out.Waits[1].Line()+"\n\n") {
+		t.Fatalf("the gate file has not the two lines %+v\n%s", out.Waits, text)
 	}
 	theirs := filepath.Join(r.Operator, api)
 	upstream := filepath.Join(t.TempDir(), "api.git")
 	gitOut(t, theirs, "clone", "-q", "--bare", ".", upstream)
 	gitOut(t, theirs, "remote", "set-url", "origin", upstream)
 	gitOut(t, upstream, "update-ref", "refs/heads/main", "refs/heads/"+run.Branch(r.State.ID)) // the merge
-	_, command, _ := strings.Cut(out.Waits[0].Line(), "Then run: ")
+	_, command, _ := strings.Cut(out.Waits[1].Line(), "Then run: ")
 	pasted, err := exec.Command("sh", "-c", `ygg() { printf '%s\n' "$@"; }`+"\n"+command).Output()
 	if want := "run\napprove\n" + r.State.ID + "\npart-done\n"; err != nil || string(pasted) != want {
 		t.Errorf("%s: ygg gets %q, %v; want %q", command, pasted, err, want)
@@ -334,36 +340,51 @@ func TestTheLinesOfTheGate(t *testing.T) {
 		}
 	}
 	folder := func(repository string) string { return strconv.Quote(filepath.Join(r.Operator, repository)) }
-	ofLib := `"repos/lib": push the branch ` + branch + ` from ` + folder(lib) + `, open a pull request there and merge it. The go.mod of "tools/report" requires this module: after that merge, move the pin there by a pull request of its own, and merge that too. ` +
+	push := func(repository string) string {
+		return `"` + repository + `": if the branch ` + branch + ` is not pushed yet, push it. Where ygg can't push it, this says what to do. Run: ygg run push ` + id
+	}
+	ofLib := `"repos/lib": open a pull request for the branch ` + branch + ` in ` + folder(lib) + ` and merge it. The go.mod of "tools/report" requires this module: after that merge, move the pin there by a pull request of its own, and merge that too. ` +
 		`"tools/report" gets these files from it: "go.mod". Then run: ` + fetch(lib) + fetch(report) + "ygg run approve " + id + " part-done"
-	ofAPI := `"repos/api": push the branch ` + branch + ` from ` + folder(api) + `, open a pull request there and merge it. "tools/report" gets these files from it: "b.txt", "docs/a \"b\".md". ` +
+	ofAPI := `"repos/api": open a pull request for the branch ` + branch + ` in ` + folder(api) + ` and merge it. "tools/report" gets these files from it: "b.txt", "docs/a \"b\".md". ` +
 		`Wait until this is live: "The new endpoint answers." Then run: ` + fetch(api) + "ygg run approve " + id + " part-done --live repos/api --part tools/report"
-	lines("a merge that has to be live, and a pin", ofAPI, ofLib)
-	if !strings.Contains(file, `"docs/a \"b\".md"`) || strings.Count(file, "\n- \"") != 2 {
+	lines("a merge that has to be live, and a pin", push(api), ofAPI, push(lib), ofLib)
+	saved, err := run.LoadState(r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var short []string
+	for _, w := range saved.Parts[2].Waits {
+		short = append(short, w.ShortLine())
+	}
+	if want := []string{`"repos/api": push its branch. Run: ygg run push ` + id, `"repos/api": merge its branch ` + branch + `. Wait until this is live: "The new endpoint answers." Then run: ` + fetch(api) + "ygg run approve " + id + " part-done --live repos/api --part tools/report",
+		`"repos/lib": push its branch. Run: ygg run push ` + id, `"repos/lib": merge its branch ` + branch + `. Then move its version in the go.mod of "tools/report" to that merge, and merge that. Then run: ` + fetch(lib) + fetch(report) + "ygg run approve " + id + " part-done"}; !slices.Equal(short, want) {
+		t.Errorf("the short lines are\n%s\nwant\n%s", strings.Join(short, "\n"), strings.Join(want, "\n"))
+	}
+	if !strings.Contains(file, `"docs/a \"b\".md"`) || strings.Count(file, "\n- \"") != 4 {
 		t.Errorf("the names of the files are not quoted in the gate file:\n%s", file)
 	}
 
 	theirs, landed := filepath.Join(r.Operator, api), r.State.Leaves[api].Landed
 	branchIs := "git -C " + shell.Line(theirs) + " branch " + branch + " " + landed
 	gitOut(t, theirs, "branch", "-D", branch)
-	lines("a branch that is not there any more", `"repos/api": the branch `+branch+` is not there any more. If its work is not merged yet, put the branch back first. Run: `+branchIs, ofAPI, ofLib)
+	lines("a branch that is not there any more", `"repos/api": the branch `+branch+` is not there any more. If its work is not merged yet, put the branch back first. Run: `+branchIs, push(api), ofAPI, push(lib), ofLib)
 	gitOut(t, theirs, "branch", branch, landed)
 	gitOut(t, theirs, "update-ref", "refs/heads/"+branch, r.State.Leaves[api].Base)
-	lines("a branch that a person moved", ofAPI, ofLib)
+	lines("a branch that a person moved", push(api), ofAPI, push(lib), ofLib)
 	gitOut(t, theirs, "update-ref", "refs/heads/"+branch, landed)
 
 	again := func(repository string) string {
 		return `"` + repository + `": it is not checked out in the project. Before all else, run: git -C ` + shell.Line(r.Operator) + " submodule update --init -- " + repository
 	}
 	gitOut(t, r.Operator, "submodule", "deinit", "-f", "--", api, report)
-	lines("repositories that are not checked out any more", again(api), ofAPI, again(report), ofLib)
+	lines("repositories that are not checked out any more", again(api), push(api), ofAPI, again(report), push(lib), ofLib)
 	gitOut(t, r.Operator, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--", api, report)
-	lines("the commands of those lines were run", ofAPI, ofLib)
+	lines("the commands of those lines were run", push(api), ofAPI, push(lib), ofLib)
 
 	i := slices.IndexFunc(r.State.Parts, func(p run.PartRecord) bool { return p.Repository == api })
 	r.State.Parts[i].Merged = r.State.Leaves[api].Landed
 	gitOut(t, theirs, "update-ref", "refs/remotes/origin/main", landed)
-	lines("merged, and not live", `"repos/api": it is merged. Wait until this is live: "The new endpoint answers." Then run: ygg run approve `+id+" part-done --live repos/api --part tools/report", ofLib)
+	lines("merged, and not live", `"repos/api": it is merged. Wait until this is live: "The new endpoint answers." Then run: ygg run approve `+id+" part-done --live repos/api --part tools/report", push(lib), ofLib)
 	at := slices.IndexFunc(r.State.Parts, func(p run.PartRecord) bool { return p.Repository == report })
 	was := r.State.Parts[at].Needs
 	r.State.Parts[at].Needs = slices.Clone(was)
@@ -377,7 +398,7 @@ func TestTheLinesOfTheGate(t *testing.T) {
 		t.Errorf("a word on something else is taken: %v, %v", got, err)
 	}
 	r.State.Parts[at].Words = []run.LiveWord{{Repository: api, Asked: "The new endpoint answers."}}
-	lines("merged and live", ofLib)
+	lines("merged and live", push(lib), ofLib)
 
 	gitOut(t, filepath.Join(r.Operator, report), "remote", "remove", "origin")
 	gitOut(t, filepath.Join(r.Operator, lib), "remote", "remove", "origin")

@@ -148,34 +148,36 @@ var namedCommit = regexp.MustCompile("^[0-9a-f]{7,64}$")
 func IsCommitID(name string) bool { return namedCommit.MatchString(name) }
 
 // NamedMerge is the commit that a person named as the last one of the change base..landed, by its id or the start of it. It must be on the
-// first-parent line of the default branch after base, in the repository of gitDir as it was last fetched. changes reports whether a file
-// of the change is another one there than at base. Like FindMerge it fetches nothing and changes nothing there.
-func NamedMerge(ctx context.Context, gitDir, base, landed, name, branch string) (id string, changes bool, err error) {
+// first-parent line of the default branch after base, in the repository of gitDir as it was last fetched. same are the files of the
+// change that are there as they were at base, and changes reports whether any is not. Like FindMerge it fetches nothing and changes
+// nothing there.
+func NamedMerge(ctx context.Context, gitDir, base, landed, name, branch string) (id string, same []string, changes bool, err error) {
 	if !IsCommitID(name) {
-		return "", false, fmt.Errorf("%q is no commit id: give the whole id, or at least its first 7 characters, in small letters", name)
+		return "", nil, false, fmt.Errorf("%q is no commit id: give the whole id, or at least its first 7 characters, in small letters", name)
 	}
 	f, remove, err := newFinder(ctx, gitDir, base, landed, branch)
 	if err != nil {
-		return "", false, err
+		return "", nil, false, err
 	}
 	defer remove()
 	out, err := f.repo.Run(ctx, "rev-list", "--first-parent", base+".."+f.head)
 	if err != nil {
-		return "", false, err
+		return "", nil, false, err
 	}
 	found := slices.DeleteFunc(strings.Fields(out), func(id string) bool { return !strings.HasPrefix(id, name) })
 	switch len(found) {
 	case 0:
-		return "", false, fmt.Errorf("no commit %s is on the first-parent line of the default branch, as last fetched, after %.12s, where the part began", name, base)
+		return "", nil, false, fmt.Errorf("no commit %s is on the first-parent line of the default branch, as last fetched, after %.12s, where the part began", name, base)
 	case 1:
 	default:
-		return "", false, fmt.Errorf("%s is the start of %d commits there: give more of the id", name, len(found))
+		return "", nil, false, fmt.Errorf("%s is the start of %d commits there: give more of the id", name, len(found))
 	}
 	if f.files, err = f.changed(ctx, base, landed); err != nil {
-		return "", false, err
+		return "", nil, false, err
 	}
 	there, err := f.changed(ctx, base, found[0])
-	return found[0], f.touches(commit{files: there}), err
+	same = slices.DeleteFunc(slices.Clone(f.files), func(file string) bool { return slices.Contains(there, file) })
+	return found[0], same, len(same) < len(f.files), err
 }
 
 // borrow makes an empty bare repository in dir that reads the objects of gitDir's. No command in either may use the
