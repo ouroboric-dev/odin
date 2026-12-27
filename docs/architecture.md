@@ -1560,6 +1560,10 @@ the provider.
   every value, and an error type or a header value that is not of the gateway's own form (`a` to `z` and `_`, at most 64
   and 32) is written as `other`.
 - **The token** is in no file, argument, variable, message or log of `ygg`, and neither is a placeholder.
+  A session may quote its placeholder: `ygg` cuts it out of what the session hands back, its error and the gateway's
+  refusals before it records them, and writes `[placeholder]`. The transcript is what the agent wrote, and is left as it
+  is, so it can hold the placeholder, which no gateway takes after the session. The gateway's address may be recorded: it
+  is a fixed name inside the run's network.
 - **`ygg sandbox build`** builds the gateway's image, once for all realms, and prints its tag. It builds it after the
   stacks and the services, so a failure takes none of them, and leaves an image that is there.
 - **`ygg doctor`** says, when a role needs a gateway, whether the engine has that image, and else the command that builds
