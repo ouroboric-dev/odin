@@ -91,6 +91,13 @@ const copyWait = 30 * time.Second
 // reportDone says that run s is done, with the tasks that it gave up first, and what became of its work, and returns the exit
 // code. d and failed are what delivery.Deliver gave: both nil for a run in place.
 func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delivery, failed error) int {
+	if d != nil {
+		var paths []string
+		for _, r := range d.Repositories {
+			paths = append(paths, r.Path)
+		}
+		defer c.bewareSpec(place, s.ID, paths) // below the lines of the repositories
+	}
 	code, first := ExitDone, fmt.Sprintf("Run %s is done", s.ID)
 	blocked := blockedTasks(s)
 	if len(blocked) > 0 {

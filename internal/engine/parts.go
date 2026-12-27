@@ -232,6 +232,9 @@ func partsSection(ctx context.Context, r *run.Run, p schema.Plan) (string, error
 		}
 		for _, n := range part.Needs {
 			item(fmt.Sprintf("needs %q: ", n.Repository), n.Reason)
+			if len(n.Files) > 0 && fromPrivate(r, n.Repository, part.Repository) {
+				b.WriteString(partItem(i+1) + "**" + privateFiles(n.Repository, part.Repository) + "** " + mdsafe.Line(metrics.Clean(quoted(n.Files)+lookAtTheChange)) + "\n")
+			}
 			if !waitsForMerge(u, part.Repository, n) {
 				item("", "The landed commit meets it: this part waits for no merge.")
 				continue

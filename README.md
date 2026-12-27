@@ -461,6 +461,14 @@ could read all of it there. A repository that has the work from an earlier deliv
 `delivered before … not touched now`. It sends no update of the tracker, since it reads no config: it keeps the one that says `delivered`, and names the command that sends it, `ygg run report <run-id>`. `ygg view status` says
 `done, not delivered (ygg run resume <run-id>)` for such a run, with a line `delivery:` for each reason, `ygg doctor` warns of it, and
 the list of the page shows it under "Needs you" with the command (`undelivered` in the data). A run that is done and delivered has nothing to resume.
+In a project with private and public repositories the plan gate says which files of a private one a session that writes a public one reads. When the
+project itself is public, the gates also say which documents of the run name a private repository. A name that the project's own `umbrella.yaml` shows already gets one short line.
+`ygg` refuses none of it: approve to go on, or reject to have it changed, with a reason that has no private name in it.
+What a session read of a private repository can end up in the code, the tests and the documents that it writes, and `ygg` cannot tell that: look at the change before you push it.
+The documents are committed in the run's copy, some of them before the plan gate, and are in no public repository before you push. A push takes every commit of
+the branch, also one that a rejection replaced: to keep a name out then, start a new run, or rewrite the branch of the project before you push it.
+`ygg view status` has the same on lines `private:`, also for a run that nobody watched.
+`ygg run report` and the end of a delivery warn of a report and of a `spec.md` that name a private repository.
 `ygg view status` prints the operator's project (`project:`) and the folder of the run's records (`folder:`), which
 `ygg run report --redact` leaves out.
 

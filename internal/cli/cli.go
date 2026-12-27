@@ -991,6 +991,7 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 	for _, why := range owed {
 		shell.Tell(c.out, "delivery: %s\n", why)
 	}
+	c.printPrivate(s)
 	for _, line := range blockedTasks(s) {
 		shell.Tell(c.out, "blocked:  %s\n", line)
 	}

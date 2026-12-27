@@ -97,6 +97,7 @@ func (c *command) runPush(args []string) int {
 			}
 		}
 	}
+	c.bewareSpec(f.place, id, paths)
 	if !all {
 		return ExitFailed
 	}

@@ -215,6 +215,28 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   came after it. They are in `.ygg-inputs/merged_files/<repository>/<path>`, each once, with the repository and the commit in the prompt, and go after the
   session as `api_contract` does. A part that needs none gets that word. Before the part starts each must be a regular file at that commit, and all of them at most 4 MiB together,
   else the run waits at `part-done` with the path. A later commit that mends it is given with `--merged`.
+  A session that writes a public repository can read files of a private one this way, so the plan gate says it for each such need, with the
+  files (`partsSection`, `Setup.VisibilityOf`).
+- Says what goes from a private repository to a public one, and refuses none of it (`internal/engine/private.go`, `internal/private`). In a public project
+  the plan gate lists every document of the run so far that names a private repository of the tree. Another gate lists the documents that it decides on
+  when one of them names a repository that no document before it named. A name that the project's own `umbrella.yaml` and `.gitmodules` show is no news to who reads the project: a gate has one
+  short line for all of these, with no section and no advice, and neither the ledger nor the status has it (`Names.Split`).
+  A publish node commits its documents in the copy that the run works in, and in `voluspa/change` those of the plan stand there before the plan gate. No node pushes: the one push of `ygg` is
+  `ygg run push`, which a person gives, so each gate comes before anything is in a public repository. A rejection does not undo a commit. It adds one, and the branch
+  that a person pushes has both, which the gate says of documents that are committed already. A document that Odin cannot read again for this is said to be unknown.
+  The plan gate also says which session of a public repository gets the `api_contract` of a private one, in the words that it has for `merged_files`, also when the project lists both.
+  A name is the path from the project, `owner/name`, the name in the address, or the name of the submodule, as a whole word. A bare name does not count when it is an everyday word
+  such as `api` (`everyday`) or a public repository has it too. An umbrella that cannot be read counts as private.
+  A name with a dot, such as `.github` or `acme.dev`, counts only so too: a folder and a site have such names. The names of the project's folder and of its address can stand before
+  a path, as in `/work/company/repos/api`. Not found is a name that is written in another way: in parts, with other signs or a line break in it, short for the whole one, or in a picture.
+  What a session writes in a public leaf is not searched. The line on what it reads says so, and that a person has to look at the change before the push.
+  `run.json` keeps the sentences (`private`): of a document from its publication on, and of what a session reads where a gate passed with no person.
+  `ygg view status` prints them. The report, the ledger lines `docs_published` and `gate_auto_passed`, and the evidence of `--redact` have the number alone, the second with the gate file:
+  a session of the retrospective reads the ledger, the run page shows it, and the others can be passed on.
+  None of this fails a run. Names that cannot be read, as with a broken `.gitmodules`, give a sentence that Odin can't tell. In a project that is not public no file is read for the names of
+  documents, and in one with no public leaf nothing is looked at.
+  `ygg run report`, the lines of a delivery and `ygg run push` say it of the report and of `spec.md`, which a person puts into a public repository.
+  A project with nothing private gets no word of this anywhere.
 - Keeps what a run started with (`internal/run/kept.go`; change changes-across-repositories, T022): each realm, the skills that the graph names, as a
   session gets them, and a graph given as a folder, in `<run>/kept/`. A library graph is in `<run>/process/`. The run reads the copies from its
   first session on, and every open checks them by the hashes in `run.json`: a changed file, a link and an extra file are refused. A copy is made

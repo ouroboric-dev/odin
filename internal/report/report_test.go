@@ -42,6 +42,24 @@ func render(t *testing.T) string {
 	return b.String()
 }
 
+// What goes from a private repository to a public one is counted and not named, since a person can commit the report in public.
+func TestTheReportNamesNothingThatIsPrivate(t *testing.T) {
+	const heading = "## From a private repository to a public one"
+	if out := render(t); strings.Contains(out, heading) {
+		t.Errorf("a run with nothing private has the section:\n%s", out)
+	}
+	m, st := fixture()
+	st.Private = map[string][]string{"spec-docs": {"one names \"repos/api\"", "two names \"repos/api\""}, "plan-gate": {"a file of \"repos/api\""}}
+	var b bytes.Buffer
+	if err := Write(&b, m, st); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	if !strings.Contains(out, heading+"\n\n- plan-gate: 1 time(s)\n- spec-docs: 2 time(s)\n") || !strings.Contains(out, "This says which: `ygg view status "+m.ID+"`") || strings.Contains(out, "repos/api") {
+		t.Errorf("the report says\n%s", out)
+	}
+}
+
 // Spec §7.3: a blocked task is listed first in the run report.
 func TestBlockedTasksComeBeforeEverythingElseAndANoneIsSaid(t *testing.T) {
 	out := render(t)

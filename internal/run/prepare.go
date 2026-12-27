@@ -160,6 +160,14 @@ func (s *Setup) projectLeaves() []string {
 // (projectLeaves): a delta names only these (change graph spec §3.5).
 func (s *Setup) ProjectLeaves() []string { return s.projectLeaves() }
 
+// VisibilityOf says who can read the repository at repo, by its umbrella; "" for one that no umbrella lists.
+func (s *Setup) VisibilityOf(repo string) gungnir.Visibility {
+	if s.Project.Umbrella == nil {
+		return ""
+	}
+	return s.Project.Umbrella.Children[repo].Visibility
+}
+
 // leafRealms are the distinct realms of the project's leaves, sorted by name: the realm each leaf of the
 // project provides, and the graph pack when Start creates a leaf from it. extra are realms of leaves that
 // init is about to create.
