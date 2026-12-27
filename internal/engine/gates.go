@@ -98,13 +98,18 @@ func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 			return false, &nodeFailure{err}
 		}
 	}
-	file, err := writeGateFile(r, n, attempt, action, verdict, evidence)
+	private, err := privateAtGate(ctx, r, n)
+	if err != nil {
+		return false, &nodeFailure{err}
+	}
+	file, err := writeGateFile(r, n, attempt, action, verdict, private.section(evidence))
 	if err != nil {
 		return false, err
 	}
 	ev := gungnir.Event{Node: n.ID, Attempt: attempt, Gate: n.ID, GateFile: file}
 	if action == gate.Auto {
-		ev.Name = gungnir.EventGateAutoPassed
+		ev.Name, ev.Note = gungnir.EventGateAutoPassed, strings.Join(slices.Concat(private.documents, private.read()), " ")
+		keepSaid(r, n.ID, private.read()) // the publication keeps what its documents name
 		return false, r.Log(ev)
 	}
 	if action == gate.Block && blocksTasks(r, n) {
