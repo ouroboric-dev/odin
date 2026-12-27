@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
@@ -149,5 +150,25 @@ func TestAResumeStopsWhatALeafBelowLeft(t *testing.T) {
 	}
 	if n, _ := engines.Count(); n != 2 || len(box.Ups) != 2 || box.Ups[1].Gateway == nil {
 		t.Errorf("%d gateways and %d sandboxes; the second names %+v", n, len(box.Ups), box.Ups[len(box.Ups)-1].Gateway)
+	}
+}
+
+// A realm that joined after the start is held to the rule on the gateway's name when its sandbox starts, before the token is asked for.
+func TestARealmThatJoinedMayNotHaveTheGatewaysName(t *testing.T) {
+	t.Parallel()
+	o, box, engines := gatewayStudio(t, nil)
+	r, err := Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	// The start did not see this service, as it does not see the realm of a leaf that the run adds.
+	r.Setup.Realms.Realms["api"].Pack.Services = map[string]schema.PackService{gateway.Host: {Image: pgImage, Ports: []int{5432}}}
+	_, err = r.Runner(ctx, "products/shop/repos/web")
+	if want := "a service is named " + gateway.Host; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Runner() = %v, want %q", err, want)
+	}
+	if n, _ := engines.Count(); n != 0 || len(box.Ups) != 0 {
+		t.Errorf("something was started: %d gateway(s), %d sandbox(es)", n, len(box.Ups))
 	}
 }
