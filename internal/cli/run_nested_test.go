@@ -62,6 +62,17 @@ func TestARunInAProjectBelow(t *testing.T) {
 	if got, want := gitIn(t, inCopy, "rev-parse", "HEAD:repos/app"), gitIn(t, dirs[2], "rev-parse", "ygg/"+id); got != want {
 		t.Errorf("the shop in the copy points at %s, and the delivered branch is at %s", got, want)
 	}
+	// What a killed ygg left of the run is the run's by its id, whichever project lists the leaf.
+	log := stubEngine(t)
+	stubSays(t, log, "left", leftoverJSON(id, app, "ygg-p1"))
+	stubSays(t, log, "gateways", gatewayJSON([3]string{"ygg-gateway-" + id + "-aa", id, "exited"}))
+	stubSays(t, log, "gateway-networks", networkJSON(id))
+	code, out, errOut = ygg(t, "run", "clean", "--project", company, "--config", sandboxConfig(t, cleanEngine), "--apply")
+	if code != ExitDone {
+		t.Errorf("ygg run clean: exit %d:\n%s%s", code, out, errOut)
+	}
+	wants(t, "the clean", out, "stopped the sandbox of "+app+" of run "+id, "removed the gateway container ygg-gateway-"+id+"-aa of run "+id,
+		"removed the gateway network ygg-gw-"+id+" of run "+id)
 	if code, out, errOut := ygg(t, "run", "rm", id, "--apply", "--no-containers", "--project", company); code != ExitDone {
 		t.Errorf("ygg run rm: exit %d:\n%s%s", code, out, errOut)
 	}
