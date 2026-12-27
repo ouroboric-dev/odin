@@ -177,6 +177,11 @@ func ParseAddress(address string) Address {
 	if name := otherNames[host]; name != "" {
 		host, a.port = name, ""
 	}
+	for _, shared := range otherNames { // such a host has no homes: each user gets the same path
+		if host == shared {
+			a.home, a.user = false, ""
+		}
+	}
 	at = strings.ToLower(path.Clean("/" + at))
 	a.at = host + strings.TrimRight(strings.TrimSuffix(at, ".git"), "/")
 	return a

@@ -401,6 +401,11 @@ func TestAContractThatTheIndexLacksIsFoundByItsName(t *testing.T) {
 		{"public then and private now", "public", "private", 0, []routing.ContractEntry{entry}, had, had, "[repos/web] read by extracted edges"},
 		{"a leaf with no contract", "public", "private", 1, nil, "api/README.md", "api/parts/pets.yaml", ""},
 		{"a file elsewhere", "public", "private", 1, nil, had, "pets.yaml", ""},
+		// What the index never reads for a contract holds none that ships.
+		{"a sample among the test data", "public", "public", 1, nil, "testdata/openapi.yaml", "testdata/pets.json", ""},
+		{"the contract of a package", "public", "public", 1, nil, "node_modules/kit/api/openapi.yaml", "node_modules/kit/api/pets.yaml", ""},
+		{"a copy that a build made", "public", "public", 1, nil, "web/dist/openapi.yaml", "web/dist/assets/pets.json", ""},
+		{"test data below a contract", "public", "public", 1, nil, had, "api/testdata/pets.json", "folder of the contract"},
 	} {
 		o := startOptions(t, setup{mode: "unattended", pack: packChecks, nodes: contractNodes,
 			script: scriptWritingRaw(map[string]string{c.writes: "type: object\\n"}), leafFiles: map[string]string{c.has: "openapi: 3.0.3\n"}})

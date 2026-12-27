@@ -33,6 +33,11 @@ const (
 
 var skipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": true, "testdata": true, "dist": true, ".factory": true}
 
+// Skipped reports whether file, a path from the top of a leaf, is in a folder that the index does not read.
+func Skipped(file string) bool {
+	return slices.ContainsFunc(strings.Split(path.Dir(file), "/"), func(folder string) bool { return skipDirs[folder] })
+}
+
 // Result is a generated wiring: its edges, and what the generator left out and why.
 type Result struct {
 	Edges     []Edge

@@ -202,6 +202,7 @@ func TestAChangeWithReadersThatTheIndexDoesNotNameIsAskedOfTheSpec(t *testing.T)
 		done   bool
 	}{
 		{"in the spec", notBreaking, studioContract + studioGalleries, nil, "- In the approved spec: yes: the contract text of task p-T002", true},
+		{"a change that adds no operation", notBreaking, studioContract + "# A note.\n", nil, "- In the approved spec: no: the move adds no operation", false},
 		{"a third operation", notBreaking, studioContract + studioGalleries + studioThird, nil, "- In the approved spec: no: repos/api/api.openapi.yaml: the move adds DELETE", false},
 		{"a breaking change", fakeOasdiff{delta: routing.Delta{Changed: true, Breaking: true}}, studioContract + studioGalleries, nil, "- In the approved spec: no: repos/api/api.openapi.yaml: oasdiff reports", false},
 		{"no oasdiff on the host", nil, studioContract + studioGalleries, nil, "- In the approved spec: no: no oasdiff on the host", false},

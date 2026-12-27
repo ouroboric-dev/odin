@@ -44,6 +44,11 @@ func TestAddressesOfOneRepository(t *testing.T) {
 		{"alice@example.org:site.git", "alice@example.org:site", true},
 		{"alice@example.org:site.git", "ssh://alice@example.org/~/site.git", true},
 		{"ssh://alice@example.org/~/site.git", "ssh://bob@example.org/~/site.git", false},
+		// A host that serves many people's repositories has no homes: the path is the same for each user.
+		{"alice@github.com:studio/api.git", "git@github.com:studio/api", true},
+		{"alice@github.com:studio/api.git", "bob@ssh.github.com:studio/api", true},
+		{"ssh://alice@gitlab.com/~/studio/api", "https://gitlab.com/studio/api", true},
+		{"alice@bitbucket.org:studio/api.git", "bob@bitbucket.org:studio/web.git", false},
 		// Here it is who asks for the same folder.
 		{"alice@example.org:/srv/site.git", "bob@example.org:/srv/site.git", true},
 		{"https://alice@example.org/studio/api", "https://bob@example.org/studio/api", true},
