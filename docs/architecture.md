@@ -1398,6 +1398,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   read with a bound of 8 MiB, as a regular file and not a link, and it is written atomically (a temporary
   file, synced, then renamed), so a failed write leaves the old index whole. Each build writes
   `routing_index_built`.
+  The indexes of a public umbrella name nothing private: they leave out each private repository, each project below that is private or cannot be
+  read, and every edge to one. `left_out` in the impact index and the ledger line say how many, with no name.
 - Guards the generated files with the shrink guard: a pointer move is refused, at the hard approval point
   `shrink-guard`, when a generated file keeps fewer than half of the rows of its last version. It counts the rows of the tree that is committed.
 - Reads each name under `generated:` as the literal path of one file. The move builds the tree of its commit in an index of
@@ -1412,7 +1414,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Judges a pointer move that changes a contract (the `pointer-contract` gate). It compares the commit the
   project points at with the leaf's `main`, against the impact index of the last shipped version. A change is
   judged by `extracted` edges or by `oasdiff`. A guess alone never passes: the verdict is `escalate`, and a
-  person decides in every mode. A shipped index that is over 8 MiB or cannot be read also gives `escalate`,
+  person decides in every mode. So does a change of a contract that nobody is known to read, when the index left repositories out: one of
+  them may read it. The contracts of a private repository of a public umbrella, which the index lacks, are found by their names. A shipped index that is over 8 MiB or cannot be read also gives `escalate`,
   and so does a move that changes too many contract files. The commit it judged is recorded in `run.json`,
   and the pointer move refuses any other commit. The ledger line is `pointer_contract_checked`.
 - Decides whether a contract change that a leaf reads (the verdict `fail`) is in the approved spec (spec §3.4,

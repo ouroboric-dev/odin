@@ -156,6 +156,9 @@ func judgeOne(ctx context.Context, imp *Impact, c Change, d Differ) Judgement {
 	case len(entry.Readers.Inferred) > 0:
 		return Judgement{Escalate, Inferred, fmt.Sprintf("%s: only guesses link %v to this contract", c.Path, entry.Readers.Inferred), nil}
 	}
+	if imp.LeftOut > 0 {
+		return Judgement{Escalate, Inferred, fmt.Sprintf("%s: the public index leaves out %d repositories without their names, and one of them may read this contract", c.Path, imp.LeftOut), nil}
+	}
 	return Judgement{Pass, ev, c.Path + ": no leaf reads this contract (a lower bound)", nil}
 }
 

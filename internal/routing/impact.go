@@ -42,7 +42,8 @@ type Impact struct {
 	Inferred      int                `json:"inferred"`
 	Contracts     []ContractEntry    `json:"contracts"`
 	Reach         map[string]Reached `json:"reach"`
-	InferredEdges []Edge             `json:"inferred_edges"` // every guess, listed apart from the facts
+	InferredEdges []Edge             `json:"inferred_edges"`     // every guess, listed apart from the facts
+	LeftOut       int                `json:"left_out,omitempty"` // how many repositories a public index leaves out, unnamed: one may read any contract
 }
 
 // ImpactOf builds the index from a wiring. A change to X reaches every node that has an edge to X, and
@@ -51,6 +52,7 @@ func ImpactOf(res *Result) *Impact {
 	imp := &Impact{Schema: ImpactSchema, Bound: "lower", Edges: len(res.Edges), Contracts: []ContractEntry{},
 		Reach: map[string]Reached{}, InferredEdges: []Edge{}}
 	imp.Extracted, imp.Inferred = Counts(res.Edges)
+	imp.LeftOut = res.LeftOut
 	back := map[string][]Edge{} // node: the edges that point at it
 	nodes := map[string]bool{}
 	for _, e := range res.Edges {
@@ -282,6 +284,9 @@ func ParseImpact(b []byte) (*Impact, error) {
 	}
 	if i.Edges != i.Extracted+i.Inferred || i.Inferred != len(i.InferredEdges) {
 		return nil, fmt.Errorf("impact index: edges %d, extracted %d, inferred %d, listed guesses %d do not add up", i.Edges, i.Extracted, i.Inferred, len(i.InferredEdges))
+	}
+	if i.LeftOut < 0 {
+		return nil, fmt.Errorf("impact index: left_out is %d", i.LeftOut)
 	}
 	for _, e := range i.InferredEdges {
 		if e.Tag != Inferred {

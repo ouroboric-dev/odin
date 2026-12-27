@@ -91,6 +91,19 @@ func contractJudgement(ctx context.Context, r *run.Run, gateNode schema.Node) (r
 				Reason: fmt.Sprintf("the shipped %s can't be read (%v), so the move can't be judged", routing.ImpactFile, err)}, move, nil, nil
 		}
 	}
+	if parent.Visibility == gungnir.VisibilityPublic && leafNode.Visibility != gungnir.VisibilityPublic && imp.Schema != "" {
+		// The shipped index says nothing of this leaf (routing.Wiring), so its contracts are read here, by their names.
+		files, err := l.Output(ctx, "ls-tree", "-r", "-z", "--name-only", from)
+		if err != nil {
+			return routing.Judgement{}, "", nil, err
+		}
+		for _, f := range strings.Split(string(files), "\x00") {
+			if routing.IsContractName(f) {
+				imp.Contracts = append(imp.Contracts, routing.ContractEntry{Path: path.Join(child, f), Owner: child})
+			}
+		}
+		imp.LeftOut = max(imp.LeftOut, 1)
+	}
 	raw, err := l.Output(ctx, "diff", "-z", "--raw", "--no-renames", from, to)
 	if err != nil {
 		return routing.Judgement{}, "", nil, err

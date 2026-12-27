@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/routing"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -373,5 +374,52 @@ func TestParseRawDiffKeepsNamesAndModes(t *testing.T) {
 	}
 	if _, err := parseRawDiff([]byte("garbage\x00file\x00")); err == nil {
 		t.Error("a line that is not a raw header was read")
+	}
+}
+
+// The index of a public umbrella says nothing of a private leaf. A file beside a contract of that leaf still goes to a person, as it
+// does when the index lists the contract.
+// serial: noOasdiff swaps the package variable contractDiffer.
+func TestAMoveOfALeafThatAPublicIndexLeavesOutIsJudgedByItsContracts(t *testing.T) {
+	noOasdiff(t)
+	for _, leaf := range []string{"public", "private"} {
+		o := startOptions(t, setup{mode: "unattended", pack: packChecks, nodes: contractNodes,
+			script:    scriptWritingRaw(map[string]string{"api/parts/pets.yaml": "type: object\\n"}),
+			leafFiles: map[string]string{"api/openapi.yaml": "openapi: 3.0.3\n"}})
+		u, err := schema.LoadUmbrella(o.Project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.Visibility = "public"
+		c := u.Children["repos/app"]
+		c.Visibility = gungnir.Visibility(leaf)
+		u.Children["repos/app"] = c
+		if err := u.Save(o.Project); err != nil {
+			t.Fatal(err)
+		}
+		imp := &routing.Impact{Schema: routing.ImpactSchema, Bound: "lower", Contracts: []routing.ContractEntry{}, Reach: map[string]routing.Reached{}, InferredEdges: []routing.Edge{}}
+		if err := routing.WriteImpact(o.Project, imp); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"add", "umbrella.yaml", routing.ImpactFile}, {"commit", "-q", "-m", "a public umbrella"}} {
+			if _, err := git.Run(bg, o.Project, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := run.Start(bg, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { r.Close() })
+		out, err := Advance(bg, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if leaf == "public" && out.Status != run.StatusDone {
+			t.Errorf("a public leaf with an index that lists no contract: %+v", out)
+		}
+		if leaf == "private" && (out.Status != run.StatusStopped || out.Gate != "contract-gate") {
+			t.Errorf("a private leaf: %+v; want a stop at the pointer-contract gate", out)
+		}
 	}
 }

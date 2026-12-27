@@ -277,3 +277,22 @@ func TestOasdiffInheritsNoCredential(t *testing.T) {
 		t.Errorf("oasdiff's variables are %q, want PATH alone", got)
 	}
 }
+
+// An index that left out repositories does not know who reads a contract, so nobody it knows is no answer.
+func TestAContractThatSomebodyLeftOutMayReadGoesToAPerson(t *testing.T) {
+	t.Parallel()
+	imp := contractIndex()
+	imp.LeftOut = 2
+	for _, d := range []Differ{nil, &fakeDiff{delta: Delta{Changed: true}}} {
+		j := Judge(t.Context(), imp, []Change{change("api/c.openapi.yaml")}, d)
+		if j.Verdict != Escalate || j.Evidence != Inferred || !strings.Contains(j.Reason, "2 repositories") {
+			t.Errorf("%+v; want it escalated, with the 2 repositories", j)
+		}
+	}
+	if j := Judge(t.Context(), imp, []Change{change("api/c.openapi.yaml")}, &fakeDiff{}); j.Verdict != Pass {
+		t.Errorf("%+v; oasdiff finds no change, which nobody can feel", j)
+	}
+	if j := Judge(t.Context(), imp, []Change{change("api/a.openapi.yaml")}, nil); j.Verdict != Fail {
+		t.Errorf("%+v; a reader that is known decides as before", j)
+	}
+}
