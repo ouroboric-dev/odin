@@ -229,6 +229,9 @@ func (d *delivery) collect(ctx context.Context, before *schema.Delivery) error {
 	}
 	d.entries = slices.Clone(created)
 	for _, path := range slices.Sorted(maps.Keys(d.copy.Leaves)) {
+		if d.copy.Leaves[path].Kind == schema.ChildUmbrella {
+			continue // a run changes no more of it than pointers, which a person moves once the leaves are merged
+		}
 		e, err := d.leaf(ctx, path, earlier[path])
 		if err != nil {
 			return fmt.Errorf("the leaf %s: %w", path, err)
@@ -342,7 +345,7 @@ func (d *delivery) leaf(ctx context.Context, path string, was schema.DeliveredRe
 		}
 		l.Start = d.parts[i].Start
 	}
-	source, err := runcopy.GitDirOf(d.own, l.Name)
+	source, err := d.copy.GitDirIn(filepath.Dir(d.own), path)
 	landed := ""
 	if err == nil {
 		landed, err = commitOf(ctx, source, mainRef)
@@ -362,7 +365,7 @@ func (d *delivery) leaf(ctx context.Context, path string, was schema.DeliveredRe
 		e := &entry{source: source, DeliveredRepo: schema.DeliveredRepo{Path: path, Kind: leaf, State: stateKept,
 			Reason: "it is not checked out in the project, so its commit stays in the run's copy until it is pushed",
 			Branch: run.Branch(d.id), Base: l.Start, Landed: landed, GitDir: source, Pushed: was.Pushed, PushedAt: was.PushedAt}}
-		e.Address, err = runcopy.SubmoduleAddress(ctx, d.own, l.Name)
+		e.Address, err = d.copy.AddressIn(ctx, filepath.Dir(d.own), path)
 		return e, err
 	}
 	e, err := d.entry(ctx, path, leaf, l.GitDir, was)
@@ -787,17 +790,22 @@ func CheckCopy(ctx context.Context, p runcopy.Place) error {
 	if err != nil {
 		return err
 	}
-	starts := map[string]string{} // by name; none for a repository that the run made
-	for _, name := range names {
-		starts[name] = ""
-	}
-	for _, l := range p.Copy.Leaves {
-		starts[l.Name] = l.Start
-	}
-	for _, name := range slices.Sorted(maps.Keys(starts)) {
-		gitDir, err := runcopy.GitDirOf(own, name)
+	for _, path := range slices.Sorted(maps.Keys(p.Copy.Leaves)) {
+		gitDir, err := p.Copy.GitDirIn(p.Dir, path)
 		if err == nil {
-			err = added(gitDir, starts[name])
+			err = added(gitDir, p.Copy.Leaves[path].Start)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(names)) {
+		if _, ok := p.Copy.Leaves[path]; ok {
+			continue
+		}
+		gitDir, err := runcopy.GitDirOf(own, names[path]) // of a repository that the run made
+		if err == nil {
+			err = added(gitDir, "")
 		}
 		if err != nil {
 			return err

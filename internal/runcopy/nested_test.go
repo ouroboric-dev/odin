@@ -11,6 +11,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/shell"
+	"github.com/ouroboric-dev/odin/internal/tree"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -248,6 +249,93 @@ func TestMakeNestedRefusesAHostileName(t *testing.T) {
 		}
 		notNested(t, dir, "products/shop/repos/api", folder)
 	})
+}
+
+// namesakes is a company that has a leaf repos/api, and whose shop has one too. Each of the two umbrellas has a submodule of that name.
+func namesakes(t *testing.T) string {
+	t.Helper()
+	leaf := treetest.Node{Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Leaf: true}
+	dir := treetest.Build(t, treetest.Node{Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Children: map[string]treetest.Node{
+		"products/shop": {Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Children: map[string]treetest.Node{"repos/api": leaf}},
+		"repos/api":     leaf,
+	}})
+	run(t, dir, "submodule", "update", "-q", "--init", "--recursive")
+	return dir
+}
+
+// The address of a leaf is what its own umbrella says of it at the pin, and a relative one is from the origin of that umbrella.
+func TestTheAddressOfALeafOfAProjectBelow(t *testing.T) {
+	home(t)
+	dir := namesakes(t)
+	shop := filepath.Join(dir, "products", "shop")
+	run(t, dir, "config", "remote.origin.url", "https://host.example/studio/company.git")
+	run(t, shop, "config", "remote.origin.url", "https://other.example/shops/shop.git")
+	run(t, dir, "config", "-f", ".gitmodules", "submodule.repos/api.url", "../api.git")
+	run(t, shop, "config", "-f", ".gitmodules", "submodule.repos/api.url", "../api.git")
+	run(t, shop, "commit", "-q", "-a", "-m", "an address")
+	run(t, dir, "commit", "-q", "-a", "-m", "addresses")
+	c, copied := nested(t, dir)
+	run(t, shop, "config", "-f", ".gitmodules", "submodule.repos/api.url", "../later.git") // the company does not pin it
+	run(t, shop, "commit", "-q", "-a", "-m", "another address")
+	for path, want := range map[string]string{"repos/api": "https://host.example/studio/api.git", "products/shop/repos/api": "https://other.example/shops/api.git"} {
+		if got, err := c.LeafAddress(t.Context(), path); err != nil || got != want {
+			t.Errorf("LeafAddress(%s) = %q, %v; want %s", path, got, err, want)
+		}
+		if got, err := c.AddressIn(t.Context(), copied, path); err != nil || got != want {
+			t.Errorf("AddressIn(%s) = %q, %v; want %s", path, got, err, want)
+		}
+	}
+	run(t, shop, "config", "remote.origin.url", "https://s3cr3t@other.example/shops/shop.git")
+	_, err := c.LeafAddress(t.Context(), "products/shop/repos/api")
+	refused(t, err, "the origin of products/shop")
+	if strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("the refusal repeats a secret: %v", err)
+	}
+	run(t, shop, "remote", "remove", "origin")
+	if got, err := c.LeafAddress(t.Context(), "products/shop/repos/api"); err != nil || got != filepath.Join(dir, "products", "api.git") {
+		t.Errorf("with no origin the address is %q, %v", got, err) // as git resolves it, from the folder of the shop
+	}
+}
+
+// The pin of a leaf is the one of its own umbrella in the run's copy, and its repository the one of that umbrella in the operator's project.
+func TestThePinOfALeafOfAProjectBelow(t *testing.T) {
+	home(t)
+	dir := namesakes(t)
+	shop := filepath.Join(dir, "products", "shop")
+	ofShop := commit(t, filepath.Join(shop, "repos", "api"), "shop.txt", "1\n")
+	run(t, shop, "add", "--", "repos/api")
+	run(t, shop, "commit", "-q", "-m", "the API")
+	run(t, dir, "add", "--", "products/shop")
+	run(t, dir, "commit", "-q", "-m", "the shop")
+	c, copied := nested(t, dir)
+	pinOfLeaf := func(path string) Pin {
+		t.Helper()
+		nodes, err := tree.Resolve(t.Context(), copied, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin, err := PinOf(t.Context(), nodes[:len(nodes)-1], dir, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pin
+	}
+	for path, commit := range map[string]string{"repos/api": c.Leaves["repos/api"].Start, "products/shop/repos/api": ofShop} {
+		if pin := pinOfLeaf(path); pin.Commit != commit || pin.GitDir != c.Leaves[path].GitDir || pin.Out != nil {
+			t.Errorf("the pin of %s is %+v, want %s in %s", path, pin, commit, c.Leaves[path].GitDir)
+		}
+	}
+	// What is not checked out any more is named with the umbrella that lists it, the outer one first.
+	run(t, shop, "submodule", "deinit", "-q", "-f", "repos/api")
+	remove(t, c.Leaves["products/shop/repos/api"].GitDir)
+	if pin := pinOfLeaf("products/shop/repos/api"); pin.GitDir != "" || !slices.Equal(pin.Out, []string{"-C", shop, "submodule", "update", "--init", "--", "repos/api"}) {
+		t.Errorf("the pin of a leaf that is not checked out is %+v", pin)
+	}
+	run(t, dir, "submodule", "deinit", "-q", "-f", "products/shop")
+	remove(t, c.Leaves["products/shop"].GitDir)
+	if pin := pinOfLeaf("products/shop/repos/api"); pin.GitDir != "" || !slices.Equal(pin.Out, []string{"-C", dir, "submodule", "update", "--init", "--", "products/shop"}) {
+		t.Errorf("the pin of a leaf whose project is not checked out is %+v", pin)
+	}
 }
 
 // The notes name a repository below by its path from the project, and say where its new pin goes.

@@ -121,13 +121,13 @@ func inParts(ctx context.Context, r *run.Run, p schema.Plan, fs []schema.Feature
 // branch of the operator's repository as last fetched. It is an error, with the command to run, when no part can start.
 func pinOfPart(ctx context.Context, r *run.Run, repository string) (runcopy.Pin, error) {
 	operator := cmp.Or(r.Operator, r.Project)
-	pin, err := runcopy.PinOf(ctx, r.Setup.Project.GitDir, operator, repository)
+	pin, err := runcopy.PinOf(ctx, r.Setup.Above(repository), operator, repository)
 	switch {
 	case err != nil:
 		return pin, fmt.Errorf("the repository %q: %w", repository, err)
 	case pin.GitDir == "":
 		return pin, fmt.Errorf("the repository %q is not checked out, so its part cannot start. Run: %s",
-			repository, shell.Line("git", "-C", operator, "submodule", "update", "--init", "--", repository))
+			repository, shell.Line(append([]string{"git"}, pin.Out...)...))
 	case pin.Fetch != "":
 		return pin, fmt.Errorf("the repository %q %s, so its part cannot start. Run: %s. If the commit is still not there, it was never merged: merge it first",
 			repository, pin.Lacks, shell.Line(slices.Concat([]string{"git", "-C", filepath.Join(operator, repository)}, strings.Fields(pin.Fetch))...))

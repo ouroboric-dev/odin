@@ -514,19 +514,45 @@ func folderOf(r *run.Run, repository string) string {
 }
 
 // checkOutFirst is the line for a repository that the project does not have checked out any more, none for one that it has. Without
-// its .git, git takes the folder for a part of the project, and each command there is for the project.
+// its .git, git takes the folder for a part of the project, and each command there is for the project. The same goes for a project that
+// the repository is in, which is then checked out first.
 func checkOutFirst(r *run.Run, repository string) ([]Wait, error) {
-	if _, err := os.Lstat(filepath.Join(folderOf(r, repository), ".git")); !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+	above := r.Setup.Above(repository)
+	var commands []string
+	for i, u := range above {
+		next := filepath.Join(r.Project, repository)
+		if i+1 < len(above) {
+			next = above[i+1].Dir
+		}
+		at, err := filepath.Rel(r.Project, next)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Lstat(filepath.Join(folderOf(r, at), ".git")); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		in, err := filepath.Rel(r.Project, u.Dir)
+		if err != nil {
+			return nil, err
+		}
+		child, err := filepath.Rel(in, at)
+		if err != nil {
+			return nil, err
+		}
+		commands = append(commands, shell.Line("git", "-C", folderOf(r, in), "submodule", "update", "--init", "--", child))
 	}
-	do := "it is not checked out in the project. Before all else, run: " +
-		shell.Line("git", "-C", cmp.Or(r.Operator, r.Project), "submodule", "update", "--init", "--", repository)
+	if len(commands) == 0 {
+		return nil, nil
+	}
+	do := "it is not checked out in the project. Before all else, run: " + inOrder(commands)
 	return []Wait{{Repository: repository, Do: do, Short: do}}, nil
 }
 
 // operatorsPin is the pin of repository in the project, with how the operator's repository stands to it.
 func operatorsPin(ctx context.Context, r *run.Run, repository string) (runcopy.Pin, error) {
-	pin, err := runcopy.PinOf(ctx, r.Setup.Project.GitDir, cmp.Or(r.Operator, r.Project), repository)
+	pin, err := runcopy.PinOf(ctx, r.Setup.Above(repository), cmp.Or(r.Operator, r.Project), repository)
 	if err != nil {
 		return pin, fmt.Errorf("the repository %q: %w", repository, err)
 	}

@@ -11,12 +11,15 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
 // Pin is the commit that a project has for one of its leaves, and how the operator's repository of that leaf stands to it.
 type Pin struct {
 	Commit string
 	GitDir string // the operator's repository; "" when it is not checked out
+	// Out is the arguments of the git that checks out what is not: the repository, or else a project that it is in. Nil when GitDir is there.
+	Out    []string
 	Behind int    // how many commits its default branch, as last fetched, has that Commit lacks
 	Lacks  string // why no work can start from that branch, to follow the name of the repository; "" when it holds Commit
 	Origin bool   // the default branch is that of an origin, so a fetch brings what was merged there
@@ -41,29 +44,42 @@ func (p Pin) HeadGone() bool { return p.Origin && p.Default != "" && p.Head == "
 // SetHead are the arguments of git that mend what HeadGone reports.
 var SetHead = []string{"remote", "set-head", "origin", "--auto"}
 
-// PinOf is the pin of the leaf at path in the HEAD of the project of the git folder own, which can be a run's copy.
-// operator is the folder of the operator's project, and the leaf's repository is looked for there. PinOf fetches nothing.
-func PinOf(ctx context.Context, own, operator, path string) (Pin, error) {
+// PinOf is the pin of the leaf at path, a path from the project, in the HEAD of the umbrella that lists it. above are the umbrellas
+// from the project, which can be a run's copy, down to that one. operator is the folder of the operator's project, and the leaf's
+// repository is looked for there. PinOf fetches nothing.
+func PinOf(ctx context.Context, above []tree.Node, operator, path string) (Pin, error) {
 	var pin Pin
-	var err error
-	if pin.Commit, err = pinOf(ctx, own, "HEAD", path); err != nil {
-		return pin, err
-	} else if pin.Commit == "" {
-		return pin, fmt.Errorf("the project has no commit of %q", path)
-	}
-	modules, err := submodules(ctx, own, "HEAD")
-	if err != nil {
-		return pin, err
-	}
 	p, err := openProject(ctx, operator)
 	if err != nil {
 		return pin, err
 	}
-	if pin.GitDir, err = (&source{project: p}).gitDirOf(&leaf{at: path, submodule: modules[path]}); err != nil || pin.GitDir == "" {
-		return pin, err
+	for i, u := range above {
+		next := filepath.Join(above[0].Dir, path)
+		if i+1 < len(above) {
+			next = above[i+1].Dir
+		}
+		at, err := filepath.Rel(u.Dir, next)
+		if err != nil {
+			return pin, err
+		}
+		if pin.Commit, err = pinOf(ctx, u.GitDir, "HEAD", at); err != nil {
+			return pin, err
+		} else if pin.Commit == "" {
+			return pin, fmt.Errorf("the project has no commit of %q", path)
+		}
+		modules, err := submodules(ctx, u.GitDir, "HEAD")
+		if err != nil {
+			return pin, err
+		}
+		if pin.GitDir, err = (&source{project: p}).gitDirOf(&leaf{at: at, submodule: modules[at]}); err != nil {
+			return pin, err
+		} else if pin.GitDir == "" {
+			pin.Out = []string{"-C", p.dir, "submodule", "update", "--init", "--", at}
+			return pin, nil
+		}
+		p = &project{dir: filepath.Join(p.dir, at), own: pin.GitDir, common: pin.GitDir}
 	}
-	err = pin.compare(ctx)
-	return pin, err
+	return pin, pin.compare(ctx)
 }
 
 // compare fills in how the default branch, as last fetched, stands to the commit.

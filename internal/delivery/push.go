@@ -97,7 +97,7 @@ func (u *Push) compare(ctx context.Context) error {
 		case e.Path == projectPath:
 			want = u.place.Copy.GitDir
 		case isLeaf && e.State == stateKept && l.GitDir == "":
-			want, err = runcopy.GitDirOf(u.d.own, l.Name)
+			want, err = u.place.Copy.GitDirIn(u.place.Dir, e.Path)
 		case isLeaf && e.State == stateDelivered:
 			want = l.GitDir
 		case !isLeaf && e.Created && e.State == stateDelivered:

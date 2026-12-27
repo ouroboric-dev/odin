@@ -63,36 +63,45 @@ func lastPart(address string) string {
 	return strings.TrimSuffix(address[i+1:], ".git")
 }
 
-// LeafAddress is where the leaf at path, which is not checked out, is pushed to: its address in the .gitmodules of the run's start
-// commit, read in the operator's repository, a relative one resolved against the origin there. What host git may not reach, or what
-// holds a password or a token, is an error, which does not repeat it.
+// LeafAddress is where the leaf at path, which is not checked out, is pushed to: its address in the .gitmodules of the umbrella that
+// lists it, at the start commit of the run there, read in the operator's repository, a relative one resolved against the origin there.
+// What host git may not reach, or what holds a password or a token, is an error, which does not repeat it.
 func (c *Copy) LeafAddress(ctx context.Context, path string) (string, error) {
-	modules, err := submodules(ctx, c.GitDir, c.Start)
+	gitDir, start, dir, of := c.GitDir, c.Start, c.Project, "the project's origin"
+	if in := c.Leaves[path].Umbrella; in != "" {
+		u := c.Leaves[in]
+		if u.GitDir == "" {
+			return "", fmt.Errorf("copy.json has no repository of the project %s, which lists it", in)
+		}
+		gitDir, start, dir, of = u.GitDir, u.Start, filepath.Join(c.Project, in), "the origin of "+in
+		path = strings.TrimPrefix(path, in+"/")
+	}
+	modules, err := submodules(ctx, gitDir, start)
 	if err != nil {
 		return "", err
 	}
 	m, what := modules[path], "its address in .gitmodules"
 	address := m.address
 	if m.relative() {
-		origin, err := originOf(ctx, c.GitDir)
+		origin, err := originOf(ctx, gitDir)
 		if err != nil {
 			return "", err
 		}
 		if origin == "" {
-			origin = c.Project // as git takes it
+			origin = dir // as git takes it
 		} else {
-			what = "the project's origin, which its address in .gitmodules is relative to,"
+			what = of + ", which its address in .gitmodules is relative to,"
 			if err := git.CheckURL(origin); err != nil {
 				return "", fmt.Errorf("%s is refused: %w", what, err)
 			}
 		}
 		var ok bool
 		if address, ok = tree.AgainstOrigin(origin, m.address); !ok {
-			return "", errors.New("its address in .gitmodules leads out of the project's origin, which it is relative to")
+			return "", errors.New("its address in .gitmodules leads out of " + of + ", which it is relative to")
 		}
 		if i := strings.IndexAny(address, "/:"); i < 0 || address[i] == '/' {
 			if !filepath.IsAbs(address) {
-				address = filepath.Join(c.Project, address)
+				address = filepath.Join(dir, address)
 			}
 		}
 	}

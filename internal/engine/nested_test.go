@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -8,6 +11,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // The example of the change changes-across-repositories: a company with a shop, a project of its own with an API and the website that
@@ -84,5 +88,57 @@ func TestANeedAcrossUmbrellas(t *testing.T) {
 	}
 	if got, want := order(orderParts(r.Setup.Consumes, []schema.Part{partOf(shopAPI, needs(site, "a.txt")), partOf(site)})), []string{site, shopAPI}; !slices.Equal(got, want) {
 		t.Errorf("up: the order is %q, want %q", got, want)
+	}
+}
+
+// The commands for a repository that is not checked out go to the umbrella that lists it. When the shop is not there either, it comes first.
+func TestAPartOfAProjectBelowThatIsNotCheckedOut(t *testing.T) {
+	t.Parallel()
+	r := aCompany(t, planScratch+readyParts, planScript(scripted(t, planInParts(partOf(shopAPI)))), contractRealms("true"))
+	inShop := filepath.Join(r.Project, shop)
+	update := func(dir, child string) string {
+		return "git -C " + shell.Line(dir) + " submodule update --init -- " + child
+	}
+	// first is the command of the line for the shop's API, "" for no line. It is run as a person would.
+	first := func() string {
+		t.Helper()
+		waits, err := checkOutFirst(r, shopAPI)
+		if err != nil || len(waits) > 1 {
+			t.Fatalf("checkOutFirst() = %+v, %v", waits, err)
+		}
+		if len(waits) == 0 {
+			return ""
+		}
+		_, command, _ := strings.Cut(waits[0].Do, "run: ")
+		if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", command, err, out)
+		}
+		return command
+	}
+	if got := first(); got != "" {
+		t.Errorf("a leaf that is checked out has the command %s", got)
+	}
+	gitOut(t, inShop, "submodule", "deinit", "-q", "-f", "--", "repos/api")
+	if got, want := first(), update(inShop, "repos/api"); got != want {
+		t.Errorf("the command is %s, want %s", got, want)
+	}
+	gitOut(t, inShop, "submodule", "deinit", "-q", "-f", "--all")
+	gitOut(t, r.Project, "submodule", "deinit", "-q", "-f", "--", shop)
+	if got, want := first(), update(r.Project, shop)+" && "+update(inShop, "repos/api"); got != want {
+		t.Errorf("the command is %s, want %s", got, want)
+	}
+	if got := first(); got != "" {
+		t.Errorf("after its command there is one more, %s", got)
+	}
+
+	at, err := pinOfPart(bg, r, shopAPI)
+	if want := gitOut(t, inShop, "rev-parse", "HEAD:repos/api"); err != nil || at.Commit != want {
+		t.Errorf("the pin of the shop's API is %+v, %v; want %s", at, err, want)
+	}
+	if err := os.RemoveAll(at.GitDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pinOfPart(bg, r, shopAPI); err == nil || !strings.HasSuffix(err.Error(), "Run: "+update(inShop, "repos/api")) {
+		t.Errorf("pinOfPart() = %v, want the command for the shop", err)
 	}
 }
