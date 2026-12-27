@@ -126,7 +126,7 @@ func (n newRun) pins(ctx context.Context, s *State, project string) (*schema.Umb
 	if latest == "" { // --from: a new run would begin at the same commit
 		return now, nil
 	}
-	return now, n.pinsBelow(ctx, s, "", project, from.Project, from.Start, latest, was, now)
+	return now, n.pinsBelow(ctx, s, "", project, from.Project, from.Start, latest, was, now, own)
 }
 
 func (n newRun) unreadPins(where string, err error) error {
@@ -142,11 +142,21 @@ func umbrellaAt(ctx context.Context, dir, commit string) (*schema.Umbrella, erro
 }
 
 // pinsBelow is pins for the umbrellas that the one at the path at lists, was at the start and now. The run has it in dir and the operator in
-// theirs. Each is compared at the commits that the one above pins: at start in dir, and at latest in theirs.
-func (n newRun) pinsBelow(ctx context.Context, s *State, at, dir, theirs, start, latest string, was, now *schema.Umbrella) error {
-	for _, p := range was.Paths() {
-		if was.Children[p].Kind != schema.ChildUmbrella || now.Children[p].Kind != schema.ChildUmbrella {
+// theirs. Each is compared at the commits that the one above pins: at start in dir, and at latest in theirs. One that came after the start
+// is compared once the run has it too, own, as the run has it.
+func (n newRun) pinsBelow(ctx context.Context, s *State, at, dir, theirs, start, latest string, was, now, own *schema.Umbrella) error {
+	for _, p := range now.Paths() {
+		start := start
+		if _, had := was.Children[p]; !had {
+			start = "HEAD"
+			if own.Children[p].Kind != schema.ChildUmbrella {
+				continue
+			}
+		} else if was.Children[p].Kind != schema.ChildUmbrella {
 			continue // samePins refused what is gone or of another kind
+		}
+		if now.Children[p].Kind != schema.ChildUmbrella {
+			continue
 		}
 		name, mine, other := path.Join(at, p), filepath.Join(dir, p), filepath.Join(theirs, p)
 		where := filepath.Join(other, schema.UmbrellaFile)
@@ -158,6 +168,9 @@ func (n newRun) pinsBelow(ctx context.Context, s *State, at, dir, theirs, start,
 			at = strings.TrimSpace(string(out))
 			u, err = umbrellaAt(ctx, repository, at)
 			return at, u, err
+		}
+		if _, err := os.Lstat(filepath.Join(other, ".git")); errors.Is(err, fs.ErrNotExist) { // git would take the repository above it
+			return n.unreadPins(where, fmt.Errorf("%s is not checked out there. Run: %s", name, shell.Line("git", "-C", theirs, "submodule", "update", "--init", "--", p)))
 		}
 		began, before, err := pinned(dir, start, mine)
 		if err != nil {
@@ -174,7 +187,7 @@ func (n newRun) pinsBelow(ctx context.Context, s *State, at, dir, theirs, start,
 		if err := n.samePins(s, name, where, before, after, own); err != nil {
 			return err
 		}
-		if err := n.pinsBelow(ctx, s, name, mine, other, began, goes, before, after); err != nil {
+		if err := n.pinsBelow(ctx, s, name, mine, other, began, goes, before, after, own); err != nil {
 			return err
 		}
 	}

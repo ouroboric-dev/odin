@@ -378,6 +378,71 @@ func TestWhatAnUmbrellaBelowPinsNow(t *testing.T) {
 	}
 }
 
+// An umbrella that came after the start is compared once the run has it too, as the run has it.
+func TestAnUmbrellaBelowThatCameAfterTheStart(t *testing.T) {
+	t.Parallel()
+	const shop = "products/shop"
+	for name, c := range map[string]struct {
+		unknown bool // the run does not have it
+		change  bool // the operator's shop pins another realm than that of the run
+		want    string
+	}{
+		"as the run has it":        {false, false, ""},
+		"another realm":            {false, true, "in what guards: products/shop: children.repos/api.realm (was api, is other) ("},
+		"the run does not have it": {true, true, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			project := cloned(t, exampleStudio()) // the run's copy
+			whole := lgit(t, project, "rev-parse", "HEAD")
+			lgit(t, project, "rm", "-q", "--cached", shop)
+			file := filepath.Join(project, schema.UmbrellaFile)
+			u, err := schema.LoadUmbrella(project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			delete(u.Children, shop)
+			if err := u.Save(project); err != nil {
+				t.Fatal(err)
+			}
+			lgit(t, project, "commit", "-q", "-m", "no shop yet", "--", file, shop)
+			start := lgit(t, project, "rev-parse", "HEAD")
+			lgit(t, project, "revert", "--no-edit", "HEAD")
+			if whole == start {
+				t.Fatal("the start has the shop")
+			}
+			operator := filepath.Join(t.TempDir(), "operator")
+			lgit(t, project, "clone", "-q", "--recurse-submodules", project, operator)
+			from := madeFrom(t, operator, start)
+			if c.unknown {
+				lgit(t, project, "reset", "-q", "--hard", start)
+			}
+			if c.change {
+				edit(t, filepath.Join(operator, shop, schema.UmbrellaFile), "realm: api", "realm: other")
+				lgit(t, filepath.Join(operator, shop), "commit", "-q", "-am", "pin")
+				lgit(t, operator, "commit", "-q", "-am", "the shop moves")
+			}
+			_, err = newRun{operator: from}.pins(ctx, &State{}, project)
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Errorf("pins() = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// A fetch in the folder of an umbrella that is not checked out would be one of the repository above it.
+func TestAnUmbrellaBelowThatTheOperatorHasNotCheckedOut(t *testing.T) {
+	t.Parallel()
+	project := cloned(t, exampleStudio()) // the run's copy
+	operator := filepath.Join(t.TempDir(), "operator")
+	lgit(t, project, "clone", "-q", lgit(t, project, "remote", "get-url", "origin"), operator)
+	_, err := newRun{operator: madeFrom(t, operator, lgit(t, project, "rev-parse", "HEAD"))}.pins(ctx, &State{}, project)
+	want := "products/shop is not checked out there. Run: git -C " + operator + " submodule update --init -- products/shop"
+	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "fetch") {
+		t.Errorf("pins() = %v, want %q and no fetch", err, want)
+	}
+}
+
 // A run that keeps its realms names the umbrella whose pin moved.
 func TestAKeptPinOfAnUmbrellaBelow(t *testing.T) {
 	t.Parallel()
