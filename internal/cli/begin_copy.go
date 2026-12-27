@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/shell"
@@ -19,6 +20,23 @@ type begun struct {
 	place    runcopy.Place
 	warnings []string // what the copy leaves out
 	undo     func()   // removes the copy, for a run.Start that refused; that of a run with records stays, since they say why it failed
+}
+
+// noProjectBelow refuses the project in dir for a run that works in it and makes no copy, when it lists a project of its own. Such a run
+// delivers nothing: its commits would stay in the repositories of the listed one. An umbrella.yaml that can't be read is for the start of
+// the run to refuse.
+func noProjectBelow(dir string) error {
+	u, err := schema.LoadUmbrella(dir)
+	if err != nil {
+		return nil
+	}
+	for _, path := range u.Paths() {
+		if u.Children[path].Kind == schema.ChildUmbrella {
+			return fmt.Errorf("the project lists %s as a project of its own (kind: umbrella), and a run that works in the project itself delivers nothing, so its commits would stay in the repositories of that one: "+
+				"leave --disposable-clone out, or start the run in %s", path, filepath.Join(dir, path))
+		}
+	}
+	return nil
 }
 
 // beginCopy makes the copy of the project of o in which a new run works, from the commit that from names (runcopy.Start). It prints

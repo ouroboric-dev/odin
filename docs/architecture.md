@@ -91,8 +91,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   of its repository too, is refused before a folder is made, but for a leaf that cannot be cloned from its address; an
   error or an interrupt after that removes the copy. The project's copy is
   the root of its tree because `copy.json` names it (`internal/tree`), whatever `root` says and whatever lies above.
-  A child of the kind `umbrella` is a project below. `Make` copies one, with what it lists and at any depth, when its caller sets
-  `Spec.Nested`; `ygg run` does not yet, so it refuses such a project, and the run starts in the child's folder. In the copy a project
+  A child of the kind `umbrella` is a project below. `Make` copies one, with what it lists and at any depth. In the copy a project
   below has its git folder as a real folder `.git` in its own folder, and its leaves theirs in `modules/<name>` of that one
   (`Copy.GitDirIn`). `tree.Resolve` takes such a `.git` only for an umbrella and only in a run's copy: in a checkout, and for a leaf, the git
   folder is the one in `modules/` of the umbrella above, whatever stands at `.git`. In a copy a link or a file in place of
@@ -458,9 +457,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   address of the one, in `.gitmodules` or as the origin of its git folder, is that of the other (`tree.Address`). Scheme, password, letter case,
   `.git` and a slash at the end tell nothing. Two ports of one scheme tell two repositories apart, and so do two queries, and two ssh users where the path is from the
   user's home. A host that only the machine's ssh or git settings rename is not seen. The refusal gives the two paths and no address, which can hold a password.
-  Two branches of one repository as two submodules are refused as well: a run has one branch, `ygg/<run-id>`, in a repository, and both would land on it. `ygg run`
-  still refuses a project whose umbrella lists another, also with `--disposable-clone` and under `ygg bridge` (`runcopy.InPlace`),
-  until a landing there is built.
+  Two branches of one repository as two submodules are refused as well: a run has one branch, `ygg/<run-id>`, in a repository, and both would land on it. A run
+  that makes no copy, with `--disposable-clone` or under `ygg bridge`, is refused in a project whose umbrella lists another (`noProjectBelow`):
+  it delivers nothing, so its commits would stay in the repositories of that one.
 - Loads the project's runtime realm (change gallery-runtime, spec §9.4): a realm with no leaf that names
   services and the needs they provide (`provides`), pinned once per project as `runtime` and
   `runtime_version` in `umbrella.yaml`. The spec stage names it under `runtime` in `docs/leaves.yaml`, and
@@ -1232,14 +1231,20 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `ygg run clean` and `ygg run rm` too. `Advance` hands on what the start of the run warned of, and `ygg` says the
   warnings also when `Advance` returns an error. It fails none of them. Any other failure beside it is a sandbox that did not stop.
 - Runs a pointer move's acceptance checks, when the run has a sandbox, in a sandbox that holds a snapshot
-  of the project: the committed files of the umbrella and of each leaf, at the commits they are on, in a
-  plain folder with no git directory. Each leaf realm that defines the check runs it, in realm-name
-  order, on its acceptance stack and with the services `services.For` gives every leaf of the project, in
+  of the umbrella that lists the leaf: its committed files and those of each leaf that it lists itself, at the commits they are on, in a
+  plain folder with no git directory (`run.MoveRunner`). A project that the umbrella lists is an empty folder there. So the check of a leaf
+  of a project below judges that project alone, and paths in the sandbox start at it; the gate, the ledger and the messages have them from the
+  project of the run. The scenarios check of a loop, the input `project`, the grade and the release have the whole tree, with the files of
+  each umbrella. Each leaf realm of that umbrella that defines the check runs it, in realm-name
+  order, on its acceptance stack and with the services `services.For` gives every leaf of the umbrella, in
   a snapshot of its own at `snapshot/<node>/<realm>`; the first failure is the move's, and a project where
-  no realm has the check is refused. What a leaf's working copy holds beyond its commits never reaches it.
+  no realm has the check is refused. Before the first task, the tasks node refuses a plan with a task that could not land where it works
+  (`checkMoves`): in an umbrella where no realm has the check, and in a project below also when the pointer node has `generated` files, which are made
+  for the project alone, when a `pointer-contract` gate judges the move, which reads the index of the leaf's own umbrella alone, or when the
+  move has the scenarios check, whose files are the project's. What a leaf's working copy holds beyond its commits never reaches it.
   A realm whose leaves keep a copy of an API's contract (`leaf.contract_copy`) is one of websites, and its check runs
-  once for each of them at every move, in the order of their paths, whichever leaf moves (`run.AcceptanceRuns`, change
-  changes-across-repositories): with the command of the leaf's shape, the leaf's path in `YGG_WEB_DIR` and that of the
+  once for each of them at every move, in the order of their paths, whichever leaf moves (`run.MoveRuns`, change
+  changes-across-repositories): with the command of the leaf's shape, the leaf's path from its umbrella in `YGG_WEB_DIR` and that of the
   one API it consumes in `YGG_API_DIR`. With several websites, each has a snapshot at `snapshot/<node>/sites/<leaf>`, a
   log and a `check_result` line that name it, and its sandbox stops before the next website's starts. A snapshot is removed
   once its website passed and its sandbox stopped, and stays after a failure, which names the website and says how many

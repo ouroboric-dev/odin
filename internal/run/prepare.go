@@ -298,11 +298,6 @@ func (s *Setup) MoveRuns(repo, check string) ([]AcceptanceRun, error) {
 	return s.acceptanceRuns(s.productOf(repo), check)
 }
 
-// AcceptanceRuns are the runs of the acceptance check on the whole tree.
-func (s *Setup) AcceptanceRuns(check string) ([]AcceptanceRun, error) {
-	return s.acceptanceRuns(wholeTree, check)
-}
-
 func (s *Setup) acceptanceRuns(p part, check string) ([]AcceptanceRun, error) {
 	if check == ScenariosCheck && !p.in("") {
 		return nil, fmt.Errorf("the acceptance check %s cannot run for %s: the scenarios stand in the documents of the project of the run, and a snapshot of %s does not hold them", check, p.at, p.at)

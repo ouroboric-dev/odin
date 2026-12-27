@@ -159,7 +159,7 @@ func tryRealms(t *testing.T, o realmsSetup) (*run.Run, error) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		made, _, err := runcopy.Make(t.Context(), runcopy.Spec{Work: o.work, Run: id, Project: project, Nested: true})
+		made, _, err := runcopy.Make(t.Context(), runcopy.Spec{Work: o.work, Run: id, Project: project})
 		if err != nil {
 			t.Fatal(err)
 		}

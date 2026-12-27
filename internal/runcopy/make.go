@@ -32,9 +32,6 @@ type Spec struct {
 	Work, Run, Project, From string
 	// Begin, when it is set, is told what the run starts from, before Make makes anything. Its error is Make's, as it is.
 	Begin func(Begin) error
-	// Nested says that the run can work in a project that lists projects. The copy then has those too, each with what it lists.
-	// Without it Make refuses such a project.
-	Nested bool
 }
 
 // Begin is what a run starts from: the commit, its branch, "" when a commit was named, and the project file there.
@@ -116,7 +113,7 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 	if err := checkPath(work); err != nil {
 		return nil, nil, err
 	}
-	src, err := openSource(ctx, s.Project, s.From, s.Nested)
+	src, err := openSource(ctx, s.Project, s.From)
 	if err != nil {
 		return nil, nil, err
 	}

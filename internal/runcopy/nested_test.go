@@ -34,7 +34,7 @@ func company(t *testing.T) string {
 func nested(t *testing.T, project string) (c *Copy, dir string) {
 	t.Helper()
 	work := t.TempDir()
-	c, _, err := Make(t.Context(), Spec{Work: work, Run: runID, Project: project, Nested: true})
+	c, _, err := Make(t.Context(), Spec{Work: work, Run: runID, Project: project})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func nested(t *testing.T, project string) (c *Copy, dir string) {
 func notNested(t *testing.T, project string, words ...string) {
 	t.Helper()
 	work := t.TempDir()
-	_, _, err := Make(t.Context(), Spec{Work: work, Run: runID, Project: project, Nested: true})
+	_, _, err := Make(t.Context(), Spec{Work: work, Run: runID, Project: project})
 	refused(t, err, words...)
 	if _, err := os.Lstat(Root(work, runID)); err == nil {
 		t.Error("a refused copy left its folder")
@@ -347,7 +347,7 @@ func TestNotesOfANestedProject(t *testing.T) {
 	run(t, api, "checkout", "-q", "-b", "wip")
 	commit(t, api, "one.txt", "1\n")
 	put(t, filepath.Join(shop, "mine.txt"), "mine\n")
-	_, notes, err := Make(t.Context(), Spec{Work: t.TempDir(), Run: runID, Project: dir, Nested: true})
+	_, notes, err := Make(t.Context(), Spec{Work: t.TempDir(), Run: runID, Project: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func TestNotesOfANestedProject(t *testing.T) {
 	if err := os.Symlink(shop+".moved", shop); err != nil {
 		t.Fatal(err)
 	}
-	src, err := openSource(t.Context(), dir, "", true)
+	src, err := openSource(t.Context(), dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

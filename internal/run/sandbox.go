@@ -213,11 +213,6 @@ func (r *Run) MoveRunner(ctx context.Context, node string, rl *realm.Realm, repo
 	return r.snapshotRunner(ctx, SnapshotKey(node, rl, website), rl, r.Setup.productOf(repo), revs, true)
 }
 
-// WebsiteRunner is SnapshotRunner with a snapshot and a sandbox that only the check of the website leaf uses.
-func (r *Run) WebsiteRunner(ctx context.Context, node string, rl *realm.Realm, leaf string, revs map[string]string) (gungnir.Runner, error) {
-	return r.snapshotRunner(ctx, SnapshotKey(node, rl, leaf), rl, wholeTree, revs, true)
-}
-
 // snapshotRunner is SnapshotRunner; withServices false starts the sandbox with no service, for a snapshot
 // whose commands run no part of the product (the release's build).
 func (r *Run) snapshotRunner(ctx context.Context, key string, rl *realm.Realm, p part, revs map[string]string, withServices bool) (gungnir.Runner, error) {

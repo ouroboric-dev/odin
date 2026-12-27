@@ -345,7 +345,7 @@ func (c *command) runStart(args []string) int {
 	}
 	inPlace := f.disposable || c.ownProject
 	if inPlace {
-		if err := runcopy.InPlace(f.project); err != nil {
+		if err := noProjectBelow(f.project); err != nil {
 			return c.refuse(err)
 		}
 	}

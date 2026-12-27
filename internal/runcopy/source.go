@@ -64,8 +64,8 @@ func (m submodule) relative() bool {
 // name or a path that is not plain, a partial clone, a branch ygg, a pin that its repository lacks, and an address with a
 // password or a token that a leaf would have to be cloned from.
 //
-// With nested, the repositories of a project that it lists are in it too, at any depth. Without, such a project is refused.
-func openSource(ctx context.Context, dir, from string, nested bool) (*source, error) {
+// The repositories of a project that it lists are in it too, at any depth.
+func openSource(ctx context.Context, dir, from string) (*source, error) {
 	p, err := openProject(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -77,11 +77,11 @@ func openSource(ctx context.Context, dir, from string, nested bool) (*source, er
 	if s.branch, s.commit, err = p.start(ctx, from); err != nil {
 		return nil, err
 	}
-	return s, s.open(ctx, s, nested)
+	return s, s.open(ctx, s)
 }
 
 // open reads s at its commit and adds what it lists to the leaves of the source of the run, top.
-func (s *source) open(ctx context.Context, top *source, nested bool) (err error) {
+func (s *source) open(ctx context.Context, top *source) (err error) {
 	if s.origin, err = originOf(ctx, s.own); err != nil {
 		return err
 	}
@@ -102,9 +102,6 @@ func (s *source) open(ctx context.Context, top *source, nested bool) (err error)
 			l.path = s.entry.path + "/" + path
 		}
 		isProject := s.umbrella.Children[path].Kind == schema.ChildUmbrella
-		if isProject && !nested {
-			return listsProject(s.dir, path, "a run's copy does not hold the leaves of such a one")
-		}
 		if err := s.find(ctx, l); err != nil {
 			return fmt.Errorf("the %s %s: %w", called(isProject), l.path, err)
 		}
@@ -116,27 +113,8 @@ func (s *source) open(ctx context.Context, top *source, nested bool) (err error)
 			return fmt.Errorf("the project %s: it is not checked out, so nobody can say which repositories it lists: %s", l.path, s.checkOut(l))
 		}
 		l.below = &source{project: &project{dir: filepath.Join(s.dir, path), own: l.gitDir, common: l.gitDir}, commit: l.pin, entry: l}
-		if err := l.below.open(ctx, top, nested); err != nil {
+		if err := l.below.open(ctx, top); err != nil {
 			return fmt.Errorf("the project %s: %w", l.path, err)
-		}
-	}
-	return nil
-}
-
-func listsProject(dir, path, why string) error {
-	return fmt.Errorf("the project lists %s as a project of its own (kind: umbrella), and %s: start the run in %s", path, why, filepath.Join(dir, path))
-}
-
-// InPlace refuses the project in dir for a run that works in it and makes no copy, when it lists a project of its own: Make refuses it for
-// a run in a copy. An umbrella.yaml that can't be read is for the start of the run to refuse.
-func InPlace(dir string) error {
-	u, err := schema.LoadUmbrella(dir)
-	if err != nil {
-		return nil
-	}
-	for _, path := range u.Paths() {
-		if u.Children[path].Kind == schema.ChildUmbrella {
-			return listsProject(dir, path, "a run that works in the project itself cannot land in the leaves of such a one")
 		}
 	}
 	return nil

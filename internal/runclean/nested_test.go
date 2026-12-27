@@ -31,7 +31,7 @@ func companyWorld(t *testing.T) world {
 	}})
 	gitIn(t, project, "submodule", "update", "-q", "--init", "--recursive")
 	work := t.TempDir()
-	c, _, err := runcopy.Make(t.Context(), runcopy.Spec{Work: work, Run: idA, Project: project, Nested: true})
+	c, _, err := runcopy.Make(t.Context(), runcopy.Spec{Work: work, Run: idA, Project: project})
 	if err != nil {
 		t.Fatal(err)
 	}

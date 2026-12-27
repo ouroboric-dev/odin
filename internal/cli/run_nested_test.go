@@ -1,41 +1,90 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
-	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
-// A run cannot land in a project below its own yet, so ygg run refuses a company that lists one, before it makes anything, whether that
-// project is checked out or not. So does a run that works in the project itself, as with --disposable-clone and under ygg bridge.
-//
-// serial: sets HOME and YGG_HOME.
-func TestANestedRunIsStillRefused(t *testing.T) {
-	work := workFolder(t)
-	_, config := project(t, "script.yaml", "mode: unattended\n")
+// aCompany is a company that lists a shop, which is a project with an app of its own, and a site.
+func aCompany(t *testing.T) string {
+	t.Helper()
 	leaf := treetest.Node{Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Leaf: true}
-	company := treetest.Build(t, treetest.Node{Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Children: map[string]treetest.Node{
-		"products/shop": {Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Children: map[string]treetest.Node{"repos/api": leaf, "repos/web": leaf}},
+	return treetest.Build(t, treetest.Node{Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Children: map[string]treetest.Node{
+		"products/shop": {Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Children: map[string]treetest.Node{"repos/app": leaf}},
 		"products/site": leaf,
 	}})
-	refused := func(when string) {
-		t.Helper()
-		code, out, errOut := ygg(t, "run", "--project", company, "--config", config, "--graph", toyRealm(t))
+}
+
+// A run of a company works in an app of the shop that the company lists, and delivers the app's branch into the person's repository of it.
+// Nothing else of the company or the shop changes: a person moves the pointers after the merge.
+//
+// serial: sets HOME and YGG_HOME.
+func TestARunInAProjectBelow(t *testing.T) {
+	work := workFolder(t)
+	company := aCompany(t)
+	gitIn(t, company, "submodule", "update", "-q", "--init", "--recursive")
+	const app = "products/shop/repos/app"
+	graph := t.TempDir()
+	if err := os.CopyFS(graph, os.DirFS("../../testdata/toy")); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"graph.yaml", "script.yaml"} {
+		put(t, filepath.Join(graph, f), strings.ReplaceAll(read(t, filepath.Join(graph, f)), "repos/app", app))
+	}
+	config := scriptedConfig(t, builtNow, "")
+	dirs := []string{company, filepath.Join(company, "products", "shop"), filepath.Join(company, app)}
+	var before []string
+	for _, dir := range dirs {
+		before = append(before, checkout(t, dir))
+	}
+	code, out, errOut := ygg(t, "run", "--project", company, "--config", config, "--graph", graph)
+	if code != ExitDone {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	place, id := onlyRun(t, work)
+	for i, dir := range dirs {
+		if got := checkout(t, dir); got != before[i] {
+			t.Errorf("the run changed %s:\n%s\nwas\n%s", dir, got, before[i])
+		}
+	}
+	if !delivered(t, dirs[2], id) {
+		t.Errorf("the app has no branch of the run:\n%s%s", out, errOut)
+	}
+	if delivered(t, dirs[1], id) {
+		t.Error("the shop has a branch of the run, whose pointer a person moves")
+	}
+	inCopy := filepath.Join(place.Dir, "products", "shop")
+	if got, want := gitIn(t, inCopy, "rev-parse", "HEAD:repos/app"), gitIn(t, dirs[2], "rev-parse", "ygg/"+id); got != want {
+		t.Errorf("the shop in the copy points at %s, and the delivered branch is at %s", got, want)
+	}
+	if code, out, errOut := ygg(t, "run", "rm", id, "--apply", "--no-containers", "--project", company); code != ExitDone {
+		t.Errorf("ygg run rm: exit %d:\n%s%s", code, out, errOut)
+	}
+	if left := copiesIn(t, work); len(left) != 0 {
+		t.Errorf("the copy is still there, and it held only the run's own pointer beside what was delivered: %v", left)
+	}
+}
+
+// A run that works in the project itself, as with --disposable-clone and under ygg bridge, delivers nothing. In a company that lists a
+// project it is refused before anything is made, whether that project is checked out or not.
+//
+// serial: sets HOME and YGG_HOME.
+func TestARunInPlaceIsRefusedInACompany(t *testing.T) {
+	work := workFolder(t)
+	_, config := project(t, "script.yaml", "mode: unattended\n")
+	company := aCompany(t)
+	args := []string{"--project", company, "--config", config, "--graph", toyRealm(t)}
+	for _, when := range []string{"not checked out", "checked out"} {
+		code, out, errOut := ygg(t, append([]string{"run", "--disposable-clone"}, args...)...)
 		if code != ExitRefused {
 			t.Errorf("%s: exit %d:\n%s%s", when, code, out, errOut)
 		}
-		wants(t, when, errOut, "products/shop", "a project of its own", "start the run in "+filepath.Join(company, "products", "shop"))
-		nothingMade(t, work, company)
-
-		args := []string{"--project", company, "--config", config, "--graph", toyRealm(t)}
-		code, out, errOut = ygg(t, append([]string{"run", "--disposable-clone"}, args...)...)
-		if code != ExitRefused {
-			t.Errorf("%s, in place: exit %d:\n%s%s", when, code, out, errOut)
-		}
-		wants(t, when+", in place", errOut, "products/shop", "a project of its own", "start the run in "+filepath.Join(company, "products", "shop"))
+		wants(t, when, errOut, "products/shop", "a project of its own", "delivers nothing", "start the run in "+filepath.Join(company, "products", "shop"))
 		nothingMade(t, work, company)
 		c := quietCommand(t.Context())
 		c.ownProject = true
@@ -43,10 +92,6 @@ func TestANestedRunIsStillRefused(t *testing.T) {
 			t.Errorf("%s, under the bridge: exit %d", when, code)
 		}
 		nothingMade(t, work, company)
+		gitIn(t, company, "submodule", "update", "-q", "--init", "--recursive")
 	}
-	refused("not checked out")
-	if _, err := git.Run(t.Context(), company, "submodule", "update", "-q", "--init", "--recursive"); err != nil {
-		t.Fatal(err)
-	}
-	refused("checked out")
 }

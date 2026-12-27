@@ -298,6 +298,7 @@ var readsChildren = map[string]string{
 	"internal/starter/starter.go":        "it makes a new project",
 	"internal/cli/deps.go":               "ygg project deps bump: of no run",
 	"internal/routing/wiring.go":         "it reads each umbrella of the tree itself, for the indexes that a run ships",
+	"internal/cli/begin_copy.go":         "a run that makes no copy is refused in a project that lists one",
 	"internal/cli/runitem.go":            "it reads each umbrella of the tree, before there is a run",
 	"internal/private/private.go":        "it reads each umbrella of the tree itself, for the names of what is private",
 	"internal/tree/treetest/treetest.go": "it makes the trees of tests",
