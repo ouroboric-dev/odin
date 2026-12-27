@@ -21,7 +21,9 @@
   var aside = '';        // the words of an answer to another run than the one shown
   var lastSent = null;   // the last reason that the server took: { run, waiting, text }, until its run leaves the stop
   var anew = null;       // the stop that came into an open box in place of another: { waiting, until }, until when Approve takes no click
+  var copied = '';       // the command that Copy took last
   var drawnAnew = null;  // anew, at the last draw: the focus stays on a button of the box, but not from one stop to the next
+  var held = null;       // the stop in which what to do changed, and the button with it: { waiting, until }, as anew
   var NEW_STOP = 1000;
   var saidEarlier = false; // said is of an answer that did not count, to a stop that the page had not seen left
   var sending = null;    // the answer on its way: a second press waits
@@ -108,7 +110,8 @@
   function command(cls, name, words, onclick) {
     var b = make('button', 'cmd ' + cls);
     b.type = 'button';
-    b.append(icon(name), document.createTextNode(words));
+    if (name !== '') b.append(icon(name));
+    b.append(document.createTextNode(words));
     b.addEventListener('click', onclick);
     return b;
   }
@@ -218,14 +221,100 @@
     return wrap;
   }
 
+  // whatToDo is the lines of a stop between two parts: what each says, and under it its command, alone, with Copy.
+  function whatToDo(steps) {
+    var list = make('ul', 'what-to-do');
+    steps.forEach(function (s, i) {
+      var li = make('li');
+      var says = make('p', 'says');
+      if (s.repository !== '') says.append(make('span', 'repo', s.repository), document.createTextNode(' '));
+      says.append(document.createTextNode(s.text));
+      li.append(says);
+      if (s.command !== '') {
+        var row = make('div', 'does');
+        var code = make('code', 'shell');
+        s.command.split(/( --[a-z-]+)(?= )/).forEach(function (piece, at) { // a line does not break inside an option
+          code.append(at % 2 === 1 ? make('span', 'option', piece) : document.createTextNode(piece));
+        });
+        code.id = 'command-' + i;
+        row.append(code);
+        if (s.shell) {
+          var b = make('button', 'cmd copy', copied === s.command ? 'Copied' : 'Copy');
+          b.type = 'button';
+          b.dataset.keep = 'copy-' + i;
+          b.setAttribute('aria-describedby', code.id);
+          b.addEventListener('click', function () { copy(s.command, code); });
+          row.append(b);
+        }
+        li.append(row);
+        if (s.note !== '') li.append(make('p', 'put', s.note));
+      }
+      list.append(li);
+    });
+    return list;
+  }
+
+  // chosen is the command that the person has selected, '' for none: a click selects a command whole.
+  function chosen(el) {
+    var now = window.getSelection();
+    if (!now || now.isCollapsed) return '';
+    var code = Array.from(el.querySelectorAll('.shell')).find(function (c) { return c.contains(now.anchorNode); });
+    return code ? code.textContent : '';
+  }
+
+  // copy puts a command on the clipboard. Where the browser does not let it, the command is selected, for the person to copy.
+  async function copy(command, code) {
+    try {
+      await navigator.clipboard.writeText(command);
+      copied = command;
+      draw();
+    } catch (e) {
+      copied = '';
+      draw();
+      window.getSelection().selectAllChildren(area().querySelector('#' + code.id) || code);
+    }
+  }
+
+  // parts is the parts of the plan in the order in which they are built, each with the ring and the word of its state.
+  function parts(list) {
+    var wrap = make('section', 'parts');
+    wrap.setAttribute('aria-label', 'Parts of the plan, in the order in which they are built');
+    var ol = make('ol');
+    list.forEach(function (p) {
+      var li = make('li');
+      li.append(ring(p.mark, false), make('span', 'repo', p.repository), make('span', 'words', p.words));
+      ol.append(li);
+    });
+    wrap.append(make('h2', '', 'Parts'), ol);
+    return wrap;
+  }
+
+  // freshKeys lets a key press b only when it went down on it while open says so. The focus stays when b takes the place of another
+  // button, and a key that is held then goes on to b: Enter presses with each repeat, and Space when it comes up.
+  function freshKeys(b, open) {
+    var down = false; // Space went down on b as a press of its own
+    b.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var press = !e.repeat && open();
+      if (e.key === ' ' && !e.repeat) down = press;
+      if (!press) e.preventDefault();
+    });
+    b.addEventListener('keyup', function (e) {
+      if (e.key !== ' ') return;
+      if (!down) e.preventDefault();
+      down = false;
+    });
+  }
+
   function decide(waiting) {
+    var part = YggRun.waitOf(doc); // null but at a stop between two parts of a plan
     var stop = { run: picked, waiting: waiting }; // what the person sees: an answer names it, whatever a poll brings
-    var box = make('section', 'decide');
+    var box = make('section', part ? 'decide at-part' : 'decide');
     box.setAttribute('aria-label', 'Decide');
     var since = Date.parse(String(waiting.since).replace(/(\.\d{3})\d+/, '$1'));
     var how = Number.isNaN(since) ? '' : ' · ' + YggRun.span(Date.now() - since) + ' ago';
     var kind = YggRun.stopWords(waiting.gate);
-    box.append(make('p', 'ask', waiting.node + ' waits for you' + (kind ? ': ' + kind : '') + how));
+    box.append(make('p', 'ask', (part ? part.ask : waiting.node + ' waits for you' + (kind ? ': ' + kind : '')) + how));
     var fresh = anew && YggRun.sameStop(anew.waiting, waiting) ? anew : null;
     if (fresh) {
       var said2 = make('p', 'answer', 'The run stopped again: this is a new stop.');
@@ -234,13 +323,20 @@
       said2.setAttribute('role', 'status');
       box.append(said2);
     }
+    if (part) {
+      if (part.steps.length > 0) box.append(make('p', 'help', 'What to do, as last looked at'), whatToDo(part.steps));
+      part.notes.forEach(function (words) { box.append(make('p', 'answer', words)); });
+    }
     var actions = make('div', 'actions');
-    var approve = command('go', 'check', 'Approve', function () { if (!fresh || Date.now() >= fresh.until) answer('approve', stop); });
-    var wait = fresh ? fresh.until - Date.now() : 0;
-    if (wait > 0) { // a press that was on its way to the stop before must not land on this one
+    var until = Math.max(fresh ? fresh.until : 0, held && YggRun.sameStop(held.waiting, waiting) ? held.until : 0);
+    var way = !part || part.go; // it brings the run forward; else a command does, and the button is a quiet one
+    var approve = command(way ? 'go' : '', way ? 'check' : '', part ? part.button : 'Approve', function () { if (Date.now() >= until) answer('approve', stop); });
+    var wait = until - Date.now();
+    if (wait > 0) { // a press that was on its way to the stop or the button before must not land on this one
       approve.setAttribute('aria-disabled', 'true');
       setTimeout(function () { approve.removeAttribute('aria-disabled'); }, wait);
     }
+    freshKeys(approve, function () { return Date.now() >= until; });
     approve.dataset.keep = 'approve';
     actions.append(approve);
     if (YggRun.rejectable(doc, view)) {
@@ -518,6 +614,7 @@
     var again = focused && focused.dataset.fold ? '[data-fold="' + CSS.escape(focused.dataset.fold) + '"]' : '';
     if (focused && focused.dataset.keep) again = drawnAnew === anew ? '[data-keep="' + focused.dataset.keep + '"]' : '#new-stop';
     drawnAnew = anew;
+    var selected = chosen(el);
     if (watcher) { watcher.disconnect(); watcher = null; }
     if (resizing) { window.removeEventListener('resize', resizing); resizing = null; }
     el.replaceChildren();
@@ -536,6 +633,8 @@
       } else {
         fullOpen = false;
         if (doc.waiting) el.append(decide(doc.waiting));
+        var plan = YggRun.partsOf(doc);
+        if (plan.length > 0) el.append(parts(plan));
         el.append(make('hr', 'rule'), halves(YggRun.rows(doc, view, drawn), p));
         var shown = el.querySelector('.overview'); // its frame has a size now that it is on the page
         if (shown && shown.arrange) shown.arrange();
@@ -544,6 +643,8 @@
       el.append(make('p', 'help pad', 'Reading the run.'));
     }
     if (again) { var back = el.querySelector(again); if (back) back.focus(); }
+    var same = selected === '' ? null : Array.from(el.querySelectorAll('.shell')).find(function (c) { return c.textContent === selected; });
+    if (same) window.getSelection().selectAllChildren(same);
   }
 
   // get reads one route of the server's reading, api/<route><id>, and gives its status and its JSON, or null.
@@ -579,12 +680,16 @@
       return false;
     }
     problem = '';
-    var before = doc && doc.waiting;
+    var before = doc && doc.waiting, did = doc && YggRun.waitOf(doc);
     doc = run.json;
     if (!YggRun.sameStop(before, doc.waiting)) {
       anew = before && doc.waiting ? { waiting: doc.waiting, until: Date.now() + NEW_STOP } : null;
       if (before && !saidEarlier) said = ''; // it was said of the stop before
       saidEarlier = false;
+      copied = '';
+    } else {
+      var does = YggRun.waitOf(doc);
+      if (did && does && did.button !== does.button) held = { waiting: doc.waiting, until: Date.now() + NEW_STOP };
     }
     if (lastSent && lastSent.run === id && !YggRun.sameStop(lastSent.waiting, doc.waiting)) lastSent = null;
     // The stages come from the graph the run pinned; when it does not come, the table has no stages.
@@ -603,7 +708,7 @@
   window.YggDetail = {
     ring: ring,
     open: function (id) {
-      if (id !== picked) { picked = id; prevStamps = null; doc = null; view = null; problem = ''; aside = ''; anew = null; folds = {}; said = ''; sending = null; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
+      if (id !== picked) { picked = id; prevStamps = null; doc = null; view = null; problem = ''; aside = ''; anew = null; held = null; folds = {}; said = ''; sending = null; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
       draw();
       return load();
     },

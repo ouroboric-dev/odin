@@ -208,6 +208,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   When `delivery.json` cannot be read the view has no `parts`, and the status says why. The status prints the shortest form of each first, what to merge and the command, and then the lines whole; the text of
   `run report --redact` has the states alone, since the lines name folders, and the folders of the project, of the run's copy and of the home are `[REDACTED]` in all of it (`foldersOf`). A part that was built on the landed commit of another (`on`, written with its start) names
   that one as the first to merge, until it is merged. The check of the view refuses a part that waits with no line.
+  The run page shows the parts, and at the stop each line with its command alone (`YggRun.step` in `runpage/run.js` takes it from the end of the line, after the first `run:`
+  outside quote marks; `TestTheRunPageHasTheCommandOfEachLine` holds it to the lines that `ygg` writes).
 - Gives a session `merged_files` (`withMergedFiles`; R13): the `files` that the part of its task needs, as they were at the merged commit, whatever
   came after it. They are in `.ygg-inputs/merged_files/<repository>/<path>`, each once, with the repository and the commit in the prompt, and go after the
   session as `api_contract` does. A part that needs none gets that word. Before the part starts each must be a regular file at that commit, and all of them at most 4 MiB together,

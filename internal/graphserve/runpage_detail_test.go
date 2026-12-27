@@ -455,3 +455,15 @@ func TestRunPageFocusRingShowsOnTheGround(t *testing.T) {
 		}
 	}
 }
+
+// TestRunPageStylesNoStateAlone: the state of a row or of a box is a class too, so a rule for the word alone would reach it.
+func TestRunPageStylesNoStateAlone(t *testing.T) {
+	b, err := os.ReadFile("runpage/page.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alone := regexp.MustCompile(`(?m)(^|[,}]\s*)\.(todo|doing|running|waiting|building|delivered|merged|done|failed|blocked|paused|interrupted|skipped)\s*[,{]`)
+	if found := alone.FindAllString(string(b), -1); len(found) > 0 {
+		t.Errorf("page.css has a rule for a state alone: %q", found)
+	}
+}

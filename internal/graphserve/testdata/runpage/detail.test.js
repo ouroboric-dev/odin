@@ -18,7 +18,7 @@ function boot() {
     click() { (this.listeners.click || []).forEach((f) => f({ target: this })); }
     enter(text) { this.value = text; (this.listeners.input || []).forEach((f) => f({ target: this })); }
     focus() { ctx.document.activeElement = this; }
-    contains(el) { return this.children.some((c) => c === el || c.contains(el)); }
+    contains(el) { return this === el || this.children.some((c) => c.contains(el)); }
     removeAttribute(k) { delete this.attrs[k]; }
     getBoundingClientRect() { return { width: 0, height: 0, left: 0, top: 0 }; }
     get firstChild() { return this.children[0]; }
@@ -26,7 +26,7 @@ function boot() {
     close() { this.open = false; }
     all() { return this.children.flatMap((c) => [c, ...c.all()]); }
     querySelector(q) { const m = /^\[data-(\w+)="(.*)"\]$/.exec(q); return this.all().find((e) => (m ? e.dataset[m[1]] === m[2] : q === "#" + e.id && e.id)) || null; }
-    querySelectorAll() { return []; }
+    querySelectorAll(q) { return q === ".shell" ? this.all().filter((e) => e.className === "shell") : []; }
   }
   let clock = Date.parse("2026-12-20T12:00:00Z");
   let timers = [];
@@ -35,12 +35,12 @@ function boot() {
   const page = { posts, waiting: null, answer: { status: 202, json: {} }, hold: null, answers: [] };
   const fetch = async (url, init) => {
     if (init && init.method === "POST") { posts.push({ url, body: JSON.parse(init.body) }); if (page.hold) await page.hold; return { status: page.answer.status, json: async () => page.answer.json }; }
-    if (url.startsWith("api/run?")) return { status: 200, json: async () => ({ run: { id: url.slice("api/run?id=".length), state: "stopped", status: "stopped", usage: {}, current: { id: "build", top: "build" } }, nodes: [], tasks: [], answers: page.answers, waiting: page.waiting, }) };
+    if (url.startsWith("api/run?")) return { status: 200, json: async () => ({ run: { id: url.slice("api/run?id=".length), state: "stopped", status: "stopped", usage: {}, current: { id: "build", top: "build" } }, nodes: [], tasks: [], answers: page.answers, waiting: page.waiting, parts: page.parts && structuredClone(page.parts), }) };
     if (url.startsWith("api/view?")) return { status: 200, json: async () => ({ nodes: [{ id: "build", kind: page.kind || "gate" }], refs: [] }) };
     return { status: 404, json: async () => null };
   };
   const ctx = {
-    console, fetch, SERPENT: { open: "", closed: "" }, Date: FakeDate, setTimeout: (f, ms) => { timers.push({ f, at: clock + ms }); return timers.length; }, clearTimeout() {}, CSS: { escape: (s) => s }, localStorage: { getItem: () => null, setItem() {} }, addEventListener() {}, removeEventListener() {},
+    console, fetch, SERPENT: { open: "", closed: "" }, Date: FakeDate, setTimeout: (f, ms) => { timers.push({ f, at: clock + ms }); return timers.length; }, clearTimeout() {}, CSS: { escape: (s) => s }, navigator: { clipboard: { writeText: async (t) => { if (page.noClipboard) throw new Error("no"); page.copied = t; } } }, getSelection: () => ({ anchorNode: page.anchor || null, isCollapsed: !page.anchor, selectAllChildren: (el) => { page.anchor = el; page.selected = el.textContent; } }), localStorage: { getItem: () => null, setItem() {} }, addEventListener() {}, removeEventListener() {},
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     document: { createElement: (t) => new El(t), createElementNS: (n, t) => new El(t), createTextNode: (t) => { const n = new El("#text"); n._text = String(t); return n; },
       getElementById: (id) => (id === "detail" ? panel : null), documentElement: new El("html"), querySelectorAll: () => [], addEventListener() {}, activeElement: null, body },
@@ -51,6 +51,17 @@ function boot() {
   const button = (root, words) => { const b = root.all().find((e) => e.tagName === "button" && e.textContent === words); assert.ok(b, "no button " + words); return b; };
   return Object.assign(page, {
     detail: ctx.YggDetail,
+    find: (cls) => panel.all().filter((e) => e.className.split(" ").includes(cls)),
+    order: () => panel.children.map((e) => e.className),
+    drawn: (el) => { const say = (e) => "<" + e.tagName + (e.className ? "." + e.className : "") + (e.hidden ? " hidden" : "") + ">" + e._text + e.children.map(say).join(""); return say(el); },
+    // key is what a browser does with a key on the element with the focus: Enter is a press when it goes down, again for each repeat, and
+    // Space when it comes up, unless the page takes the event.
+    key: (type, key, repeat) => {
+      const el = ctx.document.activeElement;
+      let taken = false;
+      (el.listeners[type] || []).forEach((f) => f({ key, repeat: !!repeat, target: el, preventDefault() { taken = true; } }));
+      if (!taken && el.tagName === "button" && (type === "keydown" ? key === "Enter" : key === " ")) el.click();
+    },
     press: (words) => button(panel, words).click(),
     later: (ms) => { clock += ms; const due = timers.filter((t) => t.at <= clock); timers = timers.filter((t) => t.at > clock); due.forEach((t) => t.f()); },
     button: (words) => panel.all().find((e) => e.tagName === "button" && e.textContent === words),
@@ -224,5 +235,119 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...mor
     assert.strictEqual(!!p.button("Reject"), there, kind + " " + gate);
     assert.ok(p.button("Approve"));
   }
+
+  // The page of a run without parts is as it was.
+  const none = boot();
+  none.waiting = { ...first, gate: "design" };
+  await none.detail.open("r1");
+  assert.deepStrictEqual(none.order(), ["top", "decide", "rule", "halves"]);
+  const glyph = "<svg>";
+  assert.strictEqual(none.drawn(none.find("decide")[0]), "<section.decide><p.ask>build waits for you: the design · 1h 59m ago<div.actions><button.cmd go>" + glyph + "<#text>Approve<button.cmd invert>" + glyph + "<#text>Reject<button.tool>" + glyph + "<p.answer hidden>");
+
+  // A stop between two parts: which one waits, what to do with each command alone, then the button, and no Reject.
+  const between = boot();
+  between.waiting = { ...first, gate: "part-done" };
+  const push = "ygg run push r1 --project '/work/<b>my</b> folder'", go = "git -C '/work/<b>my</b> folder/repos/api' fetch origin && ygg run approve r1 part-done";
+  between.parts = [{ repository: "repos/api", state: "delivered" }, { repository: "repos/web", state: "waiting", lines: ['"repos/api": push it. Run: ' + push, '"repos/api": merge "<img src=x>" it. Then run: ' + go] }];
+  await between.detail.open("r1");
+  assert.deepStrictEqual(between.order(), ["top", "decide at-part", "parts", "rule", "halves"]);
+  const box = between.find("decide")[0];
+  assert.ok(!box.textContent.includes("build") && box.textContent.startsWith("repos/web waits for repos/api · "), box.textContent);
+  assert.deepStrictEqual(between.find("shell").map((e) => e.textContent), [push, go], "each command is alone, as text");
+  const places = ["repos/web waits", push, go, "does not fetch", "Look again and go on"].map((x) => box.textContent.indexOf(x));
+  assert.ok(places.every((at, i) => at >= 0 && (i === 0 || at > places[i - 1])), "in this order: " + places);
+  assert.ok(!between.button("Reject") && !between.button("Approve"));
+  assert.strictEqual(between.find("parts")[0].textContent, "Partsrepos/apideliveredrepos/webwaiting");
+
+  // Copy takes the command and says so; it keeps the focus and its words through a poll, and where nothing can be copied it is selected.
+  const copies = () => between.find("copy");
+  copies()[1].focus();
+  copies()[1].click();
+  await settle();
+  assert.strictEqual(between.copied, go);
+  assert.deepStrictEqual(copies().map((b) => b.textContent), ["Copy", "Copied"]);
+  assert.strictEqual(between.active(), copies()[1]);
+  await between.detail.refresh();
+  assert.strictEqual(between.active(), copies()[1]);
+  between.noClipboard = true;
+  copies()[0].click();
+  await settle();
+  assert.strictEqual(between.selected, push);
+  assert.deepStrictEqual(copies().map((b) => b.textContent), ["Copy", "Copy"]);
+  // A poll that draws the panel anew keeps the command selected, and selects no other in its place.
+  between.selected = "";
+  await between.detail.refresh();
+  assert.strictEqual(between.selected, push);
+  assert.strictEqual(between.anchor, between.find("shell")[0]);
+  between.selected = "";
+  between.parts[1].lines[0] += " --other";
+  await between.detail.refresh();
+  assert.strictEqual(between.selected, "");
+  between.anchor = null;
+
+  between.press("Look again and go on");
+  await settle();
+  assert.deepStrictEqual(between.posts[0], { url: "api/approve?run=r1", body: names(between.waiting) });
+  assert.ok(between.has("Sent. The run looks again.") && !between.has("sent to build"));
+
+  assert.strictEqual(between.button("Look again and go on").className, "cmd go");
+
+  // Where the command brings the run forward, and not the button, the button is a quiet one.
+  between.parts = [{ repository: "repos/api", state: "delivered" }, { repository: "repos/web", state: "waiting", lines: ['"repos/api": the task T1 was given up. To go on, run: ygg run retry r1 T1', '"repos/api": you did merge it. Then run: ygg run approve r1 part-done --merged \'repos/api=<commit>\''] }];
+  await between.detail.refresh();
+  assert.strictEqual(between.drawn(between.button("Look again")), "<button.cmd ><#text>Look again");
+  assert.deepStrictEqual(between.find("what-to-do")[0].children.map((li) => li.children.map((e) => e.className)), [["says", "does"], ["says", "does", "put"]]);
+
+  // When what to do changes within the stop, and the button with it, the button takes no press for a second and keeps the focus.
+  const merge = '"repos/api": merge it. Then run: ygg run approve r1 part-done', sent = between.posts.length;
+  between.later(1000); // it had changed too
+  between.button("Look again").focus();
+  between.parts[1].lines = [merge];
+  await between.detail.refresh();
+  const on = () => between.button("Look again and go on");
+  assert.strictEqual(on().attrs["aria-disabled"], "true");
+  assert.strictEqual(between.active(), on());
+  assert.ok(!between.has("this is a new stop"));
+  between.press("Look again and go on");
+  between.later(900);
+  between.parts[1].lines = [merge + " "]; // the same button: the second is not begun again
+  await between.detail.refresh();
+  between.press("Look again and go on");
+  await settle();
+  assert.strictEqual(between.posts.length, sent);
+  between.later(100);
+  assert.strictEqual(on().attrs["aria-disabled"], undefined);
+  between.press("Look again and go on");
+  await settle();
+  assert.strictEqual(between.posts.length, sent + 1);
+
+  // A key that was down when the button changed is no press of the new one, for as long as it is held.
+  for (const key of ["Enter", " "]) {
+    between.parts[1].lines = [merge.replace("approve", "retry")];
+    await between.detail.refresh();
+    between.later(1000);
+    between.button("Look again").focus();
+    between.parts[1].lines = [merge];
+    await between.detail.refresh();
+    const before = between.posts.length;
+    between.key("keydown", key, true);
+    between.key("keydown", key); // down again in the pause
+    between.later(1000);
+    between.key("keydown", key, true);
+    between.key("keydown", key, true);
+    between.key("keyup", key);
+    await settle();
+    assert.strictEqual(between.posts.length, before, "held: " + JSON.stringify(key));
+    between.key("keydown", key);
+    between.key("keyup", key);
+    await settle();
+    assert.strictEqual(between.posts.length, before + 1, "pressed anew: " + JSON.stringify(key));
+  }
+
+  // A run that goes on has its parts, and no box.
+  between.waiting = null;
+  between.parts = [{ repository: "repos/api", state: "merged" }, { repository: "repos/web", state: "building" }];
+  await between.detail.refresh();
+  assert.deepStrictEqual(between.order(), ["top", "parts", "rule", "halves"]);
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

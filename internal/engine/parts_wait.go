@@ -333,10 +333,10 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, next runcopy.
 			return nil, ctx.Err()
 		}
 		if err != nil && theirs.HeadGone() { // to name the merge would not help: the default branch has to have it
-			return append(first, line(append([]string{"its merge can't be looked for:", spoken(err.Error()), "Its default branch may have another name now, which this asks."}, then...)...)), nil
+			return append(first, line(append([]string{"its merge can't be looked for:", whyUnread(theirs, err), "Its default branch may have another name now, which this asks."}, then...)...)), nil
 		}
 		if err != nil {
-			return append(first, line(append([]string{"its merge can't be looked for:", spoken(err.Error()), "Put that right."}, then...)...),
+			return append(first, line(append([]string{"its merge can't be looked for:", whyUnread(theirs, err), "Put that right."}, then...)...),
 				line("if you know the merge, name the last commit of the change.", planHolds, "Run:", name)), nil
 		}
 	}
@@ -475,6 +475,15 @@ func givenUpIn(s *run.State, repository string) []string {
 		}
 	}
 	return ids
+}
+
+// whyUnread is a sentence with why the merge in the repository of theirs can't be looked for. That there is no default branch is said in
+// ygg's own words, in which its name is quoted already, and anything else as err has it, between quote marks.
+func whyUnread(theirs runcopy.Pin, err error) string {
+	if theirs.Head == "" && theirs.Lacks != "" {
+		return "it " + metrics.Clean(theirs.Lacks) + "."
+	}
+	return spoken(err.Error())
 }
 
 // spoken is what a planner or a program said, between quote marks as the name of a file is, so that nobody takes it for words of

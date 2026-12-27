@@ -621,7 +621,8 @@ the counts pushed to the right, and the settings button. The work area is two co
 `surface` with a 1 px `border` rule at its right, and the panel of the run, which takes the rest of the width
 (`minmax(0, 1fr)`). The list scrolls on its own, and so does the panel.
 
-The panel is a column, top to bottom: the top (state word and one line), the decide box when the run waits at a gate,
+The panel is a column, top to bottom: the top (state word and one line), the decide box when the run waits at a gate, the
+parts when the plan has several (Components, The parts of a plan),
 a 1 px rule, and the lower part, which takes what is left and never less than 320 px. The lower part is two halves
 under a 1 px vertical rule: the map overview at the left, the stages and tasks table at the right, each scrolling on
 its own. A half can hide to its edge (Components, Hide to the edge), when the edge column is 48 px (a 32 px button with
@@ -798,7 +799,8 @@ Quiet and outlined. A button looks like a control because of its edge, not becau
   (The delete), and Approve for one second after another stop came into an open box (The decide box), which keeps its
   place and its focus by `aria-disabled`. The last two are drawn `muted` on `bg` with a `border` edge.)
 - On the page Approve, Reject, Cancel and the other commands are this button (32 px, higher where its words need two lines, `0 8px`, an icon beside the
-  label); Approve is filled with `accent` and Reject turned over (The decide box).
+  label); Approve is filled with `accent` and Reject turned over (The decide box). A box has one button
+  filled with `accent` at most: the one that brings the run forward, and none where only a command in the terminal does.
 
 ### Value buttons
 
@@ -932,6 +934,40 @@ status line of the box, or for an earlier stop "Your answer did not count: it wa
 markup, what the answer printed (`answers` of the run): while it runs, and after it ended while its gate still waits. When the run
 stopped again after the answer, one line says so ("Your rejection of `<node>` ended. The run stopped again since then."). The
 orange of the box and of Approve promises an action, and the action is carried out; that is not a rule for other surfaces.
+
+### The decide box between two parts
+
+A plan can have several repositories, its parts, which are built in order. A run stops between two of them until a person has
+merged an earlier one. The decide box then says other things, in the order in which a person needs them, and names no node:
+
+1. "`<part>` waits for `<parts>` · 12m ago", in UI. "`<part>` cannot start yet" when what is missing is in the part itself.
+2. "What to do, as last looked at" in Caption `muted`, then one entry for each line of the stop: the repository in Mono Strong at
+   12 px, what the line says in Body, and under it its command, alone and whole, in Mono at 12 px on `surface` with 4 px corners. A
+   long command wraps, but not inside an option. Beside it is **Copy** (the quiet button, words alone: the brand has no
+   icon for it), which says "Copied" until another command is copied or the run leaves the stop. Where the browser gives no
+   clipboard, it selects the command. A click on a command selects it whole, and it stays selected when the panel is drawn anew.
+   Copy is only for a command of `ygg` or `git`, in a line that names its repository first: a phrase that stands for a command that
+   nobody can type has none. A character of a repository's name that does not show stands as its escape, such as `\u200b`. Under a command with `<commit>` in it stands, in Body, "Put
+   the commit in the place of `<commit>`.", unless the line says it.
+3. One sentence for each thing that the button does not do here. The page gives no word that something is live, or which commit was
+   merged: such an answer is given in the terminal, with the command that is there. The box says so for what is live. It says too when
+   the button does not fetch, and when it only looks again.
+4. The button in the place of Approve, that says what it does here. "Look again and go on" has the look of Approve, and
+   is there only when the button can do that for each repository that is waited for. "Look again", when the run cannot go on without
+   a command in the terminal, is the quiet button, words alone as Copy: the command is the way on.
+   The box then has no filled button, and only its `accent` edge says that the run waits. When
+   what to do changes within the stop and the button with it, the new one takes no press for one second, as at a new stop, and keeps
+   the focus. A key that is held then is no press of it. Each sends the same answer to `api/approve`. There is no Reject.
+
+What the answer printed shows without the lines that the box has already.
+
+### The parts of a plan
+
+One row under the decide box, or under the top when the run does not wait, for each run whose plan has several parts: the heading
+"Parts" in UI Strong, then each part in the order in which they are built, with a serpent ring, its repository in Mono Strong at 12 px and
+its state in Caption `muted`. The row wraps. The rings: to do `muted`, waiting `accent`, building `text`, delivered `ok`, all open,
+and merged `ok` and closed, since only then nothing is left to do. A part that was built on another one that is not merged says so:
+"building on `<part>`", then "delivered, merge `<part>` first". A run without parts has no such row, and its page is as it was.
 
 ### Stages and tasks
 
