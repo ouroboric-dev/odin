@@ -25,7 +25,6 @@ import (
 type Names struct {
 	Public       bool // the project itself is public, and so is what is committed in it
 	repositories []repository
-	open         []string // the paths of the public ones, "." for the project
 	called       []string // what the project is called, as a path to its folder ends
 }
 
@@ -91,14 +90,7 @@ func (n *Names) below(ctx context.Context, open map[string]bool, dir, at string,
 	}
 	for _, p := range u.Paths() {
 		c, here := u.Children[p], path.Join(at, p)
-		public := c.Visibility == gungnir.VisibilityPublic
-		var sub *schema.Umbrella
-		if c.Kind == schema.ChildUmbrella {
-			if sub, err = schema.LoadUmbrella(filepath.Join(dir, p)); err != nil {
-				sub = nil
-			}
-			public = public && sub != nil && sub.Visibility == gungnir.VisibilityPublic
-		}
+		sub, public := childOf(dir, p, c)
 		more := []string{addresses[p]}
 		if name := names[p]; name != p { // git gives the path as the name when nobody chooses one
 			more = append(more, name)
@@ -120,6 +112,53 @@ func (n *Names) below(ctx context.Context, open map[string]bool, dir, at string,
 		}
 	}
 	return nil
+}
+
+// childOf says whether the child c at p of the umbrella in dir is public, and gives its own umbrella.yaml when it is an umbrella
+// that can be read.
+func childOf(dir, p string, c schema.Child) (sub *schema.Umbrella, public bool) {
+	public = c.Visibility == gungnir.VisibilityPublic
+	if c.Kind != schema.ChildUmbrella {
+		return nil, public
+	}
+	sub, err := schema.LoadUmbrella(filepath.Join(dir, p))
+	if err != nil {
+		return nil, false
+	}
+	return sub, public && sub.Visibility == gungnir.VisibilityPublic
+}
+
+// Public are the public repositories of paths in the project at dir, "." for the project itself. It reads the umbrella.yaml files alone.
+func Public(dir string, paths []string) ([]string, error) {
+	u, err := schema.LoadUmbrella(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("who can read the repositories: %w", err)
+	}
+	var out []string
+	keep := func(at string) {
+		if slices.Contains(paths, at) {
+			out = append(out, at)
+		}
+	}
+	if u.Visibility == gungnir.VisibilityPublic {
+		keep(".")
+	}
+	var below func(dir, at string, u *schema.Umbrella)
+	below = func(dir, at string, u *schema.Umbrella) {
+		for _, p := range u.Paths() {
+			sub, public := childOf(dir, p, u.Children[p])
+			if public {
+				keep(path.Join(at, p))
+			}
+			if sub != nil {
+				below(filepath.Join(dir, p), path.Join(at, p), sub)
+			}
+		}
+	}
+	below(dir, "", u)
+	return out, nil
 }
 
 // add keeps what the repository r is called: its address and more of its names.
@@ -145,7 +184,6 @@ func (n *Names) add(open map[string]bool, r repository, public bool, owner strin
 		n.repositories = append(n.repositories, r)
 		return
 	}
-	n.open = append(n.open, r.path)
 	for _, w := range r.words {
 		open[w] = true
 	}
@@ -164,9 +202,6 @@ func lastOf(address string) string {
 
 // Any says whether anything of the project is private.
 func (n *Names) Any() bool { return len(n.repositories) > 0 }
-
-// IsPublic says whether the repository at path from the project, "." for the project itself, is public.
-func (n *Names) IsPublic(path string) bool { return slices.Contains(n.open, path) }
 
 // Say is what a person is told of files that go into a public repository, each given as a person reads it, and name the private
 // repositories of names, as In gives them: a sentence without its full stop.

@@ -165,6 +165,27 @@ func TestTheSpecOfADeliveryThatNamesAPrivateRepository(t *testing.T) {
 	}
 }
 
+// Names that can't be read matter only where a public repository gets the text.
+func TestNamesThatCannotBeReadWithNothingPublic(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	put(t, filepath.Join(dir, schema.UmbrellaFile), "root: true\nowner: studio\nvisibility: private\nchildren:\n"+
+		"  repos/api: {kind: leaf, owner: studio, visibility: private}\n  repos/web: {kind: leaf, owner: studio, visibility: public}\n")
+	put(t, filepath.Join(dir, ".gitmodules"), "[submodule \"repos/app\n")
+	gitIn(t, dir, "init", "-q")
+	say := func(at ...string) string {
+		var out strings.Builder
+		newCommand(t.Context(), nil, &out, io.Discard).beware(dir, dir, "report.md", []byte("It calls repos/api.\n"), at)
+		return out.String()
+	}
+	if out := say(".", "repos/api"); out != "" {
+		t.Errorf("with nothing public it says\n%s", out)
+	}
+	if out := say(".", "repos/web"); !strings.HasPrefix(out, "ygg can't tell whether report.md names a private repository: ") {
+		t.Errorf("with a public website it says\n%s", out)
+	}
+}
+
 // The status has each sentence, and the text that a person pastes elsewhere has their number alone.
 func TestTheStatusSaysWhatGoesIntoAPublicRepository(t *testing.T) {
 	t.Parallel()

@@ -16,13 +16,16 @@ import (
 // beware prints a line when text, which a person can put into a public repository as file, names a private repository of the project.
 // The run works in dir, which is project or a copy of it. at are the repositories to put it in. Where that is the project alone, a name that the project lists gets a short line.
 func (c *command) beware(dir, project, file string, text []byte, at []string) {
-	names, err := private.Of(c.ctx, dir, project)
-	if err != nil {
-		shell.Tell(c.out, "ygg can't tell whether %s names a private repository: %s\n", shown(file), sentence(err.Error()))
+	at, err := private.Public(dir, at)
+	if err == nil && len(at) == 0 {
 		return
 	}
-	at = slices.DeleteFunc(slices.Clone(at), func(p string) bool { return !names.IsPublic(p) })
-	if len(at) == 0 {
+	var names *private.Names
+	if err == nil {
+		names, err = private.Of(c.ctx, dir, project)
+	}
+	if err != nil {
+		shell.Tell(c.out, "ygg can't tell whether %s names a private repository: %s\n", shown(file), sentence(err.Error()))
 		return
 	}
 	in := names.In(file, text)
