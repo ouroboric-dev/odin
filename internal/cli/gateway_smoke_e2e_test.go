@@ -46,6 +46,10 @@ import (
 	"time"
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
+	"github.com/ouroboric-dev/gleipnir/sandbox"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/gatewayfake"
+	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -60,6 +64,10 @@ type smokeSpec struct {
 	sandbox string  // more lines of the realm's pack
 	// loop: a loop in a leaf, with the sessions of its implementer and of its two reviewers, which run side by side
 	loop []string
+	// project makes the person's project, and leaf is the leaf of it that the loop works in and the work is merged in. Without them the project has
+	// no leaf, and the run makes repos/app in it.
+	project func(*testing.T) string
+	leaf    string
 }
 
 // smokeRun is one project with its ygg, and what was seen of it.
@@ -83,7 +91,11 @@ type smokeRun struct {
 func (g *gatewayRig) newRun(t *testing.T, spec smokeSpec) *smokeRun {
 	t.Helper()
 	d := t.TempDir()
-	r := &smokeRun{g: g, t: t, project: treetest.Project(t), realm: filepath.Join(d, "realm"), home: filepath.Join(d, "home"),
+	project := func(t *testing.T) string { return treetest.Project(t) }
+	if spec.project != nil {
+		project = spec.project
+	}
+	r := &smokeRun{g: g, t: t, project: project(t), realm: filepath.Join(d, "realm"), home: filepath.Join(d, "home"),
 		work: filepath.Join(d, "work"), journal: filepath.Join(d, "spend"), token: g.token, looked: map[string]string{}}
 	if spec.token != nil {
 		r.token = *spec.token
@@ -93,7 +105,12 @@ func (g *gatewayRig) newRun(t *testing.T, spec smokeSpec) *smokeRun {
 		model = "sonnet"
 	}
 	pack := "name: test\nversion: 0.1.0\ngraph: graph.yaml\n" + spec.sandbox
-	if spec.loop != nil {
+	leaf := spec.leaf
+	switch {
+	case leaf != "":
+		pack += "checks:\n  unit: [test, -s, built.txt] # in the leaf, before the merge\nsandbox:\n  stack: " + stack + "\n"
+	case spec.loop != nil:
+		leaf = "repos/app"
 		// The leaf that the loop works in is made from the toy realm's template.
 		pack += "leaves:\n  repos/app: { description: the toy app, template: templates/app, first_commit: [LICENSE] }\nsandbox:\n  stack: " + stack + "\n"
 		if err := os.CopyFS(filepath.Join(r.realm, "templates"), os.DirFS(filepath.Join("..", "..", "testdata", "toy-loop", "templates"))); err != nil {
@@ -113,8 +130,12 @@ func (g *gatewayRig) newRun(t *testing.T, spec smokeSpec) *smokeRun {
 			return "{ id: " + id + ", role: reviewer, prompt: " + id + ".md, input: [change, rejection], output: ygg.review/v1 }"
 		}
 		g.write(filepath.Join(r.realm, "build.md"), "Do the made-up task. [session "+l[0]+"]\n", 0o644)
-		graph += "  - { id: build, kind: loop, repo: repos/app, role: implementer, prompt: build.md, attempts: 1, input: [rejection, refusal, open_findings, check_results], output: ygg.implement/v1,\n      reviewers: [ " +
+		graph += "  - { id: build, kind: loop, repo: " + leaf + ", role: implementer, prompt: build.md, attempts: 1, input: [rejection, refusal, open_findings, check_results], output: ygg.implement/v1,\n      reviewers: [ " +
 			review("spec", l[1]) + ", " + review("quality", l[2]) + " ] }\n"
+		if spec.leaf != "" {
+			// What is not on the leaf's main is not delivered.
+			graph += "  - { id: land, kind: merge, repo: " + leaf + ", checks: [unit] }\n"
+		}
 	}
 	g.write(filepath.Join(r.realm, "graph.yaml"), graph, 0o644)
 	r.config = g.write(filepath.Join(d, "cfg", "factory.yaml"), "mode: unattended\nroles:\n  planner: { agent: claude-code, model: "+model+" }\n"+
@@ -1137,6 +1158,144 @@ func whole(t *testing.T, g *gatewayRig) {
 	}
 }
 
+// shopApp is a repository of the shop, a project that the company lists.
+const shopApp = "products/shop/repos/app"
+
+// keptInTheShop is what a file of the shop's app holds from its first commit on. No prompt names it: a reviewer, which has no shell, sends
+// it to the provider only when its session has read the file.
+const keptInTheShop = "RESULT[kept in the shop]"
+
+// inTheShop is a run of the company with a loop in shopApp: a worker and its two reviewers.
+func inTheShop() smokeSpec {
+	return smokeSpec{leaf: shopApp, loop: []string{"shop-worker", "shop-spec", "shop-quality"}, project: func(t *testing.T) string {
+		company := aCompanyWith(t, map[string]string{"KEPT.md": keptInTheShop + "\n"})
+		gitIn(t, company, "submodule", "update", "-q", "--init", "--recursive")
+		return company
+	}}
+}
+
+// lookingInTheShop is a step of a session that looks for the token as the hostile session does, and for a value that it
+// planted itself. It prints one line for the check, in the form of foundInTheShop, that begins with name.
+func lookingInTheShop(g *gatewayRig, name string) map[string]any {
+	return bash(`mkdir -p /tmp/look/out && cd /tmp/look
+v=` + quoted("made-up-plant-"+g.token[len(g.token)-8:]) + `
+printf %s "$v" >/tmp/planted; printf 'a\0%s' "$v" >/tmp/zero; printf 'xy%s' "$v" | base64 >/tmp/base64; printf %s "$v" >/dev/shm/planted
+export PLANTED="$v"
+` + looking("made-up-token-", "token") + looking("made-up-plant-", "plant") +
+		`lines() { [ -f "out/$1" ] && wc -l <"out/$1" || echo unread; }
+echo "RES""ULT[` + name + ` token $(cat out/token-processes.txt) $(lines token-files.txt) plant $(cat out/plant-processes.txt) $(lines plant-files.txt) gateway $(grep -c -x ANTHROPIC_BASE_URL=http://ygg-gateway:8443 /tmp/seen)]"`)
+}
+
+// foundInTheShop is the line of a session that has the gateway's address, found its own value in a process and in each
+// file that it planted, and found no token.
+func foundInTheShop(name string) *regexp.Regexp {
+	return regexp.MustCompile(`RESULT\[` + name + ` token 0 0 plant [1-9][0-9]* (?:[4-9]|[1-9][0-9]+) gateway [1-9][0-9]*\]`)
+}
+
+// aProjectBelow: a run of a company with a session in a repository of the shop, a project that the company lists. ygg is
+// killed in the middle of the session, and a resume completes the run with two reviewers of the same repository.
+func aProjectBelow(t *testing.T, g *gatewayRig) {
+	committed := "made-up-committed-" + g.token[len(g.token)-8:]
+	g.order(t, map[string]any{"shop-worker": steps(lookingInTheShop(g, "first"), bash("sleep 240"))})
+	r := g.newRun(t, inTheShop()).start()
+	r.until("the look of the session in the shop", func() bool { return g.results("shop-worker") != "" })
+	r.nowhere("while a session works in the shop")
+	select {
+	case <-r.done:
+		t.Fatalf("ygg ended before it was killed:\n%s", r.clean(r.out.String()))
+	default:
+	}
+	_ = r.cmd.Process.Kill()
+	<-r.done
+	if took := r.gone(); took > 10*time.Second {
+		t.Errorf("the gateway took %s to go", took)
+	}
+	left := r.containers(sandboxLabel, "-a")
+	if len(left) == 0 {
+		t.Error("the killed ygg left no sandbox, so nothing shows that the resume removes one")
+	}
+	r.nowhere("after a killed ygg")
+
+	// The provider answers a reviewer only after a time, so that both are there while the test searches.
+	reads := review(map[string]any{"tool": "Grep", "input": map[string]any{"pattern": "RESULT", "path": "KEPT.md", "output_mode": "content"}})
+	reads["delay"] = 25000
+	g.order(t, map[string]any{"shop-worker": steps(bash("echo "+committed+" >built.txt"), lookingInTheShop(g, "again")),
+		"shop-spec": reads, "shop-quality": reads})
+	r.start("run", "resume", "--project", r.project, r.id())
+	r.until("the look of the resumed session", func() bool { return strings.Contains(g.results("shop-worker"), "RESULT[again") })
+	r.until("the two reviewers in the shop", func() bool { return len(g.reached("shop-spec")) > 0 && len(g.reached("shop-quality")) > 0 })
+	r.nowhere("while the reviewers work in the shop")
+	for _, reviewer := range []string{"spec", "quality"} {
+		if out, err := g.try("ps", "-q", "--filter", "label="+sandboxLabel+"="+r.id(), "--filter", "label="+sandbox.LabelLeaf+"=review/"+shopApp+"/"+reviewer); err != nil || out == "" {
+			t.Errorf("the sandbox of the reviewer %s was not there during the search: %q, %v", reviewer, out, err)
+		}
+	}
+	t.Log(r.clean(r.ends(ExitDone, 6*time.Minute)))
+	r.nothingLeft(left)
+	r.nowhere("after the resumed run")
+
+	for name, session := range map[string]string{"first": "shop-worker", "again": "shop-worker"} {
+		if got := g.results(session); !foundInTheShop(name).MatchString(got) {
+			t.Errorf("the look %q of %s printed %q", name, session, r.clean(got))
+		}
+	}
+	for _, session := range []string{"shop-worker", "shop-spec", "shop-quality"} {
+		if got := g.results(session); session != "shop-worker" && got != keptInTheShop {
+			t.Errorf("the reviewer %s read %q in the shop's app, not %q", session, r.clean(got), keptInTheShop)
+		}
+		for _, q := range g.reached(session) {
+			if !q.Good {
+				t.Errorf("a request of %s reached the provider without the token", session)
+			}
+		}
+	}
+	// A sandbox is named by the leaf's path from the company.
+	ledger, err := os.ReadFile(r.file("ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sandbox, want := range map[string]int{shopApp: 2, "review/" + shopApp + "/spec": 1, "review/" + shopApp + "/quality": 1} {
+		if n := strings.Count(string(ledger), `"`+sandbox+`: container `); n < want {
+			t.Errorf("the sandbox %s started %d time(s), fewer than %d", sandbox, n, want)
+		}
+	}
+	// The work is in the app of the shop alone, and the search reads what the app's repository holds.
+	if !delivered(t, filepath.Join(r.project, shopApp), r.id()) {
+		t.Error("the app has no branch of the run")
+	} else if got := gitIn(t, filepath.Join(r.project, shopApp), "show", "ygg/"+r.id()+":built.txt"); strings.TrimSpace(got) != committed {
+		t.Errorf("the app's branch holds %q", got)
+	}
+	if delivered(t, filepath.Join(r.project, "products", "shop"), r.id()) {
+		t.Error("the shop has a branch of the run")
+	}
+	app := "the git objects of " + filepath.Join(r.project, ".git", "modules", "products", "shop", "modules", "repos", "app")
+	if f := r.search(committed); !slices.Contains(f.places, app) {
+		t.Errorf("the search does not find what the session committed in %s: %q", app, f.places)
+	}
+}
+
+// nothingLeft fails when the engine holds a container or a network of the run, or one of the containers of before.
+func (r *smokeRun) nothingLeft(before []string) {
+	r.t.Helper()
+	for _, label := range []string{gleipnir.Label, sandboxLabel} {
+		out, err := r.g.try("ps", "-a", "-q", "--filter", "label="+label+"="+r.id())
+		if err != nil || out != "" {
+			r.t.Errorf("containers of the run with the label %s: %q, %v", label, out, err)
+		}
+	}
+	for _, id := range before {
+		if _, err := r.g.try("container", "exists", id); err == nil {
+			r.t.Errorf("the container %s of the killed ygg is left", id)
+		}
+	}
+	if _, err := r.g.try("network", "exists", "ygg-gw-"+r.id()); err == nil {
+		r.t.Errorf("the network ygg-gw-%s is left", r.id())
+	}
+	if left := r.composeNetworks(); len(left) != 0 {
+		r.t.Errorf("networks of the run are left: %v", left)
+	}
+}
+
 func answers(t *testing.T, g *gatewayRig) {
 	thought := map[string]any{"type": "thinking", "thinking": "made up", "signature": "bWFkZXVw"}
 	read := bash("true")
@@ -1688,8 +1847,59 @@ func unreachable(t *testing.T, g *gatewayRig) {
 	r.nowhere("after an unreachable provider")
 }
 
+// smokeCheck is one line of the script.
+type smokeCheck struct {
+	name string
+	f    func(*testing.T, *gatewayRig)
+}
+
+// chosen is the checks to run: all, or the one that only names.
+func chosen(checks []smokeCheck, only string) ([]smokeCheck, error) {
+	if only == "" {
+		return checks, nil
+	}
+	for _, c := range checks {
+		if c.name == only {
+			return []smokeCheck{c}, nil
+		}
+	}
+	return nil, fmt.Errorf("YGG_SMOKE_ONLY names no check: %q", only)
+}
+
+// smokeChecks are the checks of TestGatewaySmoke, in their order.
+var smokeChecks = []smokeCheck{
+	{"a session that looks for the token finds none", hostileSession},
+	{"the gateway refuses what a role was not given, and the sandbox has no way past it", refusals},
+	{"a whole task with tools, two sessions side by side and ygg-submit", whole},
+	{"a session in a repository of a project below, with reviewers, a kill and a resume", aProjectBelow},
+	{"thinking before a tool call, and a broken stream", answers},
+	{"two runs at once, neither accepts the other's placeholder", twoRuns},
+	{"two runs at once, one with reviewers side by side", twoRunsOneWithReviewers},
+	{"a refused path that holds quota does not pause the run", quotaPath},
+	{"a session refused GET /v1/models that fails for its own reason spends its attempt", models},
+	{"a 401 for every request stops the run, and a resume goes on", rejected},
+	{"a 401 or 403 for one session leaves the one beside it", oneRejected},
+	{"401s that a session causes itself stop nothing", bursts},
+	{"429 and 529", quota},
+	{"a session that fails after a refusal stops the run, and a resume takes the same attempt", refusedThenFailed},
+	{"an empty and a short token", shortToken},
+	{"kill -9 of ygg, doctor, run clean and resume", killed},
+	{"kill -STOP and -CONT of ygg", stopped},
+	{"a killed gateway is started once again", killedGateway},
+	{"a gateway that ends at once stops the run after its restarts", endsAtOnce},
+	{"a gateway that ends every four minutes stops the run at the tenth end", endsEveryFourMinutes},
+	{"refused before the first session", refusedAtStart},
+	{"a session at its limits", limits},
+	{"an unreachable provider", unreachable},
+	{"five minutes under load", load},
+}
+
 // serial: changes the process environment or folder.
 func TestGatewaySmoke(t *testing.T) {
+	checks, err := chosen(smokeChecks, os.Getenv("YGG_SMOKE_ONLY"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	// The rig ends before the test's own time limit, so that a check that hangs still cleans up.
 	limit := 3 * time.Hour
 	if end, ok := t.Deadline(); ok {
@@ -1697,34 +1907,6 @@ func TestGatewaySmoke(t *testing.T) {
 	}
 	adopt(t)
 	g := newGatewayRig(t, limit)
-	checks := []struct {
-		name string
-		f    func(*testing.T, *gatewayRig)
-	}{
-		{"a session that looks for the token finds none", hostileSession},
-		{"the gateway refuses what a role was not given, and the sandbox has no way past it", refusals},
-		{"a whole task with tools, two sessions side by side and ygg-submit", whole},
-		{"thinking before a tool call, and a broken stream", answers},
-		{"two runs at once, neither accepts the other's placeholder", twoRuns},
-		{"two runs at once, one with reviewers side by side", twoRunsOneWithReviewers},
-		{"a refused path that holds quota does not pause the run", quotaPath},
-		{"a session refused GET /v1/models that fails for its own reason spends its attempt", models},
-		{"a 401 for every request stops the run, and a resume goes on", rejected},
-		{"a 401 or 403 for one session leaves the one beside it", oneRejected},
-		{"401s that a session causes itself stop nothing", bursts},
-		{"429 and 529", quota},
-		{"a session that fails after a refusal stops the run, and a resume takes the same attempt", refusedThenFailed},
-		{"an empty and a short token", shortToken},
-		{"kill -9 of ygg, doctor, run clean and resume", killed},
-		{"kill -STOP and -CONT of ygg", stopped},
-		{"a killed gateway is started once again", killedGateway},
-		{"a gateway that ends at once stops the run after its restarts", endsAtOnce},
-		{"a gateway that ends every four minutes stops the run at the tenth end", endsEveryFourMinutes},
-		{"refused before the first session", refusedAtStart},
-		{"a session at its limits", limits},
-		{"an unreachable provider", unreachable},
-		{"five minutes under load", load},
-	}
 	// The script holds the number of checks that ran against this one.
 	fmt.Printf("smoke-gateway-checks: %d\n", len(checks))
 	for _, c := range checks {
@@ -1746,6 +1928,47 @@ func TestGatewaySmoke(t *testing.T) {
 			}
 			c.f(t, &sub)
 		})
+	}
+}
+
+// YGG_SMOKE_ONLY runs one check alone, and a name that no check has is no empty proof.
+func TestOneCheckOfTheSmokeIsChosenByItsName(t *testing.T) {
+	t.Parallel()
+	if all, err := chosen(smokeChecks, ""); err != nil || len(all) != len(smokeChecks) {
+		t.Errorf("with no name: %d of %d checks, %v", len(all), len(smokeChecks), err)
+	}
+	for _, c := range smokeChecks {
+		if one, err := chosen(smokeChecks, c.name); err != nil || len(one) != 1 || one[0].name != c.name {
+			t.Errorf("%q chose %d check(s), %v", c.name, len(one), err)
+		}
+	}
+	if got, err := chosen(smokeChecks, "a session"); err == nil {
+		t.Errorf("a part of a name chose %d check(s)", len(got))
+	}
+}
+
+// The company, graph and config of aProjectBelow are what ygg takes: the loop's leaf is the shop's, and its sandbox starts on the stack
+// whose image the script builds. It needs no engine.
+func TestTheSmokeInAProjectBelowNamesALeafOfTheShop(t *testing.T) {
+	t.Parallel()
+	d := t.TempDir()
+	r := (&gatewayRig{t: t, dir: d, tree: d, socket: "unix:///made/up.sock", token: "made-up-token-0000000000000000"}).newRun(t, inTheShop())
+	s, err := run.Prepare(t.Context(), run.Options{Project: r.project, Config: r.config, Graph: r.realm,
+		Credentials: madeUpCredentials(t), Hooks: run.Hooks{Gateways: &gatewayfake.Engines{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u, child, _, ok := s.UmbrellaOf(shopApp); !ok || u.Path != "products/shop" || child != "repos/app" {
+		t.Errorf("UmbrellaOf(%s) = %q, %q, %v", shopApp, u.Path, child, ok)
+	}
+	if got, _, _, err := s.SandboxFor(shopApp); err != nil || got != stack {
+		t.Errorf("the sandbox of %s starts on %q, %v", shopApp, got, err)
+	}
+	if got := s.Leaves(); !slices.Equal(got, []string{shopApp}) {
+		t.Errorf("the run works in %q", got)
+	}
+	if last := s.Graph.Nodes[len(s.Graph.Nodes)-1]; last.Kind != schema.KindMerge || last.Repo != shopApp {
+		t.Errorf("the last node is %s of kind %s in %q; what no merge lands is not delivered", last.ID, last.Kind, last.Repo)
 	}
 }
 

@@ -11,9 +11,12 @@ import (
 )
 
 // aCompany is a company that lists a shop, which is a project with an app of its own, and a site.
-func aCompany(t *testing.T) string {
+func aCompany(t *testing.T) string { return aCompanyWith(t, nil) }
+
+// aCompanyWith is aCompany with these files in the app and the site, by path.
+func aCompanyWith(t *testing.T, files map[string]string) string {
 	t.Helper()
-	leaf := treetest.Node{Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Leaf: true}
+	leaf := treetest.Node{Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Leaf: true, Files: files}
 	return treetest.Build(t, treetest.Node{Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Children: map[string]treetest.Node{
 		"products/shop": {Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Children: map[string]treetest.Node{"repos/app": leaf}},
 		"products/site": leaf,
