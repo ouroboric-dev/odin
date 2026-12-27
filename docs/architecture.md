@@ -1241,7 +1241,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   no realm has the check is refused. Before the first task, the tasks node refuses a plan with a task that could not land where it works
   (`checkMoves`): in an umbrella where no realm has the check, and in a project below also when the pointer node has `generated` files, which are made
   for the project alone, when a `pointer-contract` gate judges the move, which reads the index of the leaf's own umbrella alone, or when the
-  move has the scenarios check, whose files are the project's. What a leaf's working copy holds beyond its commits never reaches it.
+  move has the scenarios check, whose files are the project's. The start of a run asks the same for each project below and prints a
+  line for one that no task can be in (`NoTaskBelow`), since the refusal comes after a paid plan. A node outside the tasks that names such a
+  leaf fails where it runs, for the indexes (`shipRouting`) and for the gate (`contractJudgement`). What a leaf's working copy holds beyond its commits never reaches it.
   A realm whose leaves keep a copy of an API's contract (`leaf.contract_copy`) is one of websites, and its check runs
   once for each of them at every move, in the order of their paths, whichever leaf moves (`run.MoveRuns`, change
   changes-across-repositories): with the command of the leaf's shape, the leaf's path from its umbrella in `YGG_WEB_DIR` and that of the

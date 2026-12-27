@@ -34,7 +34,8 @@ const maxIndexBytes = 8 << 20
 // of the next pointer node: the changes between the commit the project points at and the leaf's main, in
 // the leaf's own git, against the impact index of the last shipped version (HEAD of the project). The
 // index is Odin's: a leaf can't write it before the move is committed. The changes are the files Judge judged:
-// those named like a contract, each with its two versions, and those the folder rule selects.
+// those named like a contract, each with its two versions, and those the folder rule selects. A leaf of a project below
+// is refused: the index of that project does not have the readers outside it.
 func contractJudgement(ctx context.Context, r *run.Run, gateNode schema.Node) (routing.Judgement, string, []routing.Change, error) {
 	var p schema.Node
 	nodes := r.Nodes()
@@ -52,6 +53,9 @@ func contractJudgement(ctx context.Context, r *run.Run, gateNode schema.Node) (r
 		return routing.Judgement{}, "", nil, err
 	}
 	parent, leafNode := tn[len(tn)-2], tn[len(tn)-1]
+	if parent.Dir != r.Project {
+		return routing.Judgement{}, "", nil, &nodeFailure{fmt.Errorf("gate %s (%s) reads who uses a contract in the index of %s alone, and would pass a change that breaks a repository outside it: use a graph without the gate for %s", gateNode.ID, gateNode.Gate, parent.Path, p.Repo)}
+	}
 	child, err := filepath.Rel(parent.Dir, leafNode.Dir)
 	if err != nil {
 		return routing.Judgement{}, "", nil, err

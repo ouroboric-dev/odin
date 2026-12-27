@@ -39,16 +39,17 @@ func TestWhatNoTaskOfAProjectBelowCanHave(t *testing.T) {
 		nodes  string // the nodes of a task after its merge
 		accept string // the realm that has the check accept
 		at     string
+		said   bool     // the start says that the graph takes no task in the shop
 		want   []string // in the refusal; none when the task starts
 	}{
-		"a contract gate":                 {gate + move(""), "", shopAPI, []string{shopAPI, "judge", "pointer-contract", shop}},
-		"a contract gate in the project":  {gate + move(""), "", site, nil},
-		"an index":                        {move(", generated: [REPOS.md]"), "", shopAPI, []string{shopAPI, "move", "REPOS.md", shop}},
-		"an index in the project":         {move(", generated: [REPOS.md]"), "", site, nil},
-		"a check of the site alone":       {move(", acceptance: [accept]"), "web-toy", shopAPI, []string{shopAPI, "move", "accept", shop}},
-		"that check in the project":       {move(", acceptance: [accept]"), "web-toy", site, nil},
-		"a check of the shop alone":       {move(", acceptance: [accept]"), "api-toy", site, []string{site, "move", "accept", "the project"}},
-		"that check in the project below": {move(", acceptance: [accept]"), "api-toy", shopAPI, nil},
+		"a contract gate":                 {gate + move(""), "", shopAPI, true, []string{shopAPI, "judge", "pointer-contract", shop}},
+		"a contract gate in the project":  {gate + move(""), "", site, true, nil},
+		"an index":                        {move(", generated: [REPOS.md]"), "", shopAPI, true, []string{shopAPI, "move", "REPOS.md", shop}},
+		"an index in the project":         {move(", generated: [REPOS.md]"), "", site, true, nil},
+		"a check of the site alone":       {move(", acceptance: [accept]"), "web-toy", shopAPI, true, []string{shopAPI, "move", "accept", shop}},
+		"that check in the project":       {move(", acceptance: [accept]"), "web-toy", site, true, nil},
+		"a check of the shop alone":       {move(", acceptance: [accept]"), "api-toy", site, false, []string{site, "move", "accept", "the project"}},
+		"that check in the project below": {move(", acceptance: [accept]"), "api-toy", shopAPI, false, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -61,6 +62,12 @@ func TestWhatNoTaskOfAProjectBelowCanHave(t *testing.T) {
 			}
 			r := startRealms(t, realmsSetup{nodes: tasksInTheTree(c.nodes), script: planScript(planOf(taskOf("p-T001", c.at, "S"))), realms: []realmFiles{realm("web-toy"), realm("api-toy")},
 				sandbox: &sandboxfake.Sandbox{}, below: shop, leaves: map[string]string{shopAPI: "api-toy", site: "web-toy"}})
+			// The start says it, before a planner is paid.
+			if said := strings.Join(NoTaskBelow(r), "\n"); (said != "") != c.said {
+				t.Errorf("NoTaskBelow() = %q", said)
+			} else if c.said && (!strings.HasPrefix(said, "This graph takes no task in "+shop+": its node ") || strings.Contains(said, "\n")) {
+				t.Errorf("NoTaskBelow() = %q, want one line on %s", said, shop)
+			}
 			if err := runScratch(bg, r, r.Nodes()[0]); err != nil {
 				t.Fatal(err)
 			}
@@ -79,6 +86,49 @@ func TestWhatNoTaskOfAProjectBelowCanHave(t *testing.T) {
 			}
 			if ready := len(r.State.Features) == 1; ready != (len(c.want) == 0) {
 				t.Errorf("the tasks are ready: %v", ready)
+			}
+		})
+	}
+}
+
+// A node that names a leaf of a project below in the graph itself is refused where it runs, since no plan was there to check.
+func TestWhatNoNodeOfAProjectBelowCanHave(t *testing.T) {
+	t.Parallel()
+	const gate = "  - { id: plan, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.plan/v1 }\n" +
+		"  - { id: judge, kind: gate, gate: pointer-contract }\n"
+	for name, c := range map[string]struct {
+		before, more string
+		at           string
+		want         []string // in the failure; none when the run ends done
+	}{
+		"an index":                       {"", ", generated: [REPOS.md]", shopAPI, []string{"node move", "REPOS.md", shop}},
+		"an impact index":                {"", ", generated: [.ygg/impact.json]", shopAPI, []string{"node move", ".ygg/impact.json", shop}},
+		"no index":                       {"", "", shopAPI, nil},
+		"a contract gate":                {gate, "", shopAPI, []string{"judge", "pointer-contract", shop}},
+		"a contract gate in the project": {gate, "", site, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := startRealms(t, realmsSetup{mode: "unattended", noSpec: true, nodes: c.before + "  - { id: move, kind: pointer, repo: " + c.at + c.more + " }\n",
+				script: planScript(planOf(taskOf("p-T001", c.at, "S"))), realms: []realmFiles{builtRealm("web-toy", ""), builtRealm("api-toy", "")}, sandbox: &sandboxfake.Sandbox{}, below: shop,
+				leaves: map[string]string{shopAPI: "api-toy", site: "web-toy"}})
+			out, err := Advance(bg, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(c.want) == 0 {
+				if out.Status != run.StatusDone {
+					t.Errorf("Advance() = %+v", out)
+				}
+				return
+			}
+			if out.Status != run.StatusFailed || out.Err == nil {
+				t.Fatalf("Advance() = %+v, want a failure", out)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(out.Err.Error(), w) {
+					t.Errorf("Advance() failed with %v, want %q in it", out.Err, w)
+				}
 			}
 		})
 	}

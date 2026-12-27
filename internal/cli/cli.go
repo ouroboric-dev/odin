@@ -427,7 +427,7 @@ func (c *command) runStart(args []string) int {
 	if f.place.InCopy() {
 		shell.Tell(c.out, "It works in a copy of the project: %s\n", f.place.Dir)
 	}
-	for _, n := range r.Notes {
+	for _, n := range slices.Concat(r.Notes, engine.NoTaskBelow(r)) {
 		shell.Tell(c.out, "%s\n", n)
 	}
 	return c.advance(r)

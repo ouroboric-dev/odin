@@ -70,6 +70,35 @@ func TestARunInAProjectBelow(t *testing.T) {
 	}
 }
 
+// A graph that takes no task in the shop says so when the run starts, before anything is paid for.
+//
+// serial: sets HOME and YGG_HOME.
+func TestTheStartNamesAProjectThatGetsNoTask(t *testing.T) {
+	workFolder(t)
+	company := aCompany(t)
+	gitIn(t, company, "submodule", "update", "-q", "--init", "--recursive")
+	for move, says := range map[string]bool{"": false, ", generated: [REPOS.md]": true} {
+		graph := t.TempDir()
+		if err := os.CopyFS(graph, os.DirFS("../../testdata/toy")); err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(graph, "graph.yaml"), "name: toy\nversion: 3.0.0\nschema: 2\nnodes:\n"+
+			"  - { id: design, kind: agent, role: planner, prompt: prompts/design.md, repo: products/site, input: [rejection], output: ygg.implement/v1 }\n"+
+			"  - { id: design-gate, kind: gate, gate: design }\n"+
+			"  - { id: plan, kind: agent, role: planner, prompt: prompts/plan.md, scratch: true, input: [rejection, refusal], output: ygg.plan/v1 }\n"+
+			"  - { id: ready, kind: tasks, from: plan }\n"+
+			"  - { id: tasks, kind: foreach, over: tasks, nodes: [{ id: land, kind: merge, realm: leaf }, { id: move, kind: pointer, realm: leaf"+move+" }] }\n")
+		_, out, errOut := ygg(t, "run", "--mode", "step-by-step", "--project", company, "--config", scriptedConfig(t, builtNow, ""), "--graph", graph)
+		started, line := strings.Index(out, " started in "), strings.Index(out, "\nThis graph takes no task in products/shop: its node move commits REPOS.md")
+		if started < 0 || (line > started) != says || strings.Contains(out, "no task in products/site") {
+			t.Errorf("with %q:\n%s%s", move, out, errOut)
+		}
+		if stopped := strings.Index(out, "stopped at approval point design-gate"); says && stopped < line {
+			t.Errorf("the line does not come before the first stop:\n%s", out)
+		}
+	}
+}
+
 // A run that works in the project itself, as with --disposable-clone and under ygg bridge, delivers nothing. In a company that lists a
 // project it is refused before anything is made, whether that project is checked out or not.
 //

@@ -512,8 +512,9 @@ of each of them. Name a repository by its path from the company, such as `produc
   checks before a pointer moves (`acceptance`) run on that project alone, with its own repositories.
 - The run delivers a branch in each repository that it changed. It delivers no pointer: after the merge you move the one of
   the shop, and then the one of the company.
-- A graph that commits generated indexes with a move, or that has a `pointer-contract` gate, takes no task in a project that
-  the company lists. The run stops before its first task and gives the reason.
+- A graph that commits generated indexes with a move, that has a `pointer-contract` gate, or that runs scenarios at a move
+  takes no task in a project that the company lists. The run says so when it starts, with the reason. A plan that has such a
+  task all the same stops before its first task.
 - With `--disposable-clone` such a company is refused, since that run delivers nothing.
 
 ## Docs
