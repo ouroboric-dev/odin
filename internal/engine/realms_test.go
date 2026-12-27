@@ -267,7 +267,7 @@ func TestAPointersAcceptanceChecksAreTheRealmsThatDefineThemEvenInALeafOfAnother
 		nodes: "  - { id: api-touch, kind: exec, run: [echo, api], repo: repos/api }\n  - { id: web-touch, kind: exec, run: [echo, web], repo: repos/web }\n", script: "steps: {}\n"})
 	api := schema.Node{ID: "move", Kind: schema.KindPointer, Repo: "repos/api", Realm: "helheim-go", Acceptance: []string{"accept"}}
 	// The acceptance check runs in the project, on the host: helheim-go defines no accept, and midgard-react does.
-	if err := runAcceptance(context.Background(), r, api, 1, ".", r.Project, "repos/api", ""); err != nil {
+	if err := runAcceptance(context.Background(), r, api, 1, r.Project, "repos/api", ""); err != nil {
 		t.Fatalf("runAcceptance() = %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(r.Project, "accepted-by.txt")); strings.TrimSpace(string(b)) != "midgard" {

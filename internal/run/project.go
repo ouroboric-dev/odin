@@ -49,14 +49,14 @@ func (s *Setup) projectCap() (int64, int) {
 	return bytes, files
 }
 
-// ExportProject writes the copy of the input project to dst (change graph spec §3.3): the project umbrella's committed
-// files at its HEAD and each leaf's at the commit the umbrella records, with no .git, nothing a working copy ignores
+// ExportProject writes the copy of the input project to dst (change graph spec §3.3): the committed files of the project
+// and of each umbrella below it at its HEAD, and each leaf's at the commit its umbrella records, with no .git, nothing a working copy ignores
 // and no unlisted submodule, by the export the grade uses (snapshotSources, snapshot.Export), with no release. It
 // counts first (snapshot.Size) and writes nothing for a project over the cap: a *ProjectTooLargeError. A committed
 // link is refused by the export, which names it. A copy that fails leaves no dst. It returns the umbrella's commit
 // and each leaf's, by its path from the project.
 func (r *Run) ExportProject(ctx context.Context, dst string) (umbrellaCommit string, leaves map[string]string, err error) {
-	sources, err := r.snapshotSources(ctx, nil)
+	sources, err := r.snapshotSources(ctx, wholeTree, nil)
 	if err != nil {
 		return "", nil, &SnapshotError{err}
 	}
@@ -75,8 +75,10 @@ func (r *Run) ExportProject(ctx context.Context, dst string) (umbrellaCommit str
 		return "", nil, &SnapshotError{errors.Join(err, os.RemoveAll(dst))}
 	}
 	leaves = map[string]string{}
-	for _, s := range sources[1:] {
-		leaves[s.Rel] = s.Rev
+	for _, s := range sources {
+		if !s.Umbrella {
+			leaves[s.Rel] = s.Rev
+		}
 	}
 	return sources[0].Rev, leaves, nil
 }

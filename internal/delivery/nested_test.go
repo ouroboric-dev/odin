@@ -41,7 +41,7 @@ func beginNested(t *testing.T, out ...string) result {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := runcopy.Make(t.Context(), runcopy.Spec{Work: filepath.Join(base, "work"), Run: runID, Project: dir, Nested: true}); err != nil {
+	if _, _, err := runcopy.Make(t.Context(), runcopy.Spec{Work: filepath.Join(base, "work"), Run: runID, Project: dir}); err != nil {
 		t.Fatal(err)
 	}
 	return opened(t, base)

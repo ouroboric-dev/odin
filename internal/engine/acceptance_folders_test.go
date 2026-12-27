@@ -263,7 +263,7 @@ func TestAHostRunChecksNoFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	move := schema.Node{ID: "move", Kind: schema.KindPointer, Repo: "services/api", Acceptance: []string{"accept"}}
-	if err := runAcceptance(bg, r, move, 1, ".", r.Project, "services/api", ""); err != nil {
+	if err := runAcceptance(bg, r, move, 1, r.Project, "services/api", ""); err != nil {
 		t.Fatal(err)
 	}
 	if lines := acceptanceLines(t, r); len(lines) != 2 {
@@ -338,9 +338,9 @@ func TestTheScenariosCheckRunsOnceForTheRealmOfWebsites(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Setup.Realms.Realms["web-toy"].Pack.Scenarios = &schema.PackScenarios{Check: []string{"true"}}
-	runs, err := r.Setup.AcceptanceRuns(run.ScenariosCheck)
+	runs, err := r.Setup.MoveRuns("services/api", run.ScenariosCheck)
 	if err != nil || len(runs) != 1 || runs[0].Leaf != "" || runs[0].Realm.Name != "web-toy" {
-		t.Errorf("AcceptanceRuns(scenarios) = %+v, %v; want one, for no website", runs, err)
+		t.Errorf("MoveRuns(scenarios) = %+v, %v; want one, for no website", runs, err)
 	}
 }
 
@@ -394,7 +394,7 @@ func TestAWebsiteWhoseConsumesNamesNoOneAPI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			runs, err := r.Setup.AcceptanceRuns("accept")
+			runs, err := r.Setup.MoveRuns("apps/site", "accept")
 			if err != nil {
 				t.Fatal(err)
 			}

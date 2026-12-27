@@ -139,8 +139,8 @@ func TestALeafHasItsOwnUmbrella(t *testing.T) {
 	}
 	rl, _ := s.RealmOf(site)
 	rl.Acceptance = nodeStack
-	if _, _, svcs, err := s.SnapshotSandbox(rl); err != nil || serviceNames(svcs) != "postgres="+pgImage+",s3="+s3Image {
-		t.Errorf("SnapshotSandbox() starts %q, %v; want what the shop and the company each need", serviceNames(svcs), err)
+	if _, _, svcs, err := s.snapshotSandbox(rl, wholeTree); err != nil || serviceNames(svcs) != "postgres="+pgImage+",s3="+s3Image {
+		t.Errorf("snapshotSandbox() starts %q, %v; want what the shop and the company each need", serviceNames(svcs), err)
 	}
 }
 
@@ -298,6 +298,7 @@ var readsChildren = map[string]string{
 	"internal/starter/starter.go":        "it makes a new project",
 	"internal/cli/deps.go":               "ygg project deps bump: of no run",
 	"internal/routing/wiring.go":         "it reads each umbrella of the tree itself, for the indexes that a run ships",
+	"internal/cli/begin_copy.go":         "a run that makes no copy is refused in a project that lists one",
 	"internal/cli/runitem.go":            "it reads each umbrella of the tree, before there is a run",
 	"internal/private/private.go":        "it reads each umbrella of the tree itself, for the names of what is private",
 	"internal/tree/treetest/treetest.go": "it makes the trees of tests",

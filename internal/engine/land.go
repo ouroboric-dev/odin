@@ -162,16 +162,21 @@ func stopAtGuard(ctx context.Context, r *run.Run, n schema.Node, repo string, g 
 				return err
 			}
 		}
-		named := &guardrail.Error{}
-		for _, h := range ge.Hits {
-			named.Hits = append(named.Hits, guardrail.Hit{Path: path.Join(repo, h.Path), Why: h.Why})
-		}
-		return &hardStop{gate: gungnir.GateGuardrailChange, err: named, guard: guarded}
+		return &hardStop{gate: gungnir.GateGuardrailChange, err: named(ge, repo), guard: guarded}
 	}
 	if err == nil && guarded.now != "" { // approved, and only for this change: the next one of the node stops again
 		forgetGuard(ctx, r, n)
 	}
 	return err
+}
+
+// named is err with its paths, which are from the repository at repo, from the project.
+func named(err *guardrail.Error, repo string) error {
+	from := &guardrail.Error{}
+	for _, h := range err.Hits {
+		from.Hits = append(from.Hits, guardrail.Hit{Path: path.Join(repo, h.Path), Why: h.Why})
+	}
+	return from
 }
 
 // shownRef keeps the tree that a stop of n shows, until the change is made.
@@ -454,7 +459,7 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 		Lock:  r.LockFile(parentRepo),
 		Check: check,
 		Acceptance: func(ctx context.Context) error {
-			return runAcceptance(ctx, r, n, attempt, parentRepo, parent.Dir, n.Repo, to)
+			return runAcceptance(ctx, r, n, attempt, parent.Dir, n.Repo, to)
 		},
 		Generated: n.Generated, SkipShrink: s.Waived[n.ID],
 		Message: fmt.Sprintf("Move %s to %.12s (run %s, node %s)", child, to, s.ID, n.ID)})
@@ -472,7 +477,7 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 			return err
 		}
 		s.GuardShown[n.ID] = guarded.now
-		return &hardStop{gate: gungnir.GateGuardrailChange, err: moveErr, guard: guarded}
+		return &hardStop{gate: gungnir.GateGuardrailChange, err: named(ge, parentRepo), guard: guarded}
 	}
 	var se *shrink.Error
 	if errors.As(moveErr, &se) {
@@ -557,25 +562,26 @@ const (
 )
 
 // runAcceptance runs a pointer node's acceptance checks (change voluspa): for each check the node names, the
-// check of each realm of the project's leaves that defines it, in realm-name order, the first failure being
-// the move's. In a run with a sandbox, each realm's check runs in a sandbox of its own that holds a snapshot of
-// the project, on that realm's acceptance stack, over the committed files of every leaf, the one being moved
+// check of each realm of the leaves of the umbrella at parentDir, which lists the leaf, that defines it, in realm-name order,
+// the first failure being the move's. In a run with a sandbox, each realm's check runs in a sandbox of its own that holds a snapshot of
+// that umbrella, on that realm's acceptance stack, over the committed files of every leaf, the one being moved
 // at the commit it moves to; nothing of a leaf's working copy or git dir is in it, and what the check writes
-// stays in the snapshot. With no sandbox, the same checks run on the host in the project, as before. No
-// realm having the check is a failure, never a pass: Prepare refuses such a project, and this is the second line.
+// stays in the snapshot. With no sandbox, the same checks run on the host in the umbrella, as before. No
+// realm having the check is a failure, never a pass: Prepare refuses such a project and checkMoves such a task, and this is the
+// second line.
 //
-// In such a sandbox the check of a realm of websites runs once for each of them, at every move (run.AcceptanceRuns), with
-// the command of its shape and its folders in WebDirEnv and APIDirEnv. When the project has several, each has a snapshot of
+// In such a sandbox the check of a realm of websites runs once for each of them, at every move (run.MoveRuns), with
+// the command of its shape and its folders in WebDirEnv and APIDirEnv. When the umbrella has several, each has a snapshot of
 // its own, whose sandbox is stopped before the next website's starts, and which is removed when the website passed. A failure
 // names the website and says how many were left.
-func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, parentRepo, parentDir, leafRepo, to string) error {
+func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, parentDir, leafRepo, to string) error {
 	for _, c := range n.Acceptance {
-		runs, err := r.Setup.AcceptanceRuns(c)
+		runs, err := r.Setup.MoveRuns(leafRepo, c)
 		if err != nil {
 			return &nodeFailure{err}
 		}
 		if len(runs) == 0 {
-			return &nodeFailure{fmt.Errorf("node %s runs the acceptance check %s, and no realm of this project has an acceptance check %s", n.ID, c, c)}
+			return &nodeFailure{fmt.Errorf("node %s runs the acceptance check %s, and no realm of the project that lists %s has an acceptance check %s", n.ID, c, leafRepo, c)}
 		}
 		// The scenarios check runs the scenarios that are due at the move, in the snapshot, within the scenarios' own time
 		// limit; with none due it is skipped, and its line says so (CS-T16).
@@ -604,7 +610,7 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 			rl, about, env := one.Realm, &acceptance{}, env
 			if one.Leaf != "" {
 				left--
-				env = map[string]string{WebDirEnv: one.Leaf}
+				env = map[string]string{WebDirEnv: one.Dir}
 				if one.API != "" {
 					env[APIDirEnv] = one.API
 				}
@@ -616,10 +622,7 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 				return command(ctx, r, n.ID, "", parentDir, argv, time.Duration(n.Timeout), logPath)
 			}
 			if r.Sandbox != nil {
-				if parentRepo != "." {
-					return &nodeFailure{fmt.Errorf("node %s runs acceptance checks in the umbrella %s; the snapshot sandbox holds the project, so they run where the leaf's parent is the project", n.ID, parentRepo)}
-				}
-				runner, err := r.WebsiteRunner(ctx, n.ID, rl, about.website, map[string]string{leafRepo: to})
+				runner, err := r.MoveRunner(ctx, n.ID, rl, leafRepo, about.website, map[string]string{leafRepo: to})
 				var se *run.SnapshotError
 				if errors.As(err, &se) {
 					return &nodeFailure{err}

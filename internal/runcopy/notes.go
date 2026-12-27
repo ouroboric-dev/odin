@@ -19,7 +19,7 @@ import (
 // branch, and files in Git LFS. It changes nothing in the operator's repositories and fetches nothing. It refuses what
 // no copy can be made of.
 func Notes(ctx context.Context, project, from string) ([]string, error) {
-	s, err := openSource(ctx, project, from, false)
+	s, err := openSource(ctx, project, from)
 	if err != nil {
 		return nil, err
 	}

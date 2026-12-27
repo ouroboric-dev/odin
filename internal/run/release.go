@@ -53,7 +53,7 @@ type Releaser interface {
 type ReleaseSpec struct {
 	Snapshot string            // the exported project, which the releaser may read and must not change
 	Leaves   []string          // the paths of the leaves that hold an executable release.sh, sorted
-	Revs     map[string]string // the commit the export holds of every leaf of the project, by its path
+	Revs     map[string]string // the commit the export holds of every leaf and every umbrella below the project, by its path
 	Log      io.Writer         // the build's output, for the operator: release.log, beside grade.log
 }
 
@@ -146,6 +146,9 @@ func releaseSpecOf(ctx context.Context, sources []snapshot.Source) (spec Release
 			continue
 		}
 		spec.Revs[filepath.ToSlash(s.Rel)] = rev
+		if s.Umbrella {
+			continue
+		}
 		out, err := s.Repo.Run(ctx, "ls-tree", rev, "--", releaseScript)
 		if err != nil {
 			return spec, nil, err
@@ -165,7 +168,7 @@ func (r *Run) NoReleaseNote(ctx context.Context) (string, error) {
 	if r.Releaser != nil {
 		return "", nil
 	}
-	sources, err := r.snapshotSources(ctx, nil)
+	sources, err := r.snapshotSources(ctx, wholeTree, nil)
 	if err != nil {
 		return "", &SnapshotError{err}
 	}
@@ -348,7 +351,7 @@ func (s *sandboxReleaser) Build(ctx context.Context, spec ReleaseSpec) (dir stri
 	}
 	// No service: a build needs none, and a sandbox with services did not stop on the real engine (its
 	// Down failed on a running postgres container), which would refuse every grade with a release.
-	runner, err := r.snapshotRunner(bctx, SnapshotKey(releaseNode, s.realm, ""), s.realm, spec.Revs, false)
+	runner, err := r.snapshotRunner(bctx, SnapshotKey(releaseNode, s.realm, ""), s.realm, wholeTree, spec.Revs, false)
 	if err != nil {
 		return "", ended(err)
 	}

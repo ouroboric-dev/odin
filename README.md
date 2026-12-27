@@ -504,6 +504,19 @@ own branch, `ygg/<run-id>`, in each leaf its graph names, and commits a checkpoi
 `umbrella.yaml`, and each leaf's realm comes from its own pin. A leaf the project lacks is created from the
 template of its realm. `ygg doctor --root <dir>` checks a tree without a project.
 
+A project may list projects of its own, as a company lists its products, and a run of the company can change repositories
+of each of them. Name a repository by its path from the company, such as `products/shop/repos/api`.
+
+- Check out every project that is listed: `git submodule update --init --recursive`.
+- What the project's `umbrella.yaml` says of a repository counts for it: its realm, what it consumes and its services. The
+  checks before a pointer moves (`acceptance`) run on that project alone, with its own repositories.
+- The run delivers a branch in each repository that it changed. It delivers no pointer: after the merge you move the one of
+  the shop, and then the one of the company.
+- A graph that commits generated indexes with a move, that has a `pointer-contract` gate, or that runs scenarios at a move
+  takes no task in a project that the company lists. The run says so when it starts, with the reason. A plan that has such a
+  task all the same stops before its first task.
+- With `--disposable-clone` such a company is refused, since that run delivers nothing.
+
 ## Docs
 
 - Architecture: [docs/architecture.md](docs/architecture.md)

@@ -345,7 +345,7 @@ func (c *command) runStart(args []string) int {
 	}
 	inPlace := f.disposable || c.ownProject
 	if inPlace {
-		if err := runcopy.InPlace(f.project); err != nil {
+		if err := noProjectBelow(f.project); err != nil {
 			return c.refuse(err)
 		}
 	}
@@ -427,7 +427,7 @@ func (c *command) runStart(args []string) int {
 	if f.place.InCopy() {
 		shell.Tell(c.out, "It works in a copy of the project: %s\n", f.place.Dir)
 	}
-	for _, n := range r.Notes {
+	for _, n := range slices.Concat(r.Notes, engine.NoTaskBelow(r)) {
 		shell.Tell(c.out, "%s\n", n)
 	}
 	return c.advance(r)

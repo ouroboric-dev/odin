@@ -36,7 +36,7 @@ func anHourAgo(t *testing.T, dir string) {
 func TestAKilledCopyMayBeDeletedUnlessAPersonWorkedThere(t *testing.T) {
 	if at := os.Getenv(killedMake); at != "" {
 		work, project, _ := strings.Cut(at, "\n")
-		if _, _, err := Make(t.Context(), Spec{Work: work, Run: killedRun, Project: project, Nested: true}); err != nil {
+		if _, _, err := Make(t.Context(), Spec{Work: work, Run: killedRun, Project: project}); err != nil {
 			t.Fatal(err)
 		}
 		return

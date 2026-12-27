@@ -30,13 +30,14 @@ var (
 	maxFile  int64 = 32 << 20
 )
 
-// Source is one repo of the snapshot: where it goes, relative to the snapshot's top ("." for the project
-// umbrella), the repo to take the files of, always with its git dir given explicitly, and the commit to
-// take them at: HEAD when Rev is empty, otherwise a full commit hash.
+// Source is one repo of the snapshot: where it goes, relative to the snapshot's top ("." for the umbrella at its
+// top), the repo to take the files of, always with its git dir given explicitly, and the commit to
+// take them at: HEAD when Rev is empty, otherwise a full commit hash. Umbrella says that it is no leaf.
 type Source struct {
-	Rel  string
-	Repo git.Repo
-	Rev  string
+	Rel      string
+	Repo     git.Repo
+	Rev      string
+	Umbrella bool
 }
 
 var revPattern = regexp.MustCompile(`^(HEAD|[0-9a-f]{40})$`)

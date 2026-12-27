@@ -15,13 +15,16 @@ import (
 // shipRouting builds the routing indexes that pointer node n lists in generated, in the project umbrella
 // that is the leaf's parent (spec §8): REPOS.md gets its wiring block, and .ygg/impact.json is written.
 // Both are deterministic and call no model. The shrink guard then compares each with the version at HEAD
-// when the pointer moves (pointer.Move), and the ledger records each index built. An umbrella that is
-// not the project root ships nothing: the indexes are the project's.
+// when the pointer moves (pointer.Move), and the ledger records each index built. The indexes are the project's: a move
+// in a project below that lists one is refused, since it would commit an old one. checkMoves refuses the task of a plan before it starts.
 func shipRouting(r *run.Run, n schema.Node, attempt int, parent tree.Node) error {
 	wiring := slices.Contains(n.Generated, routing.ReposFile)
 	impact := slices.Contains(n.Generated, routing.ImpactFile)
-	if (!wiring && !impact) || parent.Dir != r.Project {
+	if !wiring && !impact {
 		return nil
+	}
+	if parent.Dir != r.Project {
+		return &nodeFailure{fmt.Errorf("node %s commits %s with the move, and ygg makes those for the project of the run alone, not for %s", n.ID, strings.Join(n.Generated, " and "), parent.Path)}
 	}
 	packs := map[string]*schema.Pack{}
 	for name, rl := range r.Setup.Realms.Realms {

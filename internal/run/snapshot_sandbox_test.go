@@ -241,7 +241,7 @@ func TestTheSameRealmReachedThroughTwoPointersIsOneAcceptanceRealm(t *testing.T)
 	}
 	loaded := webRealm(t, r)
 	planned := *loaded
-	got, err := r.Setup.acceptanceRealms("unit", []*realm.Realm{&planned})
+	got, err := r.Setup.acceptanceRealms(wholeTree, "unit", []*realm.Realm{&planned})
 	if err != nil {
 		t.Fatal(err)
 	}

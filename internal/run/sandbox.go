@@ -187,13 +187,13 @@ func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, e
 }
 
 // SnapshotRunner returns what runs commands in the sandbox that holds a snapshot of the project, for the
-// acceptance checks of realm rl for node: the committed files of the project umbrella and of each leaf, at the commits
+// acceptance checks of realm rl for node: the committed files of the project, of each umbrella below it and of each leaf, at the commits
 // they are on, or at the commits revs names for a leaf (by its path), in a plain folder of the run. The
 // snapshot is made again every time, since the work it holds changes between attempts; the sandbox
 // is started the first time, on rl's acceptance stack with the services of every leaf's realm, and is recorded under its own name (snapshot/<node>/<realm>)
 // so that Advance, a resume and doctor stop it like a leaf's (change realm-content).
 func (r *Run) SnapshotRunner(ctx context.Context, node string, rl *realm.Realm, revs map[string]string) (gungnir.Runner, error) {
-	return r.snapshotRunner(ctx, SnapshotKey(node, rl, ""), rl, revs, true)
+	return r.snapshotRunner(ctx, SnapshotKey(node, rl, ""), rl, wholeTree, revs, true)
 }
 
 // SnapshotKey is the name of the snapshot sandbox of realm rl for node, and with its slashes the path of its folder in the
@@ -206,19 +206,21 @@ func SnapshotKey(node string, rl *realm.Realm, leaf string) string {
 	return path.Join("snapshot", node, "sites", filepath.ToSlash(leaf))
 }
 
-// WebsiteRunner is SnapshotRunner with a snapshot and a sandbox that only the check of the website leaf uses.
-func (r *Run) WebsiteRunner(ctx context.Context, node string, rl *realm.Realm, leaf string, revs map[string]string) (gungnir.Runner, error) {
-	return r.snapshotRunner(ctx, SnapshotKey(node, rl, leaf), rl, revs, true)
+// MoveRunner is SnapshotRunner for the check at the move of the leaf at repo: the snapshot holds the umbrella that lists the
+// leaf, at its top, with its direct leaves alone, and the sandbox has the services of those. A project that the umbrella lists
+// is an empty folder. With website, a leaf there, only the check of that one uses the snapshot and the sandbox.
+func (r *Run) MoveRunner(ctx context.Context, node string, rl *realm.Realm, repo, website string, revs map[string]string) (gungnir.Runner, error) {
+	return r.snapshotRunner(ctx, SnapshotKey(node, rl, website), rl, r.Setup.productOf(repo), revs, true)
 }
 
 // snapshotRunner is SnapshotRunner; withServices false starts the sandbox with no service, for a snapshot
 // whose commands run no part of the product (the release's build).
-func (r *Run) snapshotRunner(ctx context.Context, key string, rl *realm.Realm, revs map[string]string, withServices bool) (gungnir.Runner, error) {
+func (r *Run) snapshotRunner(ctx context.Context, key string, rl *realm.Realm, p part, revs map[string]string, withServices bool) (gungnir.Runner, error) {
 	if r.Sandbox == nil {
 		return nil, nil
 	}
 	dir := filepath.Join(r.Dir, filepath.FromSlash(key))
-	sources, err := r.snapshotSources(ctx, revs)
+	sources, err := r.snapshotSources(ctx, p, revs)
 	if err != nil {
 		return nil, &SnapshotError{err}
 	}
@@ -228,7 +230,7 @@ func (r *Run) snapshotRunner(ctx context.Context, key string, rl *realm.Realm, r
 	if env, ok := r.State.Sandboxes[key]; ok {
 		return gungnir.Bind(r.Sandbox, env), nil
 	}
-	stack, egress, services, err := r.Setup.SnapshotSandbox(rl)
+	stack, egress, services, err := r.Setup.snapshotSandbox(rl, p)
 	if err != nil {
 		return nil, err
 	}
@@ -261,25 +263,34 @@ func (e *SnapshotError) Error() string {
 }
 func (e *SnapshotError) Unwrap() error { return e.Err }
 
-// snapshotSources are the repos a snapshot is made of: the project umbrella, then each leaf of the project.
+// snapshotSources are the repos a snapshot of the part p is made of: its umbrellas, the outer one first, then each of its leaves.
+// An umbrella is taken at the commit revs names for its path, and otherwise at its HEAD, where the run moves its pointers.
 // A leaf is taken at the commit revs names for its path, and otherwise at the commit its parent umbrella
 // records for it (the gitlink at the umbrella's HEAD), never at whatever its working copy is on. A leaf that
 // is not checked out, with no record of it in its umbrella, or without the recorded commit, is an error
 // that names it: a snapshot that lacks a leaf, or holds another commit of it, would pass checks that
 // should fail (B-048 M-1).
-func (r *Run) snapshotSources(ctx context.Context, revs map[string]string) ([]snapshot.Source, error) {
-	p := r.Setup.Project
-	sources := []snapshot.Source{{Rel: ".", Repo: git.Repo{GitDir: p.GitDir, WorkTree: p.Dir}}}
+func (r *Run) snapshotSources(ctx context.Context, p part, revs map[string]string) ([]snapshot.Source, error) {
+	var sources []snapshot.Source
+	for _, u := range r.Setup.umbrellas() {
+		if p.in(u.at) {
+			rel := "."
+			if p.whole && u.at != "" {
+				rel = u.at
+			}
+			sources = append(sources, snapshot.Source{Rel: rel, Repo: git.Repo{GitDir: u.node.GitDir, WorkTree: u.node.Dir}, Rev: revs[u.at], Umbrella: true})
+		}
+	}
 	byPath := map[string]tree.Node{}
 	if err := tree.Walk(ctx, r.Setup.Root, func(n tree.Node) error { byPath[n.Path] = n; return nil }); err != nil {
 		return nil, err
 	}
-	for _, path := range r.Setup.projectLeaves() {
+	for _, path := range r.Setup.leavesOf(p) {
 		repo, rev, err := r.leafAt(ctx, byPath, path, revs[path])
 		if err != nil {
 			return nil, err
 		}
-		sources = append(sources, snapshot.Source{Rel: path, Repo: repo, Rev: rev})
+		sources = append(sources, snapshot.Source{Rel: p.from(path), Repo: repo, Rev: rev})
 	}
 	return sources, nil
 }

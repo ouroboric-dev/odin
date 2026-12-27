@@ -106,7 +106,7 @@ func TestTheGitFolderOfANestedUmbrella(t *testing.T) {
 	}
 	const gallery, backend, api = "projects/gallery", "projects/gallery/services/backend", "projects/gallery/services/backend/repos/api"
 	work := t.TempDir()
-	c, _, err := runcopy.Make(t.Context(), runcopy.Spec{Work: work, Run: "20261225-120000-aaaaaa", Project: company, Nested: true})
+	c, _, err := runcopy.Make(t.Context(), runcopy.Spec{Work: work, Run: "20261225-120000-aaaaaa", Project: company})
 	if err != nil {
 		t.Fatal(err)
 	}
