@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,6 +40,26 @@ var (
 	addedSessions = regexp.MustCompile(`^gallery-t[0-9]+-implement(-spec-compliance|-simplicity|-quality)?-[0-9]+\.json$`)
 )
 
+// The conformance prompt of the parts has one paragraph that the legacy copy has not, from the same change. It holds only for a delta, and the
+// legacy pack never judges one, so it would say nothing there. The proofs fail once the copy has it too, and this then goes.
+const (
+	longerPrompt    = "prompts/conformance.md"
+	paragraphBefore = "\nThese are **not** deviations:"
+	addedParagraph  = "\nThis holds only for a delta, a spec whose requirements each have a `kind`. When it touches more than one leaf, its\n" +
+		"`notes` must say which of them relies on something new of another, or that none does. When the text of the design or of a\n" +
+		"requirement shows such a reliance and no note names it, that is a deviation too: name both leaves and what is new. In\n" +
+		"any other spec, a leaf that uses another one is not a deviation.\n"
+)
+
+// withParagraph is text, the legacy conformance prompt or a session's prompt that holds it, as the parts have it.
+func withParagraph(t *testing.T, where, text string) string {
+	t.Helper()
+	if n := strings.Count(text, paragraphBefore); n != 1 {
+		t.Errorf("%s: the legacy text has %q %d times, want once", where, paragraphBefore, n)
+	}
+	return strings.Replace(text, paragraphBefore, addedParagraph+paragraphBefore, 1)
+}
+
 // partsInput is the input of the node or reviewer at where in the parts, whose legacy input is legacy.
 func partsInput(where string, legacy []string) []string {
 	if !slices.Contains(addedNodes, where) {
@@ -50,6 +71,9 @@ func partsInput(where string, legacy []string) []string {
 // partsPrompt is the prompt of session in a run from parts, whose legacy prompt is legacy.
 func partsPrompt(t *testing.T, session, legacy string) string {
 	t.Helper()
+	if strings.HasPrefix(session, "conformance-") {
+		return withParagraph(t, session, legacy)
+	}
 	if !addedSessions.MatchString(session) {
 		return legacy
 	}
@@ -96,6 +120,9 @@ func samePrompt(t *testing.T, where, dir, legacy, flat string, files map[string]
 	if err != nil {
 		t.Fatalf("%s: the legacy prompt: %v", where, err)
 	}
+	if legacy == longerPrompt {
+		want = []byte(withParagraph(t, where, string(want)))
+	}
 	got, ok := files[flat]
 	if !ok {
 		t.Errorf("%s: the resolved graph names the prompt %s, which the resolution does not hold", where, flat)
@@ -105,7 +132,7 @@ func samePrompt(t *testing.T, where, dir, legacy, flat string, files map[string]
 }
 
 // sameNodes compares the legacy nodes with the resolved ones, in order, field by field: every field but prompt is
-// equal but for the input that the parts add (partsInput), each prompt has the bytes of the legacy one, and so for the reviewers and the bodies.
+// equal but for the input that the parts add (partsInput), each prompt has the bytes of the legacy one, but for the paragraph of the conformance prompt, and so for the reviewers and the bodies.
 func sameNodes(t *testing.T, scope, dir string, legacy, flat []schema.Node, files map[string][]byte) {
 	t.Helper()
 	ids := func(nodes []schema.Node) []string {
@@ -245,7 +272,7 @@ func promptsOf(t *testing.T, dir, id string) map[string]string {
 
 // Criterion 2: the scripted run of the real realms, on the legacy pack and on voluspa/software from its libraries,
 // writes the same ledger names in the same order, stops at the same gates with the same outcomes, and gives every
-// session the same prompt, byte for byte but for the section of the input that the parts add (partsPrompt). What is a run's own and not its graph's is set aside: the run's id and the
+// session the same prompt, byte for byte but for the section of the input that the parts add and the paragraph of the conformance prompt (partsPrompt). What is a run's own and not its graph's is set aside: the run's id and the
 // commits of its project in a prompt (ownValues), the order in which reviewers that run side by side finish
 // (ledgerNames), and the sections of the retrospective's record that differ by the run's clock and config or that the
 // spec adds to a library run's record (sameRecordInput). The libraries are git repos, so the run reads them at a
@@ -304,6 +331,7 @@ func TestTheRealRealmsBuildTheSameProductFromPartsAsFromThePack(t *testing.T) {
 		t.Fatal(err)
 	}
 	pairs := map[string]string{}
+	conformance := withParagraph(t, longerPrompt, string(mustRead(t, filepath.Join(libs["voluspa"], "software", longerPrompt))))
 	promptPairs(t, r.graph.Nodes, flat.Nodes, pairs)
 	if l, p := slices.Sorted(maps.Keys(lp)), slices.Sorted(maps.Keys(pp)); !slices.Equal(l, p) {
 		t.Errorf("the sessions differ:\n legacy %q\n parts  %q", l, p)
@@ -319,7 +347,7 @@ func TestTheRealRealmsBuildTheSameProductFromPartsAsFromThePack(t *testing.T) {
 		}
 		l, p := withoutRecord(ownValues(partsPrompt(t, name, want), legacyID)), withoutRecord(ownValues(got, partsID))
 		if l.record != nil || p.record != nil {
-			sameRecordInput(t, name, l.record, p.record, pairs)
+			sameRecordInput(t, name, l.record, p.record, pairs, conformance)
 		}
 		if p.rest != l.rest {
 			t.Errorf("the prompt of %s differs from the legacy run's:\n%s", name, firstDiff(l.rest, p.rest))
@@ -393,7 +421,7 @@ func promptPairs(t *testing.T, legacy, flat []schema.Node, pairs map[string]stri
 // name of each of the graph's prompts, which is its path in that pack: each legacy prompts/X.md is paired through
 // pairs with the prompt of the same node in the process pack, and the two have the same hash (a realm's prompt,
 // <realm>:<path>, keeps its name and its hash); and the process the run of parts ran.
-func sameRecordInput(t *testing.T, session string, legacy, parts map[string]string, pairs map[string]string) {
+func sameRecordInput(t *testing.T, session string, legacy, parts map[string]string, pairs map[string]string, conformance string) {
 	t.Helper()
 	if _, ok := legacy["process"]; ok {
 		t.Errorf("%s: the legacy run's record names a process", session)
@@ -419,7 +447,7 @@ func sameRecordInput(t *testing.T, session string, legacy, parts map[string]stri
 					t.Errorf("%s: setup.graph names %v, want the legacy %v", session, slices.Sorted(maps.Keys(pv)), slices.Sorted(maps.Keys(lv)))
 				}
 				if key == "prompts" {
-					samePromptHashes(t, session, lv, pv, pairs)
+					samePromptHashes(t, session, lv, pv, pairs, conformance)
 				}
 				delete(l, key)
 				delete(p, key)
@@ -448,9 +476,10 @@ func fenced(section string) string {
 }
 
 // samePromptHashes compares setup.prompts of the two records: a realm's prompt (<realm>:<path>) by its name and hash,
-// and each prompt of the legacy graph with the one pairs gives it in the process pack, by hash. The run from parts
+// and each prompt of the legacy graph with the one pairs gives it in the process pack, by hash: conformance is the text of
+// that one as the parts have it. The run from parts
 // holds no other prompt.
-func samePromptHashes(t *testing.T, session string, legacy, parts map[string]any, pairs map[string]string) {
+func samePromptHashes(t *testing.T, session string, legacy, parts map[string]any, pairs map[string]string, conformance string) {
 	t.Helper()
 	seen := map[string]bool{}
 	for key, hash := range legacy {
@@ -460,6 +489,9 @@ func samePromptHashes(t *testing.T, session string, legacy, parts map[string]any
 				t.Errorf("%s: setup.prompts names %s, which no node of the legacy graph names", session, key)
 				continue
 			}
+		}
+		if key == longerPrompt {
+			hash = fmt.Sprintf("%x", sha256.Sum256([]byte(conformance)))
 		}
 		seen[want] = true
 		if got, ok := parts[want]; !ok || got != hash {
