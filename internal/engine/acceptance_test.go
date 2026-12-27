@@ -334,7 +334,7 @@ func TestALeafWhoseRealmDoesNotResolveAtMoveTimeFailsTheMove(t *testing.T) {
 		nodes: "  - { id: api-touch, kind: exec, run: [echo, api], repo: repos/api }\n  - { id: web-touch, kind: exec, run: [echo, web], repo: repos/web }\n", script: "steps: {}\n"})
 	delete(r.Setup.Realms.Realms, "helheim-go") // its check, if it had one, must not be dropped silently
 	move := schema.Node{ID: "move", Kind: schema.KindPointer, Repo: "repos/web", Acceptance: []string{"accept"}}
-	err := runAcceptance(bg, r, move, 1, ".", r.Project, "repos/web", "")
+	err := runAcceptance(bg, r, move, 1, r.Project, "repos/web", "")
 	var nf *nodeFailure
 	if !errors.As(err, &nf) || !strings.Contains(err.Error(), "helheim-go") || !strings.Contains(err.Error(), "not loaded") {
 		t.Fatalf("runAcceptance() = %v; want a failure of the move naming the realm that is not loaded", err)
