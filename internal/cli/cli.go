@@ -261,6 +261,7 @@ func (c *command) mode(f *flags) (gungnir.Mode, bool) {
 }
 
 func (c *command) refuse(err error) int {
+	c.sayLost(err)
 	shell.Tell(c.err, "ygg: %v\n", err)
 	return ExitRefused
 }
@@ -390,6 +391,7 @@ func (c *command) runStart(args []string) int {
 		return ExitRefused
 	}
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
+		c.sayLost(err)
 		c.indexFailedStart(ws, f, failed.ID)
 		if tracker != nil {
 			if st, lerr := run.LoadState(run.Dir(f.project, failed.ID)); lerr == nil {
@@ -410,6 +412,7 @@ func (c *command) runStart(args []string) int {
 		return c.refuse(c.interrupted(root, err))
 	}
 	defer r.Close()
+	r.Say = c.sayOfGateway
 	if tracker != nil {
 		tracker.takes(r.Project, r.State)
 		tracker.started(c.ctx, c.err)
@@ -481,11 +484,16 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	for _, s := range r.Saved {
 		shell.Tell(c.err, "ygg: %s\n", s)
 	}
+	c.tellWarnings(r)
 	for _, line := range r.Moved {
 		shell.Tell(c.out, "%s\n", oneLine(line))
 	}
+	r.Say = c.sayOfGateway
 	return r, ExitDone
 }
+
+// sayOfGateway shows one line of the run's gateway, such as that of a restart.
+func (c *command) sayOfGateway(line string) { shell.Tell(c.err, "%s\n", line) }
 
 func (c *command) resume(args []string) int {
 	f, pos, ok := c.parse("run resume", args, 1, continuedConfigFlag)
@@ -769,9 +777,11 @@ func (c *command) retry(args []string) int {
 		return c.refuse(fmt.Errorf("run %s can't be resumed, so no task of it can be taken up again: %w", id, err))
 	}
 	defer r.Close()
+	r.Say = c.sayOfGateway
 	for _, saved := range r.Saved {
 		shell.Tell(c.err, "ygg: %s\n", saved)
 	}
+	c.tellWarnings(r)
 	for _, line := range r.Moved {
 		shell.Tell(c.out, "%s\n", oneLine(line))
 	}
@@ -790,11 +800,33 @@ func (c *command) retry(args []string) int {
 	return c.advance(r)
 }
 
+// tellWarnings prints what the run could not do since the last time, such as a volume of a sandbox that stays. The engine's
+// Advance hands on what comes while it runs.
+func (c *command) tellWarnings(r *run.Run) {
+	c.sayWarnings(r.Warn)
+	r.Warn = nil
+}
+
+// sayLost says, before err itself, the warnings of a run that err left nobody to hand on.
+func (c *command) sayLost(err error) {
+	var w *run.Warned
+	if errors.As(err, &w) {
+		c.sayWarnings(w.Warn)
+	}
+}
+
+func (c *command) sayWarnings(warnings []string) {
+	for _, w := range warnings { // each warning ends with its own next step
+		shell.Tell(c.err, "ygg: warning: %s.\n", w)
+	}
+}
+
 // advance walks the run and reports where it stopped. A run that is done, failed or paused gets its end line in the
 // run index; one that stops at a gate does not.
 func (c *command) advance(r *run.Run) int {
 	out, err := engine.Advance(c.ctx, r)
 	if err != nil {
+		c.sayWarnings(out.Warn)
 		place, _ := placeOfRun(r)
 		shell.Tell(c.err, "ygg: run %s: %v\n%s", r.State.ID, err, shell.Own(inItsCopy(place)))
 		return ExitFailed
@@ -807,9 +839,7 @@ func (c *command) advance(r *run.Run) int {
 // reportAdvance prints where the run stopped and returns the exit code for it.
 func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 	id := r.State.ID
-	for _, w := range out.Warn { // each warning ends with its own next step
-		shell.Tell(c.err, "ygg: warning: %s.\n", w)
-	}
+	c.sayWarnings(out.Warn)
 	for _, s := range out.Starts {
 		shell.Tell(c.out, "In run %s %s.\n", id, s)
 	}

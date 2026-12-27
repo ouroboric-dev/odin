@@ -33,6 +33,9 @@ const sandboxExtra = "sandbox:\n  engine: unix:///run/ygg-test.sock\n"
 //   - the bounded read of a file a check left, with a path under /tmp taken from the box's tmp folder.
 //
 // Any other command ends with 127, as a program that the image lacks.
+//
+// Each project has the container c1. After podman rm --depend took it, the next list is empty: that is the look with which the
+// driver checks the removal.
 func stubEngine(t *testing.T) (log string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -55,14 +58,16 @@ case "$1" in
       *label=dev.ouroboric.ygg.gateway*) answer gateways "[]" ;;
       *label=ygg.grader*--format*) answer graders "[]" ;;
       *--format*) answer left "[]" ;;
-      *) echo c1 ;;
+      *) if [ -f "$d/gone" ]; then rm "$d/gone"; else echo c1; fi ;;
     esac ;;
-  rm) [ -f "$d/fail-rm" ] && exit 1 ;;
+  rm) [ -f "$d/fail-rm" ] && exit 1
+    case "$*" in *--depend*) : > "$d/gone" ;; esac ;;
   pod)
     case "$2" in
       ls) answer pods "[]" ;;
       rm) [ -f "$d/fail-pod-rm" ] && echo "pod is busy" >&2 && exit 1 ;;
     esac ;;
+  container) [ ! -f "$d/fail-container" ] || { echo "the volumes are not known" >&2; exit 125; } ;;
   network) [ "$2" = exists ] && exit 1 ;;
   image) case "$2 $3" in
       "exists localhost/ygg-gateway:"*) [ ! -f "$d/no-gateway-image" ] || exit 1 ;;

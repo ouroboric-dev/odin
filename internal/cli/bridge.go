@@ -231,6 +231,7 @@ func (c *command) exportProduct(project, dst string) error {
 	defer done()
 	r, err := run.OpenForExport(c.ctx, project, s.ID, run.Hooks{})
 	if err != nil {
+		c.sayLost(err)
 		return err
 	}
 	defer r.Close()
@@ -246,7 +247,9 @@ func (c *command) exportProduct(project, dst string) error {
 	if note != "" {
 		shell.Tell(c.err, "bridge: %s\n", note)
 	}
-	return r.ExportApp(c.ctx, dst)
+	err = r.ExportApp(c.ctx, dst)
+	c.tellWarnings(r)
+	return err
 }
 
 // newProject makes an empty project: a git repository whose umbrella.yaml sets root: true, as a person does.

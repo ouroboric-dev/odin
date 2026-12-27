@@ -106,7 +106,8 @@ func TestNewBuildsEachAdapterAndRefusesWhatItCannotTighten(t *testing.T) {
 }
 
 func TestHostsAreWhatTheModelAPIsNeed(t *testing.T) {
-	if !slices.Equal(Hosts("claude-code", "sonnet"), []string{"api.anthropic.com"}) || !slices.Equal(Hosts("opencode", "openrouter/x/y"), []string{"openrouter.ai"}) || Hosts("scripted", "") != nil {
+	if len(Hosts("claude-code", "sonnet")) != 0 || // it reaches the run's gateway, and no host
+		!slices.Equal(Hosts("opencode", "openrouter/x/y"), []string{"openrouter.ai"}) || Hosts("scripted", "") != nil {
 		t.Errorf("hosts = %v %v %v", Hosts("claude-code", "sonnet"), Hosts("opencode", "openrouter/x/y"), Hosts("scripted", ""))
 	}
 }
@@ -218,7 +219,6 @@ var credentialRoles = []struct {
 	variable string
 	value    string
 }{
-	{schema.Role{Agent: "claude-code", Model: "sonnet"}, "CLAUDE_CODE_OAUTH_TOKEN", "made-up-claude"},
 	{schema.Role{Agent: "opencode", Model: "openrouter/x/y"}, "OPENROUTER_API_KEY", "made-up-openrouter"},
 	{schema.Role{Agent: "pi", Model: "openrouter/x/y"}, "OPENROUTER_API_KEY", "made-up-openrouter"},
 }
@@ -244,6 +244,21 @@ func TestNewGivesTheAdapterTheHoldersCredential(t *testing.T) {
 		if got := env[c.variable]; got != c.value {
 			t.Errorf("%s: the session command's %s = %q, want the command's output", c.role.Agent, c.variable, got)
 		}
+	}
+}
+
+// Claude Code's token is for the run's gateway: a session takes the gateway's placeholder, whatever Getenv holds.
+func TestAClaudeSessionTakesThePlaceholderAndNoToken(t *testing.T) {
+	t.Parallel()
+	a, err := New(schema.Role{Agent: "claude-code", Model: "sonnet"}, t.TempDir(), Options{Getenv: func(string) string { return "made-up-token" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &recording{}
+	_, _ = a.Run(context.Background(), gungnir.Task{Role: "implementer", Node: "build", Attempt: 1, Prompt: "made-up", Workdir: t.TempDir(),
+		TranscriptDir: t.TempDir(), Sandbox: rec, Gateway: &gungnir.SessionGateway{URL: "http://ygg-gateway:8443", Placeholder: "made-up-placeholder"}})
+	if rec.env["CLAUDE_CODE_OAUTH_TOKEN"] != "made-up-placeholder" || rec.env["ANTHROPIC_BASE_URL"] != "http://ygg-gateway:8443" {
+		t.Errorf("the session command's environment %v", rec.env)
 	}
 }
 

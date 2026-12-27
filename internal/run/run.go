@@ -29,6 +29,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/budget"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/design"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/ledger"
@@ -90,6 +91,7 @@ type Hooks struct {
 	Backoff    *jormungandr.Backoff
 	Sleep      func(ctx context.Context, d time.Duration) error
 	NewModels  NewModels
+	Gateways   gateway.Engines // the engine of a run's gateway; nil is the one factory.yaml names
 }
 
 // Setup is everything a run needs, loaded and checked.
@@ -116,6 +118,8 @@ type Setup struct {
 	Skills       skills.Record            // every skill the graph names, with the set's hash
 	Sandbox      *SandboxSetup            // nil: no sandbox section, so leaf commands run on the host
 	newSandbox   NewSandbox
+	gateways     gateway.Engines
+	needsGateway bool // a role of the graph needs a gateway, and the run goes on to start sessions
 	newGrader    NewGrader
 	newModels    NewModels
 	releaser     Releaser
@@ -320,6 +324,9 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		return nil, err
 	}
 	s.newSandbox, s.newGrader, s.releaser, s.newModels = o.Hooks.NewSandbox, o.Hooks.NewGrader, o.Hooks.Releaser, o.Hooks.NewModels
+	if s.gateways = o.Hooks.Gateways; s.gateways == nil {
+		s.gateways = gateway.Podman{}
+	}
 	if err := s.prepareSandbox(s.initAhead(o.Resume)); err != nil {
 		return nil, err
 	}
@@ -339,6 +346,9 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	// Last, so that nobody is asked to unlock a secret tool for a run that is refused, and before any session and
 	// anything a command records: Start writes the run, and Open its changes, only after this.
 	if !o.noSessions {
+		if err := s.checkGateway(ctx, o.Resume != nil); err != nil {
+			return nil, refusalBeforeSessions{err}
+		}
 		if err := s.needCredentials(ctx, o); err != nil {
 			return nil, err
 		}
@@ -349,7 +359,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 // needCredentials asks for the credentials of the roles the graph uses and, for a run of a tracker item, for the
 // token of the project's tracker: of the first entry that matches the project, as backlog.Resolve takes it. It looks
 // at every variable first; a new run of an item then has the item read, into s.Item; the commands run last. A refusal
-// of its own is a credentialRefusal, and one of the item's reading is returned as it is.
+// of its own is a refusalBeforeSessions, and one of the item's reading is returned as it is.
 func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 	var trackers []schema.FactoryTracker
 	if o.Item != nil || o.ReadItem != nil || o.Resume != nil && o.Resume.Item != "" {
@@ -364,7 +374,7 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 	}
 	roles := slices.Sorted(maps.Keys(s.Agents))
 	if err := s.credentials.NeedVariables(ctx, s.Config, roles, trackers...); err != nil {
-		return credentialRefusal{err}
+		return refusalBeforeSessions{err}
 	}
 	if o.ReadItem != nil {
 		var err error
@@ -373,15 +383,16 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 		}
 	}
 	if err := s.credentials.NeedCommands(ctx, s.Config, roles, trackers...); err != nil {
-		return credentialRefusal{err}
+		return refusalBeforeSessions{err}
 	}
 	return nil
 }
 
-// credentialRefusal is the refusal of Prepare's credential check, which CheckCredentials tells from every other.
-type credentialRefusal struct{ error }
+// refusalBeforeSessions is the refusal of Prepare's checks of the gateway and of the credentials, which
+// CheckCredentials tells from every other: a command makes them before it does anything for the run.
+type refusalBeforeSessions struct{ error }
 
-func (r credentialRefusal) Unwrap() error { return r.error }
+func (r refusalBeforeSessions) Unwrap() error { return r.error }
 
 // prepareBudget says where the spend journal is, and the retry policy. The journal's folder is made
 // at the first session, not here: Prepare writes nothing.
@@ -1078,7 +1089,8 @@ type Run struct {
 	changes  []gungnir.Event // a mode or config switch Open found, not yet in the ledger
 	Saved    []string        // one note per leaf whose discarded changes Open saved to a ref, or discarded unsaved, before resetting it
 	SetAside []string        // the notes of Saved from the set-aside of a session whose spend the journal couldn't take, for its gate (review I4)
-	Gateway  Gateway         // nil for a run with none
+	Gateway  Gateway         // nil for a run with none, and until its first sandbox that can hold a session
+	Say      func(string)    // shows one line of the gateway on the terminal; nil shows none
 	Warn     []string        // what this process could not do and the operator can, each with its next step; the engine's Advance hands them on
 	Sandbox  gungnir.Sandbox // runs the leaves' commands; nil when the config has no sandbox section
 	Grader   Grader          // runs the hidden suite; nil unless the config has a grader and a sandbox section
@@ -1087,6 +1099,9 @@ type Run struct {
 	Starts   []string        // what this process says of each part that it started, which Advance hands on
 	Moved    []string        // what Open says of each realm, skill and graph that the run goes on with although its source is another now
 	Notes    []string        // what Start says on one line each: a library read at HEAD with changes in its folder, what the run cannot do with a website's design
+
+	gateway    gateway.Running // the gateway that this process opened, which Close ends
+	gatewayErr error           // why it could not be opened
 }
 
 // Nodes returns the nodes the run walks, in order: the graph's, with each foreach node that has been
@@ -1339,12 +1354,20 @@ func (r *Run) Save() error {
 	return r.State.Save(r.Dir)
 }
 
-// Close closes the ledger and releases the locks.
+// Close ends the run's gateway, closes the ledger and releases the locks. The caller closes it once its sandboxes
+// are stopped, since one of them holds the gateway's network, and also when it is interrupted or a panic ends it.
 func (r *Run) Close() error {
+	var errg error
+	if r.gateway != nil {
+		if errg = r.gateway.Close(); errg != nil {
+			r.say("ygg: ending the gateway: " + errg.Error())
+		}
+		r.gateway, r.Gateway = nil, nil
+	}
 	if r.Setup != nil && r.Setup.ownsHolder {
 		r.Setup.credentials.Close()
 	}
-	err := r.Ledger.Close()
+	err := errors.Join(errg, r.Ledger.Close())
 	r.unlock()
 	return err
 }
@@ -1400,6 +1423,24 @@ type Item struct {
 	Key, Title, State, Revision string
 	Body                        string
 	JSON                        []byte
+}
+
+// Warned is a Start or an Open that was refused after it did something that the operator has to hear of, such as
+// stopping a sandbox that left a volume: the run that would hand Warn on is not there. It reads as the refusal.
+type Warned struct {
+	Warn []string
+	err  error
+}
+
+func (e *Warned) Error() string { return e.err.Error() }
+func (e *Warned) Unwrap() error { return e.err }
+
+// warned is err with what r has to say, if it has something and there is an err.
+func (r *Run) warned(err error) error {
+	if err == nil || len(r.Warn) == 0 {
+		return err
+	}
+	return &Warned{r.Warn, err}
 }
 
 // Start prepares a new run, then creates its directory, run.json and first ledger line, creates
@@ -1510,7 +1551,7 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 			r.Close()
 			os.RemoveAll(dir)
 			os.RemoveAll(ResourcesDir(project))
-			return nil, err
+			return nil, r.warned(err)
 		}
 	}
 	if err := r.begin(ctx); err != nil {
@@ -1518,9 +1559,9 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 		r.Log(gungnir.Event{Name: gungnir.EventRunFailed, Result: r.State.Error})
 		r.Save()
 		r.Close()
-		return nil, &Failed{ID: id, Err: err}
+		return nil, r.warned(&Failed{ID: id, Err: err})
 	}
-	return r, r.Save()
+	return r, r.warned(r.Save())
 }
 
 // newDir makes the folder of a new run of project, and returns the run's id: id, or a new one for "". A folder that is there is
@@ -1835,8 +1876,8 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 	return r, nil
 }
 
-// CheckCredentials makes the credential check of Open, or of OpenForRetry when goesOn, and writes nothing: for a
-// command that does something for the run before it opens it. It returns the refusal of that check alone; whatever
+// CheckCredentials makes the checks of the gateway and of the credentials of Open, or of OpenForRetry when goesOn, and
+// writes nothing: for a command that does something for the run before it opens it. It returns their refusal alone; whatever
 // else refuses the run, Open says.
 func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts ...OpenOption) error {
 	var opened openOptions
@@ -1852,7 +1893,7 @@ func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts
 		return nil //nolint:nilerr // Open refuses a run that cannot be read, and a done one asks for nothing
 	}
 	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, Hooks{}, opened, false)
-	var refusal credentialRefusal
+	var refusal refusalBeforeSessions
 	switch {
 	case errors.As(err, &refusal):
 		return err
@@ -1886,7 +1927,7 @@ func prepareResumed(ctx context.Context, project, dir string, s *State, mode gun
 }
 
 // open loads and checks the run in dir. goesOn opens a run that is done as one that goes on (OpenForRetry).
-func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, opened openOptions, ready, goesOn bool) (*Run, error) {
+func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, opened openOptions, ready, goesOn bool) (_ *Run, err error) {
 	s, err := LoadState(dir)
 	if err != nil {
 		return nil, err
@@ -1959,6 +2000,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	}
 	s.CommandProject = opened.project
 	r := &Run{Project: setup.Project.Dir, Operator: opened.operator.Project, Dir: dir, State: s, Setup: setup, Ledger: l, unlock: func() {}, Moved: was}
+	defer func() { err = r.warned(err) }()
 	if r.nodes, err = setup.NodesFor(s); err != nil { // State.check made it once, so this holds
 		l.Close()
 		return nil, err

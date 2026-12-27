@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/git"
@@ -61,8 +62,12 @@ func (r *Run) Runner(ctx context.Context, repo string) (gungnir.Runner, error) {
 	if err != nil {
 		return nil, err
 	}
+	gw, err := r.sessionGateway(ctx, egress, services)
+	if err != nil {
+		return nil, err
+	}
 	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: repo, Parent: parent.Dir, Leaf: leaf.Dir,
-		GitDir: leaf.GitDir, Egress: egress, Stack: stack, Services: services, Models: r.Setup.Sandbox.Models})
+		GitDir: leaf.GitDir, Egress: egress, Stack: stack, Services: services, Models: r.Setup.Sandbox.Models, Gateway: gw})
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +109,9 @@ func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string, wait func
 	parent, leaf := nodes[len(nodes)-2], nodes[len(nodes)-1]
 	spec := gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: parent.Dir, Leaf: leaf.Dir, GitDir: leaf.GitDir,
 		ReadOnly: true, Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models}
+	if spec.Gateway, err = r.sessionGateway(ctx, spec.Egress, nil); err != nil {
+		return nil, err
+	}
 	var env gungnir.Env
 	up := func() { env, err = r.Sandbox.Up(ctx, spec) }
 	if wait == nil {
@@ -156,8 +164,12 @@ func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, e
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
+	gw, err := r.sessionGateway(ctx, r.Setup.Sandbox.Hosts, nil)
+	if err != nil {
+		return nil, err
+	}
 	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: r.Dir, Leaf: dir, Scratch: true,
-		Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models})
+		Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models, Gateway: gw})
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +373,8 @@ func recordedCommit(ctx context.Context, umbrella git.Repo, rel string) (string,
 }
 
 // DownSandboxes stops every sandbox this process or an earlier one started for the run, and clears
-// the record of each one it stopped. A sandbox that won't stop stays recorded, for doctor.
+// the record of each one it stopped. A sandbox that won't stop stays recorded, for doctor. One that left only a volume
+// is stopped: that is a warning (Warn).
 func (r *Run) DownSandboxes(ctx context.Context) error {
 	if r.Sandbox == nil || len(r.State.Sandboxes) == 0 {
 		return nil
@@ -396,11 +409,19 @@ func (r *Run) RemoveSnapshot(key string) error {
 
 // downSandbox stops the sandbox recorded under key and logs it; one that won't stop stays recorded, for doctor.
 func (r *Run) downSandbox(ctx context.Context, key string) error {
-	if err := r.Sandbox.Down(ctx, r.State.Sandboxes[key]); err != nil {
+	if err := r.Sandbox.Down(ctx, r.State.Sandboxes[key]); sandbox.OnlyVolumesLeft(err) {
+		r.Warn = append(r.Warn, VolumeWarning(key, err))
+	} else if err != nil {
 		return fmt.Errorf("stopping the sandbox of %s: %w", key, err)
 	}
 	delete(r.State.Sandboxes, key)
 	return r.Log(gungnir.Event{Name: gungnir.EventSandboxDown, Note: key})
+}
+
+// VolumeWarning says, on one line and with the next step, that the sandbox of name is stopped and that err, for which
+// sandbox.OnlyVolumesLeft is true, is all that is left of it.
+func VolumeWarning(name string, err error) string {
+	return fmt.Sprintf("the sandbox of %s is stopped, but it may have left a volume, which nothing uses: %s; podman volume rm removes one by its name", name, oneLine(err))
 }
 
 // RenderDir is the folder the render sandbox of fanout node fanout holds: a folder of the run, which only Odin

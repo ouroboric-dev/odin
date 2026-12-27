@@ -421,3 +421,31 @@ func TestACommandOnTheHostInheritsNoCredential(t *testing.T) {
 		t.Errorf("the command's variables are %q, want %q", names, want)
 	}
 }
+
+// The run is done although a volume of its sandbox stays, and says so.
+func TestAdvanceWarnsOfAVolumeThatStays(t *testing.T) {
+	t.Parallel()
+	r, fake := startSandboxed(t, buildNodes+"  - { id: check, kind: exec, run: [grep, -q, done, build.txt], repo: repos/app }\n", buildScript)
+	fake.DownErr = func(gungnir.Env) error { return &sandbox.VolumeLeftError{Err: errors.New("volume rm aaa")} }
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusDone || len(r.State.Sandboxes) != 0 {
+		t.Fatalf("Advance() = %+v, %v; recorded %v", out, err, r.State.Sandboxes)
+	}
+	if n := strings.Count(strings.Join(out.Warn, "\n"), "volume rm aaa"); n != 1 {
+		t.Errorf("the warnings are %q, want the volume once", out.Warn)
+	}
+}
+
+// What the start of the run could not do, such as a volume that the scan of its resources left, is said when Advance returns.
+func TestAdvanceHandsOnTheWarningsOfTheStart(t *testing.T) {
+	t.Parallel()
+	r, _ := startSandboxed(t, buildNodes, buildScript)
+	r.Warn = []string{"the scan's sandbox left a volume"}
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	if len(out.Warn) != 1 || out.Warn[0] != "the scan's sandbox left a volume" || r.Warn != nil {
+		t.Errorf("the warnings are %q, still with the run %q", out.Warn, r.Warn)
+	}
+}

@@ -230,6 +230,9 @@ func TestAScratchSandboxStartsOnTheFactoryLayerWithTheModelAPIsAsItsOnlyEgress(t
 	if !slices.Equal(scratch.Egress, want) {
 		t.Errorf("the scratch egress is %v, want only the model API hosts %v", scratch.Egress, want)
 	}
+	if scratch.Gateway == nil || len(want) != 0 { // Claude Code has no host of its own: it reaches the run's gateway
+		t.Errorf("the scratch sandbox names the gateway %v, and the role's hosts are %v", scratch.Gateway, want)
+	}
 	if len(scratch.Services) != 0 {
 		t.Errorf("the scratch sandbox has services %v", scratch.Services)
 	}

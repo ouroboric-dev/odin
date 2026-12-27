@@ -12,6 +12,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
+	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
@@ -128,6 +129,7 @@ func tryRealms(t *testing.T, o realmsSetup) (*run.Run, error) {
 	if o.sandbox != nil {
 		factory += "sandbox:\n  engine: unix:///run/ygg-test.sock\n"
 		o.hooks.NewSandbox = func(*run.SandboxSetup, string) (gungnir.Sandbox, error) { return o.sandbox, nil }
+		o.hooks.Gateways = &gatewayfake.Engines{}
 	}
 	for f, body := range map[string]string{
 		"script.yaml":  withPlanStep(o.nodes, o.script),

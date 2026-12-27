@@ -87,7 +87,7 @@ func (c *command) deps(args []string) int {
 		return c.refuse(err)
 	}
 	work := filepath.Join(project.Dir, ".factory", "deps", id)
-	opener := &depsOpener{id: id, home: filepath.Join(work, "home"), places: map[string]depsPlace{}}
+	opener := &depsOpener{warn: c.warnVolume, id: id, home: filepath.Join(work, "home"), places: map[string]depsPlace{}}
 	var products []deps.Product
 	var firstStack string
 	for i, dir := range append([]string{f.canary}, f.rollout...) {
@@ -290,6 +290,7 @@ func (l depsLoader) checked(r *realm.Realm, where, version string) (*realm.Realm
 type depsOpener struct {
 	sb     gungnir.Sandbox
 	start  func() (gungnir.Sandbox, error) // starts the driver of the sandbox; nil when factory.yaml has no sandbox
+	warn   func(name string, err error)    // says that the sandbox of a product left a volume, and nothing else
 	id     string
 	home   string
 	places map[string]depsPlace // by the product's folder
@@ -315,7 +316,15 @@ func (o *depsOpener) Open(ctx context.Context, p deps.Product) (gungnir.Runner, 
 	if err != nil {
 		return nil, nil, err
 	}
-	return gungnir.Bind(o.sb, env), func(ctx context.Context) error { return o.sb.Down(ctx, env) }, nil
+	stop := func(ctx context.Context) error {
+		err := o.sb.Down(ctx, env)
+		if sandbox.OnlyVolumesLeft(err) {
+			o.warn(p.Name, err)
+			return nil
+		}
+		return err
+	}
+	return gungnir.Bind(o.sb, env), stop, nil
 }
 
 // hostExec runs a command on the host, in the product, in a process group of its own, with PATH, HOME and

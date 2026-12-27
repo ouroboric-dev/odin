@@ -590,3 +590,20 @@ func TestADepsCommandOnTheHostInheritsNoCredential(t *testing.T) {
 		t.Errorf("the command's variables are %q, want %q", names, want)
 	}
 }
+
+// A bump whose sandbox left only a volume keeps its verdict, and warns.
+// serial: swaps the package variable newDepsSandbox.
+func TestDepsBumpWarnsOfAVolumeThatStays(t *testing.T) {
+	dir, config := depsProject(t, goStack)
+	fake := &sandboxfake.Sandbox{DownErr: func(gungnir.Env) error {
+		return &sandbox.VolumeLeftError{Err: errors.New("volume rm aaa")}
+	}}
+	old := newDepsSandbox
+	newDepsSandbox = func(engine string, cfg sandbox.Config, work string) (gungnir.Sandbox, error) { return fake, nil }
+	t.Cleanup(func() { newDepsSandbox = old })
+	code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api")
+	if code != ExitDone || mod(t, dir, "api") != goMod("0.42.0") {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	wants(t, "the warning", errOut, "ygg: warning: ", "sandbox of repos/api", "volume rm aaa")
+}

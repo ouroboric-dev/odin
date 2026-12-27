@@ -118,10 +118,6 @@ func (c *command) doctor(args []string) int {
 	return exit(bad)
 }
 
-// gatewayAdapters is the registry that says what a role reaches through a gateway. A test gives an adapter a gateway
-// that none has yet.
-var gatewayAdapters = adapters.All
-
 // configReader is credentials.Load of a config: the parsed config, the bytes read and the error.
 type configReader func(path string) (*schema.Factory, []byte, error)
 
@@ -487,17 +483,13 @@ func (c *command) checkCredentials(f *schema.Factory, report func(level, what, m
 }
 
 // checkSessionCredentials names each role whose session is given a credential, where its agent can read it: every role
-// that needs one and reaches it through no gateway. It says nothing while no adapter has a gateway, since then there is
-// no other way for any of them.
+// that needs one and reaches it through no gateway.
 func checkSessionCredentials(f *schema.Factory, report func(level, what, msg string)) {
-	if !slices.ContainsFunc(gatewayAdapters, func(s agent.Spec) bool { return s.Gateway != nil }) {
-		return
-	}
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
 		role := f.Roles[name]
 		credential := credentials.For(role)
 		// An adapter that refuses the role's model needs a gateway all the same: checkGatewayImage says why it refuses.
-		if need, err := gatewayAdapters.Gateway(role); credential == "" || need != nil || err != nil {
+		if need, err := adapters.All.Gateway(role); credential == "" || need != nil || err != nil {
 			continue
 		}
 		report("WARN", "credentials."+credential, fmt.Sprintf("the session of the role %s is given this credential, and its agent can read it", name))
@@ -508,7 +500,7 @@ func checkSessionCredentials(f *schema.Factory, report func(level, what, msg str
 func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *schema.Factory, report func(level, what, msg string)) {
 	needed := false
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		need, err := gatewayAdapters.Gateway(f.Roles[name])
+		need, err := adapters.All.Gateway(f.Roles[name])
 		if err != nil {
 			report("ERROR", "gateway", fmt.Sprintf("the role %s: %v", name, err))
 		}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -55,7 +56,7 @@ func TestTheGraderSmokeRealmPreparesWithRealAgentsAndRealCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	config, tasks, suites := realExample(t, nil)
-	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: config, Graph: smoke, Credentials: madeUpCredentials(t)})
+	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: config, Graph: smoke, Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +64,8 @@ func TestTheGraderSmokeRealmPreparesWithRealAgentsAndRealCaps(t *testing.T) {
 	if loop.Kind != "loop" || last.Kind != "grade" || s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" {
 		t.Errorf("first node %+v, last node %+v, agents %v", loop, last, s.Agents)
 	}
-	if strings.Join(s.Sandbox.Hosts, ",") != "api.anthropic.com,openrouter.ai" {
-		t.Errorf("egress %v: the scratch egress is the two adapters' model APIs and nothing else", s.Sandbox.Hosts)
+	if strings.Join(s.Sandbox.Hosts, ",") != "openrouter.ai" { // Claude Code reaches the run's gateway, and no host
+		t.Errorf("egress %v: the scratch egress is the model API of the role on OpenRouter and nothing else", s.Sandbox.Hosts)
 	}
 	// Every session has a turn cap and a time cap in the graph; the run has token, turn and dollar caps.
 	if loop.MaxTurns != 40 || time.Duration(loop.Timeout) != 20*time.Minute || len(loop.Reviewers) != 1 ||

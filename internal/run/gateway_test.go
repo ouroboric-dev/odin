@@ -1,0 +1,296 @@
+package run
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
+	"github.com/ouroboric-dev/odin/internal/gatewayfake"
+	"github.com/ouroboric-dev/odin/internal/sandboxfake"
+	"github.com/ouroboric-dev/odin/internal/shell"
+	"github.com/ouroboric-dev/odin/internal/tree/treetest"
+)
+
+// gatewayRun builds a run of the sandboxed toy realm with fakes for the sandbox and the gateway.
+func gatewayRun(t *testing.T, implementer, extra string) (Options, *sandboxfake.Sandbox, *gatewayfake.Engines) {
+	t.Helper()
+	box, engines := &sandboxfake.Sandbox{}, &gatewayfake.Engines{}
+	h := Hooks{NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return box, nil }, Gateways: engines}
+	return Options{Project: treetest.Project(t, "repos/app"), Config: sandboxConfig(t, implementer, extra), Graph: toySandbox(t),
+		Credentials: madeUpCredentials(t), Hooks: h}, box, engines
+}
+
+const claudeRole = "{ agent: claude-code, model: sonnet }"
+
+func TestWhichSandboxesGetAGateway(t *testing.T) {
+	t.Parallel()
+	o, box, engines := gatewayRun(t, claudeRole, "")
+	r, err := Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	if n, _ := engines.Count(); n != 0 || r.Gateway != nil {
+		t.Fatalf("a gateway before any sandbox: %d", n)
+	}
+	rl, err := r.Setup.RealmOf("repos/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acceptance := *rl
+	acceptance.Acceptance = rl.Stack
+	opened := func() int { n, _ := engines.Count(); return n }
+	var before []int
+	box.BeforeUp = func(gungnir.SandboxSpec) error { before = append(before, opened()); return nil }
+	if _, err := r.Runner(ctx, "repos/app"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReviewRunner(ctx, "repos/app", "spec", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ScratchRunner(ctx, "notes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SnapshotRunner(ctx, "move", &acceptance, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RenderRunner(ctx, "screens", &acceptance); err != nil {
+		t.Fatal(err)
+	}
+	if len(box.Ups) != 5 || !slices.Equal(before, []int{1, 1, 1, 1, 1}) {
+		t.Fatalf("%d sandboxes, gateways open before each %v: want five, and one gateway before the first", len(box.Ups), before)
+	}
+	for i, up := range box.Ups {
+		if holds := i < 3; (up.Gateway != nil) != holds {
+			t.Errorf("the sandbox %s names a gateway: %v; want %v", up.Name, up.Gateway != nil, holds)
+		}
+		if slices.Contains(up.Egress, "api.anthropic.com") {
+			t.Errorf("the sandbox %s opens the provider: %v", up.Name, up.Egress)
+		}
+	}
+	got := engines.Opened[0]
+	if got.Run != r.State.ID || !got.Needed || got.Sessions != 1 || got.Log != filepath.Join(r.Dir, "gateway.jsonl") ||
+		got.Say == nil || got.Resume != r.State.Command("run resume") {
+		t.Errorf("opened with %+v", got)
+	}
+	// What the gateway says, such as the line of a restart, reaches the run's Say, set after the run was made.
+	var said []string
+	r.Say = func(line string) { said = append(said, line) }
+	got.Say("made-up line")
+	if !slices.Equal(said, []string{"made-up line"}) {
+		t.Errorf("said %q", said)
+	}
+	if err := r.DownSandboxes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if n, closed := engines.Count(); n != 1 || closed != 1 {
+		t.Errorf("%d gateway(s) opened, %d closed", n, closed)
+	}
+}
+
+// refusedBeforeTheToken starts a run whose credential's command writes a file, and checks that the start is refused
+// with each of want and that the command never ran.
+func refusedBeforeTheToken(t *testing.T, implementer, extra string, change func(*Options, *gatewayfake.Engines), want ...string) {
+	t.Helper()
+	mark := filepath.Join(t.TempDir(), "asked")
+	o, box, engines := gatewayRun(t, implementer, "credentials:\n  claude: { command: [sh, -c, 'echo asked >"+mark+"; echo made-up-token-0123456789'] }\n"+extra)
+	o.Credentials = nil
+	if change != nil {
+		change(&o, engines)
+	}
+	r, err := Start(ctx, o)
+	if err == nil {
+		r.Close()
+		t.Fatal("the run started")
+	}
+	for _, w := range want {
+		if !strings.Contains(err.Error(), w) {
+			t.Errorf("the refusal %q does not say %q", err, w)
+		}
+	}
+	if _, serr := os.Stat(mark); serr == nil {
+		t.Error("the credential's command ran for a run that was refused")
+	}
+	if n, _ := engines.Count(); n != 0 || len(box.Ups) != 0 {
+		t.Errorf("something was started: %d gateway(s), %d sandbox(es)", n, len(box.Ups))
+	}
+}
+
+func TestTheRefusalsComeFirst(t *testing.T) {
+	t.Parallel()
+	t.Run("a model the lists lack", func(t *testing.T) {
+		t.Parallel()
+		refusedBeforeTheToken(t, "{ agent: claude-code, model: haiku }", "", nil,
+			"role implementer", "haiku", "sonnet", "opus", "claude-opus-5-5", "claude-sonnet-5-5")
+	})
+	t.Run("no image", func(t *testing.T) {
+		t.Parallel()
+		refusedBeforeTheToken(t, claudeRole, "", func(_ *Options, e *gatewayfake.Engines) { e.NoImage = true },
+			"image", "ygg sandbox build", "--realm "+shell.Line(toySandbox(t)))
+	})
+	t.Run("a realm that opens the provider", func(t *testing.T) {
+		t.Parallel()
+		realm := variant(t, "pack.yaml", func(s string) string {
+			return strings.Replace(s, "egress: [", "egress: [api.anthropic.com, ", 1)
+		})
+		refusedBeforeTheToken(t, claudeRole, "", func(o *Options, _ *gatewayfake.Engines) { o.Graph = realm },
+			"api.anthropic.com", "toy-sandbox")
+	})
+	t.Run("the core limit is 0 when the command runs", func(t *testing.T) {
+		t.Parallel()
+		limit := filepath.Join(t.TempDir(), "limit")
+		o, _, engines := gatewayRun(t, claudeRole, "credentials:\n  claude: { command: [sh, -c, 'ulimit -c >"+limit+"; echo made-up-token-0123456789'] }\n")
+		o.Credentials = nil
+		r, err := Start(ctx, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		b, err := os.ReadFile(limit)
+		if err != nil || strings.TrimSpace(string(b)) != "0" {
+			t.Errorf("the command saw the core limit %q, %v; want 0", b, err)
+		}
+		var now syscall.Rlimit
+		if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &now); err != nil || now.Cur != 0 {
+			t.Errorf("the core limit is %+v, %v", now, err)
+		}
+		if _, err := r.Runner(ctx, "repos/app"); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(engines.Tokens, []string{"made-up-token-0123456789"}) {
+			t.Errorf("the gateway was given %d token(s), not the holder's", len(engines.Tokens))
+		}
+	})
+}
+
+func TestARunWithoutOneIsUnchanged(t *testing.T) {
+	t.Parallel()
+	scripted := "{ agent: scripted, model: none, options: { script: " + filepath.Join(toySandbox(t), "script.yaml") + " } }"
+	o, box, engines := gatewayRun(t, scripted, "")
+	engines.NoImage = true // never asked
+	r, err := Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err := r.Runner(ctx, "repos/app"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ScratchRunner(ctx, "notes"); err != nil {
+		t.Fatal(err)
+	}
+	for _, up := range box.Ups {
+		if up.Gateway != nil {
+			t.Errorf("the sandbox %s names a gateway", up.Name)
+		}
+	}
+	if n, _ := engines.Count(); n != 0 || engines.Images != 0 || r.Gateway != nil {
+		t.Errorf("%d gateway(s), %d question(s) about the image", n, engines.Images)
+	}
+}
+
+func TestTheNamesThatAreTheGateways(t *testing.T) {
+	t.Parallel()
+	for _, h := range []string{"api.anthropic.com", "API.Anthropic.com", "api.anthropic.com."} {
+		if noProvider("x", []string{"proxy.golang.org", h}) == nil {
+			t.Errorf("the host %s is taken", h)
+		}
+	}
+	if err := noProvider("x", []string{"proxy.golang.org", "docs.anthropic.com"}); err != nil {
+		t.Error(err)
+	}
+	if err := noGatewayName([]gungnir.Service{{Name: "postgres"}, {Name: "ygg-gateway"}}); err == nil || !strings.Contains(err.Error(), "ygg-gateway") {
+		t.Errorf("a service of the gateway's name: %v", err)
+	}
+}
+
+// What gives the gateway the token says nothing of what the holder, or the credential's command, wrote.
+func TestTheTokensErrorQuotesNothing(t *testing.T) {
+	t.Parallel()
+	const planted = "made-up-token-planted-5555555555"
+	for name, command := range map[string][]string{
+		"a command that prints it on standard error and fails": {"sh", "-c", "echo " + planted + " >&2; echo " + planted + "; exit 1"},
+		"a holder whose own error holds it":                    {"/nonexistent/" + planted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var stderr bytes.Buffer
+			h := credentials.New(&schema.Factory{Credentials: map[string]schema.CredentialSource{schema.CredentialClaude: {Command: command}}}, nil, &stderr, false)
+			t.Cleanup(h.Close)
+			token, err := (&Setup{credentials: h}).gatewayToken(context.Background())
+			if err == nil || token != "" {
+				t.Fatalf("a token and no error: %q, %v", token, err)
+			}
+			if strings.Contains(err.Error(), planted) || !strings.Contains(err.Error(), schema.CredentialClaude) {
+				t.Errorf("the error: %v", err)
+			}
+		})
+	}
+}
+
+// A run keeps its realm. One that began with no gateway and a realm that opens the provider cannot drop the host from
+// what it kept, so the refusal of a resume says that a new run is what goes on.
+func TestARunThatKeptARealmWithTheProviderIsToldToStartANewOne(t *testing.T) {
+	t.Parallel()
+	realm := variant(t, "pack.yaml", func(s string) string {
+		return strings.Replace(s, "egress: [", "egress: [api.anthropic.com, ", 1)
+	})
+	scripted := "{ agent: scripted, model: none, options: { script: " + filepath.Join(realm, "script.yaml") + " } }"
+	o, box, engines := gatewayRun(t, scripted, "")
+	o.Graph = realm
+	r, err := Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := r.State.ID
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	was, err := os.ReadFile(o.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(o.Config, []byte(strings.ReplaceAll(string(was), scripted, claudeRole)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	again, err := OpenWith(ctx, o.Project, id, "", Hooks{Gateways: engines,
+		NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return box, nil }}, WithCredentials(o.Credentials))
+	if err == nil {
+		again.Close()
+		t.Fatal("the run was opened")
+	}
+	for _, want := range []string{"api.anthropic.com", "take the host out", "start a new run"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal %q does not say %q", err, want)
+		}
+	}
+}
+
+// A realm that joined after the start is held to the rule when its sandbox starts. The run has recorded it by then, so
+// the refusal says that a new run is what goes on.
+func TestARealmThatJoinedAndOpensTheProviderAsksForANewRun(t *testing.T) {
+	t.Parallel()
+	o, _, _ := gatewayRun(t, claudeRole, "")
+	r, err := Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	_, err = r.sessionGateway(ctx, []string{"api.anthropic.com"}, nil)
+	for _, want := range []string{"api.anthropic.com", "take the host out", "start a new run"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal %v does not say %q", err, want)
+		}
+	}
+}

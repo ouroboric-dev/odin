@@ -559,7 +559,7 @@ func TestRunsRmStopsTheContainersFirst(t *testing.T) {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	got, _ := os.ReadFile(log)
-	if !strings.Contains(string(got), "podman rm -f -t 2 --depend c1") {
+	if !strings.Contains(string(got), "podman rm -f -v -t 2 --depend c1") {
 		t.Errorf("the run's leftover container was not stopped:\n%s", got)
 	}
 	wants(t, "the output", out, "left the sandbox of repos/app", "removed run "+rmA)
@@ -695,7 +695,7 @@ func TestRunsRmFindsTheConfigOfTheRun(t *testing.T) {
 	if code != ExitDone || !gone(t, dir) {
 		t.Fatalf("exit %d, gone %v:\n%s%s", code, gone(t, dir), out, errOut)
 	}
-	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "podman rm -f -t 2 --depend c1") {
+	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "podman rm -f -v -t 2 --depend c1") {
 		t.Errorf("the run's leftover container was not stopped:\n%s", got)
 	}
 }

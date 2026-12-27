@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/lock"
@@ -22,7 +25,8 @@ const gradePack = "leaves:\n  repos/app: { description: the app, template: t, fi
 // engineStub puts a podman and a devcontainer that log what they are asked in front of the real ones. The
 // podman answers `run` as a hidden suite would, by printing the results on its stdout on a line with the key
 // it is given, and lists graderPS (a JSON array) for the containers that carry the grader label. Their answers are written
-// into the scripts, because the driver passes the stubs no variable of the test's. It returns the log.
+// into the scripts, because the driver passes the stubs no variable of the test's. A sandbox has the container c1 until
+// podman rm --depend took it. It returns the log.
 func engineStub(t *testing.T, results, graderPS string) string {
 	t.Helper()
 	bin, work := t.TempDir(), t.TempDir()
@@ -30,7 +34,8 @@ func engineStub(t *testing.T, results, graderPS string) string {
 	os.WriteFile(res, []byte(results), 0o644)
 	os.WriteFile(ps, []byte(graderPS), 0o644)
 	podman := "#!/bin/sh\necho \"podman $*\" >> " + log + "\ncase \"$1\" in\n  info) echo \"true 5.0.0\" ;;\n  image) exit 0 ;;\n  pod) echo '[]' ;;\n" +
-		"  ps) case \"$*\" in *ygg.grader*) cat " + ps + " ;; *) echo '[]' ;; esac ;;\n" +
+		"  ps) case \"$*\" in *ygg.grader*) cat " + ps + " ;; *' -q '*) [ -e " + log + ".gone ] || echo c1 ;; *) echo '[]' ;; esac ;;\n" +
+		"  rm) case \"$*\" in *--depend*) : > " + log + ".gone ;; esac ;;\n" +
 		"  run) key=; for a in \"$@\"; do case \"$a\" in YGG_SCORE_KEY=*) key=${a#YGG_SCORE_KEY=} ;; esac; done\n" +
 		"    echo 'starting the app'; echo \"ygg-results/v1 $key $(cat " + res + ")\" ;;\nesac\nexit 0\n"
 	for name, body := range map[string]string{"podman": podman, "devcontainer": "#!/bin/sh\necho 0.89.0\n"} {
@@ -122,7 +127,7 @@ func TestGradeGradesADoneRunAndPrintsTheScore(t *testing.T) {
 	if n := strings.Count(runLine, "--mount"); n != 3 {
 		t.Errorf("%d mounts, want 3", n)
 	}
-	if !strings.Contains(string(calls), "podman rm -f --ignore --time 0 ygg-grader-"+id+"-tiny-task") {
+	if !strings.Contains(string(calls), "podman rm -f -v --ignore --time 0 ygg-grader-"+id+"-tiny-task") {
 		t.Errorf("the container was not removed:\n%s", calls)
 	}
 }
@@ -305,5 +310,70 @@ func TestDoctorWarnsWhenTheGraderRunsWithNoLimit(t *testing.T) {
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
 	if code != ExitDone || !strings.Contains(out, "WARN  grader: the grader's container runs with no memory or CPU limit") {
 		t.Errorf("doctor with no limit: exit %d\n%s", code, out)
+	}
+}
+
+// A run that a killed ygg left is graded although a volume of its sandbox stays: the command that opens the run warns.
+// serial: uses a helper that changes the process environment or a package variable.
+func TestGradeWarnsOfAVolumeThatStays(t *testing.T) {
+	dir, _, id, _ := gradedRun(t, true)
+	log := engineStub(t, tasktest.Results(nil), "[]")
+	podman := filepath.Join(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0], "podman")
+	stub, err := os.ReadFile(podman)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(podman, []byte(strings.Replace(string(stub), "case \"$1\" in\n", "case \"$1\" in\n  container) echo 'the volumes are not known' >&2; exit 125 ;;\n", 1)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	state, err := run.LoadState(run.Dir(dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Sandboxes = map[string]gungnir.Env{"repos/app": {Name: "repos/app", Project: "ygg-p1", Container: "c1"}}
+	if err := state.Save(run.Dir(dir, id)); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := ygg(t, "run", "grade", id, "--project", dir)
+	if code != ExitDone {
+		calls, _ := os.ReadFile(log)
+		t.Fatalf("grade: exit %d\n%s%s\n%s", code, out, errOut, calls)
+	}
+	if n := strings.Count(errOut, "ygg: warning: the sandbox of repos/app is stopped"); n != 1 {
+		t.Errorf("%d warnings, want one:\n%s", n, errOut)
+	}
+}
+
+// When Advance itself fails, what it warned of is said all the same.
+// serial: uses a helper that changes the process environment or a package variable.
+func TestTheWarningsAreSaidWhenAdvanceFails(t *testing.T) {
+	dir, config, id, tk := gradedRun(t, true)
+	first, err := run.LoadState(run.Dir(dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state string // run.json, which the stop of the sandbox makes a folder, so that Advance can't write it
+	fake := &sandboxfake.Sandbox{DownErr: func(gungnir.Env) error {
+		if err := errors.Join(os.Remove(state), os.MkdirAll(filepath.Join(state, "x"), 0o755)); err != nil {
+			t.Error(err)
+		}
+		return &sandbox.VolumeLeftError{Err: errors.New("volume rm aaa")}
+	}}
+	h := run.Hooks{NewSandbox: func(*run.SandboxSetup, string) (gungnir.Sandbox, error) { return fake, nil }}
+	r, err := run.Start(context.Background(), run.Options{Project: dir, Config: config, Graph: first.GraphDir, Brief: tk.Brief(), Hooks: h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	state = filepath.Join(r.Dir, "run.json")
+	var out, errOut bytes.Buffer
+	c := newCommand(context.Background(), strings.NewReader(""), &out, &errOut)
+	code := c.advance(r)
+	c.flush()
+	if code != ExitFailed || !strings.Contains(errOut.String(), "ygg: run "+r.State.ID+": ") {
+		t.Fatalf("exit %d:\n%s%s", code, out.String(), errOut.String())
+	}
+	if n := strings.Count(errOut.String(), "ygg: warning: the sandbox of repos/app is stopped"); n != 1 {
+		t.Errorf("%d warnings, want one:\n%s", n, errOut.String())
 	}
 }

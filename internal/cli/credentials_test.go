@@ -225,6 +225,23 @@ func TestDoctorOfTheHostReadsAConfigOnAPipeOnce(t *testing.T) {
 	}
 }
 
+// engineWithImages puts first on PATH a client of an engine that has every image and does nothing else: a run with a
+// gateway is refused before its credential's command when the engine cannot say that the gateway's image is there.
+func engineWithImages(t *testing.T) { t.Helper(); engineOfImages(t, 0) }
+
+// engineWithoutImages is engineWithImages for an engine that has no image.
+func engineWithoutImages(t *testing.T) { t.Helper(); engineOfImages(t, 1) }
+
+func engineOfImages(t *testing.T, exists int) {
+	t.Helper()
+	bin := t.TempDir()
+	podman := "#!/bin/sh\n[ \"$1 $2\" = \"image exists\" ] && exit " + strconv.Itoa(exists) + "\necho 'the made-up engine does nothing else' >&2\nexit 125\n"
+	if err := os.WriteFile(filepath.Join(bin, "podman"), []byte(podman), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // sandboxToy is the toy graph with no acceptance check, so that a config with a sandbox section takes it.
 func sandboxToy(t *testing.T) string {
 	t.Helper()
@@ -246,8 +263,9 @@ func credentialCommand(t *testing.T, args ...string) (int, string) {
 	return code, out.String()
 }
 
+// serial: puts a stand-in for the engine's client on PATH.
 func TestARunCommandAsksTheHolderOfItsConfig(t *testing.T) {
-	t.Parallel()
+	engineWithImages(t)
 	dir, config := project(t, "script.yaml", "")
 	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t))
 	if code != ExitStopped {
@@ -285,8 +303,10 @@ func TestARunCommandAsksTheHolderOfItsConfig(t *testing.T) {
 }
 
 // A signal ends ygg's context: the credential's command that still runs must end with ygg.
+//
+// serial: puts a stand-in for the engine's client on PATH.
 func TestNoCredentialCommandOutlivesYgg(t *testing.T) {
-	t.Parallel()
+	engineWithImages(t)
 	dir, config := project(t, "script.yaml", "")
 	marks := t.TempDir()
 	self, started, tool := filepath.Join(marks, "self"), filepath.Join(marks, "started"), filepath.Join(marks, "secret-tool.sh")
@@ -456,11 +476,11 @@ func runFolder(t *testing.T, runDir string) map[string]string {
 	return files
 }
 
+// serial: puts a stand-in for the engine's client on PATH.
 func TestRunRefusesAtTheStartWithNoSource(t *testing.T) {
-	t.Parallel()
+	engineWithImages(t)
 
 	t.Run("a role's credential", func(t *testing.T) {
-		t.Parallel()
 		dir, config := project(t, "script.yaml", "")
 		claudeRole(t, config, "implementer") // the planner's sessions come first, and none of them starts
 		code, out := commandStartedWith(t, nil, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t))
@@ -474,7 +494,6 @@ func TestRunRefusesAtTheStartWithNoSource(t *testing.T) {
 
 	// A run with no item never asks the tracker, so its token is no need of the run.
 	t.Run("a run with no item and the tracker's variable not set", func(t *testing.T) {
-		t.Parallel()
 		dir, config := itemProject(t, map[string]string{"describe": describeGithub})
 		code, out := commandStartedWith(t, nil, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t))
 		if code != ExitStopped {
@@ -507,8 +526,10 @@ func itemRunAtAGate(t *testing.T) (dir, config, adir, id string) {
 const madeUpTracker = "MY_TOKEN=fake-token-123"
 
 // A refused command sends no kept tracker update and writes nothing; with the source, the same command sends it.
+//
+// serial: puts a stand-in for the engine's client on PATH.
 func TestARefusalForNoSourceSendsNoKeptUpdate(t *testing.T) {
-	t.Parallel()
+	engineWithImages(t)
 	for name, command := range map[string][]string{
 		"resume":  {"resume"},
 		"approve": {"approve", "design-gate"},
@@ -516,7 +537,6 @@ func TestARefusalForNoSourceSendsNoKeptUpdate(t *testing.T) {
 		"retry":   {"retry", "no-such-task"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			dir, config, adir, id := itemRunAtAGate(t)
 			claudeRole(t, config, "planner")
 			args := append([]string{command[0], id}, append(command[1:], "--project", dir)...)
@@ -609,8 +629,10 @@ func TestAnItemRunAsksForItsTrackersToken(t *testing.T) {
 
 // Each command that takes a run up again refuses with no source and records nothing. With one, the same command is
 // taken: it records what it was given, and only then does the run fail, at the engine that is not there.
+//
+// serial: puts a stand-in for the engine's client on PATH.
 func TestApproveRefusedForNoSourceIsNotRecorded(t *testing.T) {
-	t.Parallel()
+	engineWithImages(t)
 	stopped := func(t *testing.T) (dir, config, id string) {
 		t.Helper()
 		dir, config = project(t, "script.yaml", "")
@@ -642,22 +664,18 @@ func TestApproveRefusedForNoSourceIsNotRecorded(t *testing.T) {
 	}
 
 	t.Run("approve", func(t *testing.T) {
-		t.Parallel()
 		dir, _, id := stopped(t)
 		refusedThenTaken(t, dir, id, "gate_approved", "approve", id, "design-gate")
 	})
 	t.Run("reject", func(t *testing.T) {
-		t.Parallel()
 		dir, _, id := stopped(t)
 		refusedThenTaken(t, dir, id, "gate_rejected", "reject", id, "design-gate", "--reason", "made-up")
 	})
 	t.Run("resume", func(t *testing.T) {
-		t.Parallel()
 		dir, _, id := stopped(t)
 		refusedThenTaken(t, dir, id, "", "resume", id)
 	})
 	t.Run("retry", func(t *testing.T) {
-		t.Parallel()
 		dir, cfg, store, brief := givenUpProject(t)
 		// The realms as a config with a sandbox takes them: each names a stack, and no node runs an acceptance check.
 		for _, realm := range []string{"midgard-toy", "helheim-toy"} {
@@ -682,8 +700,10 @@ func TestApproveRefusedForNoSourceIsNotRecorded(t *testing.T) {
 
 // ygg run --item is under the order of every other run: every variable is looked at before a command runs and before
 // the tracker is asked for the item.
+//
+// serial: puts a stand-in for the engine's client on PATH.
 func TestRunOfAnItemLooksAtEveryVariableFirst(t *testing.T) {
-	t.Parallel()
+	engineWithImages(t)
 	answers := map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns}
 	// byCommand has the tracker's token of config come from a command, which leaves a line in the file it returns.
 	byCommand := func(t *testing.T, config string) string {
@@ -718,7 +738,6 @@ func TestRunOfAnItemLooksAtEveryVariableFirst(t *testing.T) {
 	}
 
 	t.Run("a role variable with a token command", func(t *testing.T) {
-		t.Parallel()
 		dir, config := itemProject(t, answers)
 		adir := adirOf(t, config) // read before the entry changes
 		claudeRole(t, config, "planner")
@@ -736,7 +755,6 @@ func TestRunOfAnItemLooksAtEveryVariableFirst(t *testing.T) {
 	})
 
 	t.Run("the token_env", func(t *testing.T) {
-		t.Parallel()
 		dir, config := itemProject(t, answers)
 		key := "trackers." + backlog.MatchKey(context.Background(), dir) + ".token"
 		refused(t, dir, config, key+": MY_TOKEN is not set: name a command under "+key+", or set the variable")
@@ -744,7 +762,6 @@ func TestRunOfAnItemLooksAtEveryVariableFirst(t *testing.T) {
 
 	for name, command := range map[string]bool{"the item is read once": false, "the item is read once by a command": true} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			dir, config := itemProject(t, answers)
 			adir := adirOf(t, config)
 			var runs string
@@ -773,5 +790,82 @@ func TestRunOfAnItemLooksAtEveryVariableFirst(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The refusals of a run with a gateway hold for each command that takes a run up again: it is refused before the
+// credential's command runs, records nothing and sends no kept update, with a credential and with none.
+//
+// serial: puts a stand-in for the engine's client on PATH.
+func TestTheGatewaysRefusalsHoldWhenARunIsTakenUp(t *testing.T) {
+	for name, c := range map[string]struct {
+		engine func(*testing.T)
+		model  string
+		want   []string
+	}{
+		"no image": {engineWithoutImages, "sonnet", []string{"the gateway's image", "ygg sandbox build"}},
+		"haiku":    {engineWithImages, "haiku", []string{"role planner", "haiku", "change roles.planner.model in ", "then run the command again; a newer model needs a newer ygg"}},
+	} {
+		for _, command := range [][]string{{"resume"}, {"approve", "design-gate"}, {"reject", "design-gate", "--reason", "made-up"}, {"retry", "no-such-task"}} {
+			for _, source := range []string{"a command", "none"} {
+				t.Run(name+"/"+command[0]+"/"+source, func(t *testing.T) {
+					c.engine(t)
+					dir, config, adir, id := itemRunAtAGate(t)
+					claudeRole(t, config, "planner")
+					body := strings.Replace(read(t, config), "model: sonnet", "model: "+c.model, 1)
+					mark := filepath.Join(t.TempDir(), "asked")
+					if source == "a command" {
+						body += "credentials:\n  claude:\n    command: [sh, -c, 'echo asked >" + mark + "; echo made-up-token-0123456789']\n"
+					}
+					if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					args := append([]string{command[0], id}, append(command[1:], "--project", dir)...)
+					before, asked := runFolder(t, run.Dir(dir, id)), len(requests(t, adir))
+					code, out := commandStartedWith(t, []string{madeUpTracker}, args...)
+					if code != ExitRefused {
+						t.Errorf("exit %d, %q; want %d", code, out, ExitRefused)
+					}
+					for _, w := range c.want {
+						if !strings.Contains(out, w) {
+							t.Errorf("the refusal %q does not say %q", out, w)
+						}
+					}
+					if _, err := os.Stat(mark); err == nil {
+						t.Error("the credential's command ran")
+					}
+					if n := len(requests(t, adir)); n != asked {
+						t.Errorf("the refused command made %d adapter calls", n-asked)
+					}
+					if after := runFolder(t, run.Dir(dir, id)); !maps.Equal(before, after) {
+						t.Error("the refused command changed the run's folder")
+					}
+				})
+			}
+		}
+	}
+}
+
+// A command that opens a run shows what its gateway says, such as the line of a restart.
+func TestAnOpenedRunShowsTheGatewaysLines(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "")
+	if code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--disposable-clone"); code != ExitStopped {
+		t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
+	}
+	var out bytes.Buffer
+	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &out, err: &out}
+	defer c.closeCredentials()
+	r, code := c.open(&flags{project: dir, config: config}, runID(t, dir))
+	if code != ExitDone {
+		t.Fatalf("open: exit %d\n%s", code, out.String())
+	}
+	defer r.Close()
+	if r.Say == nil {
+		t.Fatal("an opened run shows nothing of its gateway")
+	}
+	r.Say("the gateway was started again")
+	if !strings.Contains(out.String(), "the gateway was started again") {
+		t.Errorf("the line is not shown: %q", out.String())
 	}
 }

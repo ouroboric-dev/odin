@@ -1,11 +1,13 @@
 package run
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -106,5 +108,35 @@ func assertScanGone(t *testing.T, fake *sandboxfake.Sandbox, project string) {
 	}
 	if m, _ := filepath.Glob(filepath.Join(project, ".factory", "runs", "*", "scratch", "resources-scan")); len(m) != 0 {
 		t.Errorf("scratch folders left: %v", m)
+	}
+}
+
+// The run starts although a volume of the scan's sandbox stays, and has the warning for the command to say.
+func TestAVolumeThatTheResourceScanLeavesIsAWarningOfTheRun(t *testing.T) {
+	t.Parallel()
+	fake := &sandboxfake.Sandbox{DownErr: func(gungnir.Env) error { return &sandbox.VolumeLeftError{Err: errors.New("volume rm aaa")} }}
+	r, err := startWithResources(t, fake, treetest.Project(t, "repos/app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if len(r.Warn) != 1 || !strings.Contains(r.Warn[0], "scratch/resources-scan") || len(r.State.Sandboxes) != 0 {
+		t.Errorf("warnings %q, recorded %v", r.Warn, r.State.Sandboxes)
+	}
+}
+
+// A start that is refused after the scan of its resources hands on the volume that the scan left.
+func TestARefusedStartHandsOnTheVolumeThatTheScanLeft(t *testing.T) {
+	t.Parallel()
+	fake := &sandboxfake.Sandbox{DownErr: func(gungnir.Env) error { return &sandbox.VolumeLeftError{Err: errors.New("volume rm aaa")} }}
+	fake.Scan.Exit = 2
+	r, err := startWithResources(t, fake, treetest.Project(t, "repos/app"))
+	if err == nil {
+		r.Close()
+		t.Fatal("the run started")
+	}
+	var w *Warned
+	if !errors.As(err, &w) || len(w.Warn) != 1 || !strings.Contains(w.Warn[0], "volume rm aaa") {
+		t.Errorf("the refusal %v hands on %v", err, w)
 	}
 }

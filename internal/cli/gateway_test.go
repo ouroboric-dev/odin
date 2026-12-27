@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,8 +8,6 @@ import (
 	"testing"
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
-	"github.com/ouroboric-dev/gungnir/agent"
-	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 )
@@ -62,18 +59,6 @@ func TestSandboxBuildBuildsTheGateway(t *testing.T) {
 	}
 }
 
-// needs gives the adapter of that name a gateway, as claude-code will have one (T014).
-func needs(t *testing.T, name string) {
-	t.Helper()
-	old := gatewayAdapters
-	t.Cleanup(func() { gatewayAdapters = old })
-	gatewayAdapters = slices.Clone(old)
-	i := slices.IndexFunc(gatewayAdapters, func(s agent.Spec) bool { return s.Name == name })
-	gatewayAdapters[i].Gateway = func(schema.Role) (*agent.GatewayNeed, error) {
-		return &agent.GatewayNeed{Provider: "anthropic"}, nil
-	}
-}
-
 // gatewayJSON is the engine's answer for gateway containers: the name, the run and the state of each.
 func gatewayJSON(containers ...[3]string) string {
 	var out []string
@@ -91,12 +76,13 @@ func networkJSON(runs ...string) string {
 	return "[" + strings.Join(out, ",") + "]"
 }
 
-// serial: sets YGG_HOME and PATH, and a package variable.
+// serial: sets YGG_HOME and PATH.
 func TestDoctorAndTheGateway(t *testing.T) {
 	log := stubEngine(t)
 	project, _ := project(t, "script.yaml", "")
 	config := filepath.Join(t.TempDir(), "factory.yaml")
-	rmWrite(t, config, "roles:\n  builder: { agent: claude-code, model: sonnet }\n  reviewer: { agent: opencode, model: openrouter/a/b }\n"+
+	roles := "roles:\n  builder: { agent: claude-code, model: sonnet }\n  reviewer: { agent: opencode, model: openrouter/a/b }\n"
+	rmWrite(t, config, roles+
 		"  local: { agent: opencode, model: local/q }\nmodels:\n  file: /made-up/models.yaml\n"+
 		"budget:\n  per_run: { usd: 1, tokens: 100000, turns: 100 }\n  per_day: { usd: 2, tokens: 200000, turns: 200 }\n"+
 		"sandbox:\n  engine: "+cleanEngine+"\n")
@@ -107,14 +93,7 @@ func TestDoctorAndTheGateway(t *testing.T) {
 	const claude = "the session of the role builder is given this credential"
 	const router = "the session of the role reviewer is given this credential"
 
-	// While no adapter has a gateway, nothing changes for an operator.
 	out := doctor()
-	if strings.Contains(out, "is given this credential") || strings.Contains(out, gleipnir.Image()) {
-		t.Errorf("before any adapter has a gateway:\n%s", out)
-	}
-
-	needs(t, "claude-code")
-	out = doctor()
 	wants(t, "with a gateway", out, router, "credentials.openrouter", gleipnir.Image()+" is there")
 	if strings.Contains(out, claude) || strings.Contains(out, "role local is given") {
 		t.Errorf("a role with a gateway, or a local one, is named:\n%s", out)
@@ -158,11 +137,15 @@ func TestDoctorAndTheGateway(t *testing.T) {
 		t.Errorf("the run id of a label:\n%q", out)
 	}
 
-	// A model that the adapter refuses is told, and is no reason to say that the session gets the credential.
-	gatewayAdapters[slices.IndexFunc(gatewayAdapters, func(s agent.Spec) bool { return s.Name == "claude-code" })].Gateway =
-		func(schema.Role) (*agent.GatewayNeed, error) { return nil, errors.New("no such model on the lists") }
+	// A model that the gateway's lists lack is told with the role and the models that are known, and is no reason to say
+	// that the session gets the credential.
+	text, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rmWrite(t, config, strings.Replace(string(text), "model: sonnet }", "model: haiku }", 1))
 	out = doctor()
-	wants(t, "with a refused model", out, "ERROR gateway: the role builder: no such model on the lists")
+	wants(t, "with a refused model", out, "ERROR gateway: the role builder: ", "haiku", "sonnet", "opus", "claude-opus-5-5", "claude-sonnet-5-5")
 	if strings.Contains(out, claude) {
 		t.Errorf("a role whose model is refused is said to get the credential:\n%s", out)
 	}

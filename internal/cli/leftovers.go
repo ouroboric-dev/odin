@@ -108,7 +108,7 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcop
 				continue
 			}
 			left = append(left, leftover{kind: leftBump, id: l.Run, thing: l.Leaf, state: l.State, verb: "stop", node: l.Project,
-				apply: func(ctx context.Context) error { return d.StopLeftover(ctx, l) }})
+				apply: func(ctx context.Context) error { return c.stopLeftover(ctx, d, l) }})
 			continue
 		}
 		switch dirs := dirsOf(project, runs, l.Run); {
@@ -121,7 +121,7 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcop
 				continue
 			}
 			left = append(left, leftover{kind: leftSandbox, id: l.Run, thing: l.Leaf, state: l.State, verb: "stop", node: l.Project,
-				apply: func(ctx context.Context) error { return d.StopLeftover(ctx, l) }})
+				apply: func(ctx context.Context) error { return c.stopLeftover(ctx, d, l) }})
 		}
 	}
 	report("OK", "sandboxes", fmt.Sprintf("%d container(s) of ygg runs", len(listed)))
@@ -401,6 +401,20 @@ func findProcess(dir string, exec *run.ExecProcess) (leftover, bool) {
 	}
 	return leftover{kind: leftProcess, id: filepath.Base(dir), thing: fmt.Sprint(exec.PGID), node: exec.Node, verb: "stop",
 		apply: func(context.Context) error { return run.StopLeftoverProcess(exec) }}, true
+}
+
+// stopLeftover stops a leftover sandbox. One that left only a volume is stopped: that is a warning.
+func (c *command) stopLeftover(ctx context.Context, d *sandbox.Driver, l sandbox.Leftover) error {
+	err := d.StopLeftover(ctx, l)
+	if sandbox.OnlyVolumesLeft(err) {
+		c.warnVolume(l.Leaf, err)
+		return nil
+	}
+	return err
+}
+
+func (c *command) warnVolume(name string, err error) {
+	shell.Tell(c.err, "ygg: warning: %s.\n", run.VolumeWarning(name, err))
 }
 
 // applyLeftovers stops or removes what left lists and says so, one WARN line each, as ygg run rm prints them. A

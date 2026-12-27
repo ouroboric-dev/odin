@@ -59,6 +59,13 @@ func madeUpCredentials(t *testing.T) *credentials.Holder {
 // command's environment holds under variable.
 func sessionToken(t *testing.T, s *Setup, role, variable string) string {
 	t.Helper()
+	if variable == "CLAUDE_CODE_OAUTH_TOKEN" { // no session takes it: what the run's gateway is given
+		token, err := s.gatewayToken(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
 	rec := &recordingRunner{}
 	_, _ = s.Agents[role].Run(context.Background(), gungnir.Task{Role: role, Node: "build", Attempt: 1, Prompt: "made-up",
 		Workdir: t.TempDir(), TranscriptDir: t.TempDir(), Sandbox: rec})
