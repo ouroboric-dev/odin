@@ -57,6 +57,7 @@ type Judgement struct {
 	Evidence  Evidence
 	Reason    string
 	Contracts []string // the contract files whose change the verdict is about
+	Unnamed   bool     // an Escalate for one reason alone: the index left repositories out, so no reader of the contract is known
 }
 
 // IsContractName reports whether a file's name says it holds an OpenAPI contract.
@@ -66,7 +67,7 @@ func IsContractName(path string) bool { return isContractName(path) }
 const symlinkMode = "120000"
 
 // FolderRule reports why a change falls under the folder of a contract that the index lists, or "" when it
-// does not (spec §3.4). The folder is the directory of the contract's path. For a contract at the root of its
+// does not (spec §3.4). An entry that is there by its name alone counts too. The folder is the directory of the contract's path. For a contract at the root of its
 // leaf (the directory is the entry's Owner) only the files directly in the root count; for a contract in a
 // subfolder, the folder and everything below it. A changed YAML or JSON file there selects, as does a file
 // that is a symlink before or after the move, whatever its name. A file named like a contract is a contract:
@@ -84,17 +85,32 @@ func (i *Impact) FolderRule(c Change) string {
 		if dir != root && (root == e.Owner || !strings.HasPrefix(dir, root+"/")) {
 			continue
 		}
+		listed := "listed "
+		if e.ByName {
+			listed = ""
+		}
 		switch ext := strings.ToLower(path.Ext(c.Path)); {
 		case c.OldMode == symlinkMode || c.NewMode == symlinkMode:
-			return c.Path + ": a symlink under the folder of the listed contract " + e.Path + " changed; a link can hide a contract"
+			return c.Path + ": a symlink under the folder of the " + listed + "contract " + e.Path + " changed; a link can hide a contract"
 		case !isContractName(c.Path) && (ext == ".yaml" || ext == ".yml" || ext == ".json"):
-			return c.Path + ": a YAML or JSON file under the folder of the listed contract " + e.Path + " changed; the contract may be split across files"
+			return c.Path + ": a YAML or JSON file under the folder of the " + listed + "contract " + e.Path + " changed; the contract may be split across files"
 		}
 	}
 	return ""
 }
 
-var rank = map[Verdict]int{Pass: 0, Fail: 1, Escalate: 2}
+// rank orders judgements: the one of the highest rank decides a move. An Escalate that the approved spec can answer is below any other.
+func (j Judgement) rank() int {
+	switch {
+	case j.Verdict == Escalate && !j.Unnamed:
+		return 3
+	case j.Verdict == Escalate:
+		return 2
+	case j.Verdict == Fail:
+		return 1
+	}
+	return 0
+}
 
 // Judge decides whether a pointer move that makes changes is a pointer-contract move (spec §3.4, §8.2).
 // It goes by extracted edges of the impact index, or by oasdiff, and never by a guess alone: a contract
@@ -112,7 +128,7 @@ func Judge(ctx context.Context, imp *Impact, changes []Change, d Differ) Judgeme
 		var j Judgement
 		switch folder := imp.FolderRule(c); {
 		case folder != "":
-			j = Judgement{Escalate, Inferred, folder, nil}
+			j = Judgement{Escalate, Inferred, folder, nil, false}
 		case isContractName(c.Path):
 			j = judgeOne(ctx, imp, c, d)
 		default:
@@ -121,8 +137,8 @@ func Judge(ctx context.Context, imp *Impact, changes []Change, d Differ) Judgeme
 		if j.Verdict != Pass {
 			out.Contracts = append(out.Contracts, c.Path)
 		}
-		if first || rank[j.Verdict] > rank[out.Verdict] {
-			out.Verdict, out.Evidence, out.Reason, first = j.Verdict, j.Evidence, j.Reason, false
+		if first || j.rank() > out.rank() {
+			out.Verdict, out.Evidence, out.Reason, out.Unnamed, first = j.Verdict, j.Evidence, j.Reason, j.Unnamed, false
 		}
 	}
 	slices.Sort(out.Contracts)
@@ -137,14 +153,14 @@ func judgeOne(ctx context.Context, imp *Impact, c Change, d Differ) Judgement {
 		}
 	}
 	if delta != nil && !delta.Changed {
-		return Judgement{Pass, Oasdiff, c.Path + ": oasdiff finds no change in the contract", nil}
+		return Judgement{Pass, Oasdiff, c.Path + ": oasdiff finds no change in the contract", nil, false}
 	}
 	entry, known := imp.Contract(c.Path)
 	if !known {
 		if delta != nil {
-			return Judgement{Fail, Oasdiff, fmt.Sprintf("%s: oasdiff finds a change (breaking: %t); the index does not list the file", c.Path, delta.Breaking), nil}
+			return Judgement{Fail, Oasdiff, fmt.Sprintf("%s: oasdiff finds a change (breaking: %t); the index does not list the file", c.Path, delta.Breaking), nil, false}
 		}
-		return Judgement{Escalate, Inferred, c.Path + ": looks like a contract by its name only; the index does not list it", nil}
+		return Judgement{Escalate, Inferred, c.Path + ": looks like a contract by its name only; the index does not list it", nil, false}
 	}
 	ev := Evidence(Extracted)
 	if delta != nil {
@@ -152,14 +168,14 @@ func judgeOne(ctx context.Context, imp *Impact, c Change, d Differ) Judgement {
 	}
 	switch {
 	case len(entry.Readers.Extracted) > 0:
-		return Judgement{Fail, ev, fmt.Sprintf("%s: changes a contract that %v read by extracted edges", c.Path, entry.Readers.Extracted), nil}
+		return Judgement{Fail, ev, fmt.Sprintf("%s: changes a contract that %v read by extracted edges", c.Path, entry.Readers.Extracted), nil, false}
 	case len(entry.Readers.Inferred) > 0:
-		return Judgement{Escalate, Inferred, fmt.Sprintf("%s: only guesses link %v to this contract", c.Path, entry.Readers.Inferred), nil}
+		return Judgement{Escalate, Inferred, fmt.Sprintf("%s: only guesses link %v to this contract", c.Path, entry.Readers.Inferred), nil, false}
 	}
 	if imp.LeftOut > 0 {
-		return Judgement{Escalate, Inferred, fmt.Sprintf("%s: the public index leaves out %d repositories without their names, and one of them may read this contract", c.Path, imp.LeftOut), nil}
+		return Judgement{Escalate, Inferred, fmt.Sprintf("%s: the public index leaves out %d repositories without their names, and one of them may read this contract", c.Path, imp.LeftOut), nil, true}
 	}
-	return Judgement{Pass, ev, c.Path + ": no leaf reads this contract (a lower bound)", nil}
+	return Judgement{Pass, ev, c.Path + ": no leaf reads this contract (a lower bound)", nil, false}
 }
 
 // noExternalRefs stops oasdiff from following $ref to other files or URLs: a contract an agent wrote must

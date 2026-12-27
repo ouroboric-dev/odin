@@ -1400,8 +1400,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   read with a bound of 8 MiB, as a regular file and not a link, and it is written atomically (a temporary
   file, synced, then renamed), so a failed write leaves the old index whole. Each build writes
   `routing_index_built`.
-  The indexes of a public umbrella name nothing private: they leave out each private repository, each project below that is private or cannot be
+  The indexes of a public umbrella add no name of anything private: they leave out each private repository, each project below that is private or cannot be
   read, and every edge to one. `left_out` in the impact index and the ledger line say how many, with no name.
+  The `go.mod` or `package.json` of a public leaf can name a private one all the same: everybody reads that already, and an index does not take it out.
+  In such an umbrella the first pointer move after the update of `ygg` that brought this makes smaller indexes, and it can stop once at each of two places. The shrink
+  guard stops when fewer than half of the rows are left: approve it when what is gone is private. The bench fails the node when its questions ask for a private
+  repository: take these out of `.ygg/routing-bench.yaml` and commit that before the run. If the node failed already, do it in the project that the run works in, and resume.
 - Guards the generated files with the shrink guard: a pointer move is refused, at the hard approval point
   `shrink-guard`, when a generated file keeps fewer than half of the rows of its last version. It counts the rows of the tree that is committed.
 - Reads each name under `generated:` as the literal path of one file. The move builds the tree of its commit in an index of
@@ -1417,7 +1421,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   project points at with the leaf's `main`, against the impact index of the last shipped version. A change is
   judged by `extracted` edges or by `oasdiff`. A guess alone never passes: the verdict is `escalate`, and a
   person decides in every mode. So does a change of a contract that nobody is known to read, when the index left repositories out: one of
-  them may read it. The contracts of a private repository of a public umbrella, which the index lacks, are found by their names. A shipped index that is over 8 MiB or cannot be read also gives `escalate`,
+  them may read it. A contract that the index lacks is found by its name in the leaf, at the commit the project points at, and its folder is watched too:
+  the leaf was private when the index was made, or is now, or was listed later. A shipped index that is over 8 MiB or cannot be read also gives `escalate`,
   and so does a move that changes too many contract files. The commit it judged is recorded in `run.json`,
   and the pointer move refuses any other commit. The ledger line is `pointer_contract_checked`.
 - Decides whether a contract change that a leaf reads (the verdict `fail`) is in the approved spec (spec §3.4,
@@ -1428,7 +1433,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   no, and the gate stops as before: a file or a text that is not OpenAPI, a contract that is new or deleted in
   the move, a symlink, a host with no `oasdiff`, an `oasdiff` that fails. Paths are compared as they are
   written, methods in small letters only, and a path item that is a reference is not read. The verdict
-  `escalate` is never asked: no contract text opens it. The fields of an operation are not compared here; the
+  `escalate` is asked only when its one reason is that the index left repositories out: whoever reads the contract, a person approved the addition. No contract text opens another escalation. The fields of an operation are not compared here; the
   spec-compliance reviewer and the leaf's `contract` check do that.
 - Bumps a dependency with `ygg project deps bump <package> <version> --canary <leaf> [--rollout <leaf>]...`. It
   refuses a leaf whose manifest or lock file has uncommitted changes, so that git is the way back. The

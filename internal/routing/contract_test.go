@@ -285,8 +285,14 @@ func TestAContractThatSomebodyLeftOutMayReadGoesToAPerson(t *testing.T) {
 	imp.LeftOut = 2
 	for _, d := range []Differ{nil, &fakeDiff{delta: Delta{Changed: true}}} {
 		j := Judge(t.Context(), imp, []Change{change("api/c.openapi.yaml")}, d)
-		if j.Verdict != Escalate || j.Evidence != Inferred || !strings.Contains(j.Reason, "2 repositories") {
+		if j.Verdict != Escalate || j.Evidence != Inferred || !strings.Contains(j.Reason, "2 repositories") || !j.Unnamed {
 			t.Errorf("%+v; want it escalated, with the 2 repositories", j)
+		}
+		// Another reason for a person goes before it, whichever file comes first.
+		for _, all := range [][]Change{{change("api/c.openapi.yaml"), change("api/z.yaml")}, {change("api/z.yaml"), change("api/c.openapi.yaml")}} {
+			if j := Judge(t.Context(), imp, all, d); j.Verdict != Escalate || j.Unnamed || !strings.Contains(j.Reason, "api/z.yaml") {
+				t.Errorf("%+v; want the reason of api/z.yaml", j)
+			}
 		}
 	}
 	if j := Judge(t.Context(), imp, []Change{change("api/c.openapi.yaml")}, &fakeDiff{}); j.Verdict != Pass {

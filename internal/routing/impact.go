@@ -30,6 +30,7 @@ type ContractEntry struct {
 	Owner   string  `json:"owner"`
 	SHA256  string  `json:"sha256"`
 	Readers Reached `json:"readers"` // leaves, other than the owner, that a change to the contract reaches
+	ByName  bool    `json:"-"`       // no entry of the index: a file of the leaf that is named like a contract, for the folder rule alone
 }
 
 // Impact is the impact index: what a change to a leaf, a contract or a package reaches. It is a lower
@@ -136,10 +137,10 @@ func (i *Impact) Reaches(node string) Reached {
 	return Reached{Extracted: []string{}, Inferred: []string{}}
 }
 
-// Contract returns the contract in the file at path (from the project root).
+// Contract returns the contract that the index lists in the file at path (from the project root).
 func (i *Impact) Contract(path string) (ContractEntry, bool) {
 	for _, c := range i.Contracts {
-		if c.Path == path {
+		if c.Path == path && !c.ByName {
 			return c, true
 		}
 	}
