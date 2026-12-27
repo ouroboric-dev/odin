@@ -185,7 +185,12 @@ func (r *Run) sessionGateway(ctx context.Context, hosts []string, svcs []gungnir
 	return r.gateway.Sandbox(), nil
 }
 
-// say shows one line of the gateway on the terminal.
+// SayOnce shows line on the terminal, the first time that it is asked to.
+func (r *Run) SayOnce(line string) {
+	r.sayOnce.Do(func() { r.say(line) })
+}
+
+// say shows one line of the run on the terminal.
 func (r *Run) say(line string) {
 	if r.Say != nil {
 		r.Say(line)

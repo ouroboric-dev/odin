@@ -174,6 +174,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		var runErr error
 		var report gateway.Report
 		var atCap bool
+		ended := sayAtInterrupt(ctx, r)
 		released(ctx, func() { // a parallel fanout's other sessions go on
 			res, runErr = r.Setup.Agents[sp.role].Run(actx, task)
 			atCap = atItsCap(tctx, res, runErr)
@@ -186,6 +187,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 				}
 			}
 		})
+		ended()
 		live()
 		cancel()
 		if gs != nil {
@@ -392,4 +394,22 @@ func billed(adapter, model string, u gungnir.Usage) gungnir.Usage {
 		u.BilledUSD = u.CostUSD
 	}
 	return u
+}
+
+// endingLine is what a person reads at an interrupt while a session runs: ending its processes can take minutes.
+const endingLine = "ygg is ending the session's processes. This can take some minutes."
+
+// sayAtInterrupt says endingLine as soon as ctx ends, until the returned function is called, which the caller does
+// when the session and its processes have ended. A run says it once, however many sessions run side by side.
+func sayAtInterrupt(ctx context.Context, r *run.Run) (ended func()) {
+	said := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(said)
+		r.SayOnce(endingLine)
+	})
+	return func() {
+		if !stop() {
+			<-said
+		}
+	}
 }
