@@ -35,16 +35,20 @@ type naming struct {
 	names []string
 }
 
-func namings(names *private.Names, docs []document) (out []naming) {
+// namings are the documents of docs that name a private repository which the project's own files do not show, and listed are the names that they do.
+func namings(names *private.Names, docs []document) (out []naming, listed []string) {
 	if names == nil {
-		return nil
+		return nil, nil
 	}
 	for _, d := range docs {
-		if in := names.In(d.path, d.data); len(in) > 0 {
-			out = append(out, naming{d.path, in})
+		shown, others := names.Split(names.In(d.path, d.data))
+		listed = append(listed, shown...)
+		if len(others) > 0 {
+			out = append(out, naming{d.path, others})
 		}
 	}
-	return out
+	slices.Sort(listed)
+	return out, slices.Compact(listed)
 }
 
 // sentences says what the documents of all name: one sentence for those that name the same.
@@ -65,14 +69,14 @@ func sentences(all []naming) (out []string) {
 	return out
 }
 
-// keepPrivate keeps in the run what the documents name that publish node n just published, for its status and its report. The ledger
+// keepPrivate keeps in the run what the documents name that publish node n just committed, for its status and its report. The ledger
 // line ev says that they do, and names nothing, since the evidence of a run has that line whole.
 func keepPrivate(ctx context.Context, r *run.Run, n schema.Node, docs []document, ev *gungnir.Event) error {
 	names, err := privateNames(ctx, r)
 	if err != nil {
 		return &nodeFailure{err}
 	}
-	all := namings(names, docs)
+	all, _ := namings(names, docs)
 	keepSaid(r, n.ID, sentences(all))
 	if len(all) > 0 {
 		ev.Note += fmt.Sprintf("; %d of them name a private repository", len(all))
@@ -94,14 +98,20 @@ func keepSaid(r *run.Run, id string, said []string) {
 
 // gatePrivate is what a gate says of all this, in sentences: of documents, of contracts that a session reads, and of the files that one part of
 // the plan needs of another, which the gate file has with that part.
-type gatePrivate struct{ documents, contracts, files []string }
+type gatePrivate struct {
+	documents, contracts, files []string
+	listed                      []string // the private repositories that the documents name and the project's own files show
+	open, committed             bool     // of the documents that name another: some are not committed yet, and some are
+	where                       string   // that is committed in
+}
 
 // read are the sentences on what a session reads.
 func (p gatePrivate) read() []string { return slices.Concat(p.files, p.contracts) }
 
 // privateAtGate is that of the gate n at the run's position. The plan gate has every document so far, and what the sessions of the plan's
 // tasks read. Any other gate has the documents that it decides on, when one names a repository
-// that no document before it named: who decides there is the last who can still have it taken out.
+// that no document before it named: who decides there is the last who can still have it taken out. A name that the project's own files show is
+// apart, since it is no news to who reads the project.
 func privateAtGate(ctx context.Context, r *run.Run, n schema.Node) (out gatePrivate, err error) {
 	if n.Gate == gungnir.GatePlan {
 		if err := privateReads(r, &out); err != nil {
@@ -127,6 +137,9 @@ func privateAtGate(ctx context.Context, r *run.Run, n schema.Node) (out gatePriv
 	since := sinceLastGate(r)
 	var shown []naming
 	var unsure []string
+	if out.where = "the run's copy"; r.Operator == "" {
+		out.where = "this project"
+	}
 	named := map[string]bool{} // by a document that an earlier gate decided on
 	for _, p := range from {
 		if b, err := blockedOf(r, p.From); err == nil && b != nil {
@@ -137,25 +150,30 @@ func privateAtGate(ctx context.Context, r *run.Run, n schema.Node) (out gatePriv
 			unsure = append(unsure, metrics.Clean(fmt.Sprintf("Odin can't tell whether the documents of %s name a private repository: %v.", p.From, err)))
 			continue
 		}
-		all := namings(names, docs)
-		if n.Gate == gungnir.GatePlan {
-			shown = append(shown, all...)
-			continue
-		}
-		now := indexOf(since, p.From) >= 0
-		for _, a := range all {
-			if now && slices.ContainsFunc(a.names, func(p string) bool { return !named[p] }) {
-				shown = append(shown, a)
-			}
-		}
-		if !now {
-			for _, a := range all {
+		all, listed := namings(names, docs)
+		if n.Gate != gungnir.GatePlan && indexOf(since, p.From) < 0 {
+			for _, a := range append(all, naming{names: listed}) {
 				for _, p := range a.names {
 					named[p] = true
 				}
 			}
+			continue
+		}
+		fresh := func(p string) bool { return n.Gate == gungnir.GatePlan || !named[p] }
+		for _, a := range all {
+			if slices.ContainsFunc(a.names, fresh) {
+				shown = append(shown, a)
+				done := indexOf(nodes, p.ID) >= 0
+				out.committed, out.open = out.committed || done, out.open || !done
+			}
+		}
+		for _, p := range listed {
+			if fresh(p) && !slices.Contains(out.listed, p) {
+				out.listed = append(out.listed, p)
+			}
 		}
 	}
+	slices.Sort(out.listed)
 	out.documents = append(sentences(shown), unsure...)
 	return out, nil
 }
@@ -234,19 +252,31 @@ func privateFiles(from, to string) string {
 
 // section is evidence, the text of the gate file so far, and what the file has no word of yet.
 func (p gatePrivate) section(evidence string) string {
-	if len(p.documents)+len(p.contracts) == 0 {
+	if len(p.documents)+len(p.contracts)+len(p.listed) == 0 {
 		return evidence
 	}
 	var b strings.Builder
 	if b.WriteString(evidence); evidence != "" {
 		b.WriteString("\n")
 	}
+	if len(p.documents)+len(p.contracts) == 0 {
+		b.WriteString(mdsafe.Line(private.Listed("The documents of this run name", p.listed)) + "\n")
+		return b.String()
+	}
 	b.WriteString("## From a private repository to a public one\n\n")
 	for _, s := range slices.Concat(p.documents, p.contracts) {
 		b.WriteString("- " + mdsafe.Line(s) + "\n")
 	}
+	if len(p.listed) > 0 {
+		b.WriteString("- " + mdsafe.Line(private.Listed("The documents of this run also name", p.listed)) + "\n")
+	}
+	if p.committed {
+		b.WriteString("\nThe documents, or some of them, are committed in " + p.where + " already. Odin pushes nothing: they are in no public repository before you push them. " +
+			"A rejection does not take them out of the branch: it adds a commit, and a push takes the earlier ones along. " +
+			"To keep a name out, start a new run, or rewrite the branch of the project before you push it.\n")
+	}
 	b.WriteString("\nOdin refuses none of this. ")
-	if len(p.documents) > 0 {
+	if p.open {
 		b.WriteString("To have the names taken out of the documents, reject with that as the reason. ")
 	}
 	if len(p.contracts) > 0 {

@@ -218,9 +218,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   A session that writes a public repository can read files of a private one this way, so the plan gate says it for each such need, with the
   files (`partsSection`, `Setup.VisibilityOf`).
 - Says what goes from a private repository to a public one, and refuses none of it (`internal/engine/private.go`, `internal/private`). In a public project
-  the plan gate lists every document of the run so far that names a private repository of the tree, published or not. Another gate lists the documents that it decides on
-  when one of them names a repository that no document before it named, so a person hears of it before it is published. A document that Odin cannot read again for this is said to be unknown.
-  The plan gate also says which session of a public repository gets the `api_contract` of a private one, in the words that it has for `merged_files`.
+  the plan gate lists every document of the run so far that names a private repository of the tree. Another gate lists the documents that it decides on
+  when one of them names a repository that no document before it named. A name that the project's own `umbrella.yaml` and `.gitmodules` show is no news to who reads the project: a gate has one
+  short line for all of these, with no section and no advice, and neither the ledger nor the status has it (`Names.Split`).
+  A publish node commits its documents in the copy that the run works in, and in `voluspa/change` those of the plan stand there before the plan gate. No node pushes: the one push of `ygg` is
+  `ygg run push`, which a person gives, so each gate comes before anything is in a public repository. A rejection does not undo a commit. It adds one, and the branch
+  that a person pushes has both, which the gate says of documents that are committed already. A document that Odin cannot read again for this is said to be unknown.
+  The plan gate also says which session of a public repository gets the `api_contract` of a private one, in the words that it has for `merged_files`, also when the project lists both.
   A name is the path from the project, `owner/name`, the name in the address, or the name of the submodule, as a whole word. A bare name does not count when it is an everyday word
   such as `api` (`everyday`) or a public repository has it too. An umbrella that cannot be read counts as private.
   `run.json` keeps the sentences (`private`): of a document from its publication on, and of what a session reads where a gate passed with no person, whose ledger line `gate_auto_passed` has all of them.

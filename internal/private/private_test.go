@@ -55,6 +55,10 @@ func TestWhichPrivateRepositoriesATextNames(t *testing.T) {
 	if !n.Public || !n.Any() {
 		t.Fatalf("Of() = %+v, want a public project with private repositories", n)
 	}
+	// The project's own files show what it lists, and nothing of what that lists.
+	if listed, others := n.Split([]string{"products/shop", "products/shop/repos/till", "repos/api"}); !slices.Equal(listed, []string{"products/shop", "repos/api"}) || !slices.Equal(others, []string{"products/shop/repos/till"}) {
+		t.Errorf("Split() = %q, %q", listed, others)
+	}
 	for text, want := range map[string][]string{
 		"The work is in repos/api.":                       {"repos/api"},
 		"See `repos/api/main.go`":                         {"repos/api"},

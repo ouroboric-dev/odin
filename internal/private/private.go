@@ -30,6 +30,7 @@ type Names struct {
 
 type repository struct {
 	path  string   // from the project, "." for the project itself
+	child bool     // the project's own umbrella.yaml and .gitmodules name it
 	from  string   // its path as a text gives it, "" for none
 	words []string // owner/name, and each name that is no everyday word, in lower case
 }
@@ -90,7 +91,7 @@ func (n *Names) below(ctx context.Context, open map[string]bool, dir, at string,
 		if name := names[p]; name != p { // git gives the path as the name when nobody chooses one
 			more = append(more, name)
 		}
-		n.add(open, repository{path: here, from: strings.ToLower(here)}, public, c.Owner, more...)
+		n.add(open, repository{path: here, child: at == "", from: strings.ToLower(here)}, public, c.Owner, more...)
 		if sub != nil {
 			if err := n.below(ctx, open, filepath.Join(dir, p), here, sub); err != nil {
 				return err
@@ -145,6 +146,32 @@ func Say(files string, several bool, names []string) string {
 // of names, as In gives them.
 func Beware(file string, names []string) string {
 	return file + " names " + Named(names) + ". Once it is in a public repository, everybody can read that."
+}
+
+// Split parts names, as In gives them: listed are those that the project's own umbrella.yaml and .gitmodules show to who reads the project,
+// others are the rest.
+func (n *Names) Split(names []string) (listed, others []string) {
+	for _, p := range names {
+		if slices.ContainsFunc(n.repositories, func(r repository) bool { return r.path == p && r.child }) {
+			listed = append(listed, p)
+		} else {
+			others = append(others, p)
+		}
+	}
+	return listed, others
+}
+
+// Listed is the short line on names that the project lists, for a reader who needs to do nothing. files begins it, such as "a.md names".
+func Listed(files string, listed []string) string {
+	it := "it"
+	if len(listed) > 1 {
+		it = "them"
+	}
+	said := make([]string, len(listed))
+	for i, p := range listed {
+		said[i] = fmt.Sprintf("%q", p)
+	}
+	return files + " " + strings.Join(said, ", ") + ". This repository lists " + it + " already."
 }
 
 // Named are the repositories of names, as In gives them, and that they are private.

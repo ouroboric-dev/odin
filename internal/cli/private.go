@@ -14,15 +14,27 @@ import (
 )
 
 // beware prints a line when text, which a person can put into a public repository as file, names a private repository of the project.
-// public says whether such a repository is there to put it.
-func (c *command) beware(project, file string, text []byte, public func(*private.Names) bool) {
+// at are the repositories to put it in. Where that is the project alone, a name that the project lists gets a short line.
+func (c *command) beware(project, file string, text []byte, at []string) {
 	names, err := private.Of(c.ctx, project)
 	if err != nil {
 		shell.Tell(c.out, "ygg can't tell whether %s names a private repository: %s\n", shown(file), sentence(err.Error()))
 		return
 	}
-	if in := names.In(file, text); len(in) > 0 && public(names) {
+	at = slices.DeleteFunc(slices.Clone(at), func(p string) bool { return !names.IsPublic(p) })
+	if len(at) == 0 {
+		return
+	}
+	in := names.In(file, text)
+	var listed []string
+	if !slices.ContainsFunc(at, func(p string) bool { return p != "." }) {
+		listed, in = names.Split(in)
+	}
+	if len(in) > 0 {
 		shell.Tell(c.out, "%s\n", shown(private.Beware(file, in)))
+	}
+	if len(listed) > 0 {
+		shell.Tell(c.out, "%s\n", shown(private.Listed(file+" names", listed)))
 	}
 }
 
@@ -33,9 +45,7 @@ func (c *command) bewareSpec(place runcopy.Place, id string, paths []string) {
 	if err != nil {
 		return // only a run of several parts has one
 	}
-	c.beware(place.Project, file, text, func(n *private.Names) bool {
-		return slices.ContainsFunc(paths, n.IsPublic)
-	})
+	c.beware(place.Project, file, text, paths)
 }
 
 // printPrivate prints what goes from a private repository to a public one in the run s.

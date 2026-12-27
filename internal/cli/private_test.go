@@ -54,7 +54,7 @@ func TestACommittedReportThatNamesAPrivateRepository(t *testing.T) {
 		public  bool
 		more    string
 	}{
-		{"a private leaf", gungnir.VisibilityPublic, false, rel + ` names "` + leaf + `"` + beware},
+		{"a private leaf", gungnir.VisibilityPublic, false, rel + ` names "` + leaf + `". This repository lists it already.` + "\n"},
 		{"a private project", gungnir.VisibilityPrivate, false, ""},
 	} {
 		readable(t, dir, c.project, c.public)
@@ -107,6 +107,17 @@ func TestTheSpecOfADeliveryThatNamesAPrivateRepository(t *testing.T) {
 	}
 	if out := done("repos/api"); strings.Contains(out, "names") {
 		t.Errorf("with nothing public delivered it says\n%s", out)
+	}
+	// In the project itself a name that it lists is no news, and one of a project below is.
+	put(t, filepath.Join(dir, schema.UmbrellaFile), "root: true\nowner: studio\nvisibility: public\nchildren:\n"+
+		"  repos/api: {kind: leaf, owner: studio, visibility: private}\n  products/shop: {kind: umbrella, owner: studio, visibility: private}\n")
+	if err := os.MkdirAll(filepath.Join(dir, "products", "shop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(dir, "products", "shop", schema.UmbrellaFile), "owner: studio\nvisibility: private\nchildren:\n  repos/till: {kind: leaf, owner: studio, visibility: private}\n")
+	put(t, spec, "The till is products/shop/repos/till, and calls repos/api.\n")
+	if out, want := done("."), spec+` names "products/shop/repos/till"`+beware+spec+` names "products/shop", "repos/api". This repository lists them already.`+"\n"; !strings.HasSuffix(out, "\n"+want) {
+		t.Errorf("it says\n%s\nwant the end\n%s", out, want)
 	}
 	put(t, spec, "The website has a page.\n")
 	if out := done("repos/web"); strings.Contains(out, "names") {

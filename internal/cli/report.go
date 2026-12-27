@@ -9,7 +9,6 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/metrics"
-	"github.com/ouroboric-dev/odin/internal/private"
 	"github.com/ouroboric-dev/odin/internal/report"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/shell"
@@ -101,6 +100,6 @@ func (c *command) report(args []string) int {
 		return c.refuse(err)
 	}
 	shell.Tell(c.out, "committed: %s\n", rel)
-	c.beware(project, rel, b.Bytes(), func(n *private.Names) bool { return n.Public })
+	c.beware(project, rel, b.Bytes(), []string{"."})
 	return ExitDone
 }
