@@ -2,6 +2,7 @@ package runclean
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,14 +48,14 @@ type theMove struct{ landed, commit string }
 func (w world) movesPointer(t *testing.T, file string) theMove {
 	t.Helper()
 	landed := commit(t, w.leaf(shopAPI), file)
-	return theMove{landed, w.pins(t, ownAPI)}
+	return theMove{landed, w.pins(t, ownAPI, fmt.Sprintf("Move %s to %.12s (run %s, node p-t001-move)", ownAPI, landed, idA))}
 }
 
-// pins commits in the shop that these leaves of it are where they stand.
-func (w world) pins(t *testing.T, leaves ...string) string {
+// pins commits in the shop, with this message, that its leaf is where it stands.
+func (w world) pins(t *testing.T, leaf, message string) string {
 	t.Helper()
-	gitIn(t, w.leaf(shop), append([]string{"add", "--"}, leaves...)...)
-	gitIn(t, w.leaf(shop), "commit", "-q", "-m", "move "+strings.Join(leaves, " "))
+	gitIn(t, w.leaf(shop), "add", "--", leaf)
+	gitIn(t, w.leaf(shop), "commit", "-q", "-m", message)
 	return gitIn(t, w.leaf(shop), "rev-parse", "HEAD")
 }
 
@@ -119,7 +120,7 @@ func TestThePointerMovesOfARunInAProjectBelow(t *testing.T) {
 			m := w.movesPointer(t, "one.txt")
 			gitIn(t, w.leaf(shopWeb), "fetch", "-q", w.theirs(shopAPI), "HEAD")
 			gitIn(t, w.leaf(shopWeb), "checkout", "-q", "FETCH_HEAD")
-			w.pins(t, "repos/web")
+			w.pins(t, "repos/web", "the website of the API")
 			w.records(t, m.landed, m.commit)
 			return "1 commit(s)"
 		},
@@ -159,6 +160,27 @@ func TestThePointerMovesOfARunInAProjectBelow(t *testing.T) {
 			gitIn(t, w.leaf(shop), "commit", "-q", "-m", "no website")
 			w.records(t, m.landed, m.commit, gitIn(t, w.leaf(shop), "rev-parse", "HEAD"))
 			return "1 commit(s)"
+		},
+		"a move whose message a person changed, and no line names it": func(t *testing.T, w world) string {
+			m := w.movesPointer(t, "one.txt")
+			message := gitIn(t, w.leaf(shop), "log", "-1", "--format=%B")
+			gitIn(t, w.leaf(shop), "commit", "-q", "--amend", "-m", message, "-m", "Why the shop needs it.")
+			w.records(t, m.landed)
+			return "1 commit(s)"
+		},
+		"a move with the message of another run, and no line names it": func(t *testing.T, w world) string {
+			m := w.movesPointer(t, "one.txt")
+			message := gitIn(t, w.leaf(shop), "log", "-1", "--format=%B")
+			gitIn(t, w.leaf(shop), "commit", "-q", "--amend", "-m", strings.Replace(message, idA, idB, 1))
+			w.records(t, m.landed)
+			return "1 commit(s)"
+		},
+		"a tag with words of a person on a move": func(t *testing.T, w world) string {
+			m := w.movesPointer(t, "one.txt")
+			gitIn(t, w.leaf(shop), "tag", "-a", "-m", "the shop that we showed", "shown", m.commit)
+			last := w.movesPointer(t, "two.txt")
+			w.records(t, last.landed, m.commit, last.commit)
+			return "refs/tags/shown"
 		},
 		"a ledger that cannot be read": func(t *testing.T, w world) string {
 			m := w.movesPointer(t, "one.txt")

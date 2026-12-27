@@ -391,6 +391,7 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 		return "", nil, err
 	}
 	var odd []string // the refs of what is no commit
+	var tags []ref   // those with words of a person, which a move of the run does not have
 	main := ""
 	for line := range strings.Lines(out) {
 		f := strings.SplitN(strings.TrimSpace(line), " ", 3)
@@ -410,6 +411,7 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 			if object, err = no(read(ctx, r, nil, "rev-parse", "--verify", "--quiet", object+"^{commit}")); err != nil {
 				return "", nil, err
 			}
+			tags = append(tags, ref{name, object})
 		}
 		switch {
 		case (kind == "commit" || kind == "tag") && object != "":
@@ -506,6 +508,11 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 	for _, x := range refs {
 		if alone[x.commit] || len(alone) > 0 && own[x.commit] { // work can lie below a move of the run
 			at = append(at, fmt.Sprintf("%s (%.12s)", quote(x.name), x.commit))
+		}
+	}
+	for _, x := range tags {
+		if own[x.commit] {
+			odd = append(odd, quote(x.name))
 		}
 	}
 	var said []string

@@ -2,6 +2,7 @@ package runclean
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -14,9 +15,9 @@ import (
 const submodule = "160000" // git's mode of a pointer
 
 // isMove reports whether commit, in the project below r, is one with which the run moved pointers, and so no work: it has one parent, it
-// changes nothing but pins of leaves that the copy has there, and the run's records name it. The ledger names it, or each new pin is
-// the commit that landed in its leaf. A commit is judged by itself, since what it adds a later one can take away. Each doubt says no,
-// and a record that cannot be read is an error.
+// changes nothing but pins of leaves that the copy has there, and the run's records name it. The ledger names it, or it is one move to the
+// commit that landed in its leaf, with the message that ygg writes: other words are a person's. A commit is judged by itself, since what
+// it adds a later one can take away. Each doubt says no, and a record that cannot be read is an error.
 func (o *only) isMove(ctx context.Context, r repoIn, commit string) (bool, error) {
 	parents, err := read(ctx, r, nil, "rev-parse", commit+"^@")
 	if err != nil {
@@ -54,8 +55,26 @@ func (o *only) isMove(ctx context.Context, r repoIn, commit string) (bool, error
 	if err != nil {
 		return false, err
 	}
+	if len(pins) != 1 {
+		return false, nil // a pointer node moves one
+	}
 	for at, pin := range pins {
 		if s.Leaves[at].Landed != pin {
+			return false, nil
+		}
+		child, err := filepath.Rel(r.path, at)
+		if err != nil {
+			return false, err
+		}
+		object, err := read(ctx, r, nil, "cat-file", "commit", commit) // show could check a signature with a program that the copy names
+		if err != nil {
+			return false, err
+		}
+		_, message, _ := strings.Cut(object, "\n\n")
+		// runPointer of internal/engine writes it. Were it another one there, the copy would be kept.
+		node, ours := strings.CutPrefix(strings.TrimSpace(message), fmt.Sprintf("Move %s to %.12s (run %s, node ", child, pin, o.id))
+		node, ends := strings.CutSuffix(node, ")")
+		if !ours || !ends || node == "" || strings.ContainsAny(node, " \t\n()") {
 			return false, nil
 		}
 	}
