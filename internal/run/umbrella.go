@@ -210,17 +210,23 @@ func (s *Setup) projectPins() []schema.Pin {
 	return pins
 }
 
-// servicesOf are the services of a sandbox that holds the leaves at repos: what services.For gives those of each umbrella, from its own
-// runtime realm.
-func (s *Setup) servicesOf(repos []string) ([]gungnir.Service, error) {
-	byUmbrella := map[string][]string{}
+// byUmbrella is repos by the path of the umbrella that lists each, as paths from that one.
+func (s *Setup) byUmbrella(repos []string) map[string][]string {
+	out := map[string][]string{}
 	for _, repo := range repos {
 		u, child, _, ok := s.listing(repo)
 		if !ok {
 			child = repo // the run creates it, in the project itself
 		}
-		byUmbrella[u.at] = append(byUmbrella[u.at], child)
+		out[u.at] = append(out[u.at], child)
 	}
+	return out
+}
+
+// servicesOf are the services of a sandbox that holds the leaves at repos: what services.For gives those of each umbrella, from its own
+// runtime realm.
+func (s *Setup) servicesOf(repos []string) ([]gungnir.Service, error) {
+	byUmbrella := s.byUmbrella(repos)
 	var sets []services.Set
 	for _, u := range s.umbrellas() {
 		if len(byUmbrella[u.at]) == 0 {
