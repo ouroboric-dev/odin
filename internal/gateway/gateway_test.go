@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -722,9 +723,37 @@ func TestWhatIsLeftIsRemoved(t *testing.T) {
 	}
 }
 
+// Open sets the hard core limit of its process to 0, for good, so after any other test of this package there is nothing
+// left to show. TestNoCoreDump therefore runs in a process of its own, which TestMain starts before the first test,
+// while the limit is still what this process was given.
+const coreChild = "YGG_TEST_CORE_CHILD"
+
+var coreReport struct {
+	out []byte
+	err error
+}
+
+func TestMain(m *testing.M) {
+	if os.Getenv(coreChild) == "" {
+		child := exec.Command(os.Args[0], "-test.run=^TestNoCoreDump$", "-test.v", "-test.timeout=1m")
+		child.Env = append(os.Environ(), coreChild+"=1")
+		coreReport.out, coreReport.err = child.CombinedOutput()
+	}
+	os.Exit(m.Run())
+}
+
 // The core limit is 0 before the credential's command runs, and the client of the gateway has it too. The client here
 // is a script that stands in for podman, started by Gleipnir's own Start.
 func TestNoCoreDump(t *testing.T) {
+	if os.Getenv(coreChild) == "" {
+		switch out := string(coreReport.out); {
+		case coreReport.err == nil && strings.Contains(out, "--- SKIP: TestNoCoreDump"):
+			t.Skip("in a process of its own: " + out)
+		case coreReport.err != nil || !strings.Contains(out, "--- PASS: TestNoCoreDump"):
+			t.Errorf("in a process of its own: %v\n%s", coreReport.err, out)
+		}
+		return
+	}
 	var limit syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &limit); err != nil {
 		t.Fatal(err)
