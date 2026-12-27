@@ -127,6 +127,7 @@ func TestRunJSONRecordsTheGraphAndAResumeRefusesOneThatChanged(t *testing.T) {
 		t.Fatalf("Open() with the graph as it was = %v", err)
 	}
 	r.Close()
+	keepsNothing(t, Dir(project, id)) // else the run goes on with its copy (kept_test.go)
 	prompt := filepath.Join(store, "toy", "prompts", "build.md")
 	if err := os.WriteFile(prompt, []byte("changed under the run\n"), 0o644); err != nil {
 		t.Fatal(err)

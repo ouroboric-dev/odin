@@ -496,7 +496,7 @@ func (c *command) checkThenSendPending(f *flags, id string, goesOn bool) (done f
 	}
 	holder, err := c.holderFor(f.config)
 	if err == nil {
-		err = run.CheckCredentials(c.ctx, f.project, id, goesOn, run.WithOperator(f.operator()), run.WithCredentials(holder), run.WithConfig(f.config))
+		err = run.CheckCredentials(c.ctx, f.project, id, goesOn, run.WithOperator(operatorOf(f.place)), run.WithCredentials(holder), run.WithConfig(f.config))
 	}
 	if err != nil {
 		done()

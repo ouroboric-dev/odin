@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
-	"github.com/ouroboric-dev/havamal"
 )
 
 // ReadPrompt reads the prompt file of a session from the realm called realm, or from the graph pack for "", and
@@ -60,16 +60,24 @@ func fingerprints(setup *Setup) (prompts, skillHashes map[string]string, err err
 		prompts[file] = sum(b)
 	}
 	skillHashes = map[string]string{}
-	if len(setup.Skills.Skills) > 0 {
-		loaded, err := havamal.Select(setup.Skills.Skills, setup.Libs.Pinned, setup.Libs.Private)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, l := range loaded {
-			skillHashes[l.Name] = havamal.SetHash([]havamal.Entry{l.Entry})
-		}
+	for _, k := range setup.skills {
+		skillHashes[k.Name] = k.SHA256
 	}
 	return prompts, skillHashes, nil
+}
+
+// changedSkills names the skills that are not the ones the run s began with.
+func (s *Setup) changedSkills(st *State) string {
+	var out []string
+	for _, k := range s.skills {
+		if was := st.SkillSHA256[k.Name]; was != "" && was != k.SHA256 {
+			out = append(out, k.Name)
+		}
+	}
+	if len(out) == 0 {
+		return "one of " + strings.Join(st.Skills.Skills, ", ")
+	}
+	return strings.Join(out, ", ")
 }
 
 // PackPrompts are the prompts the graph pack gives the sessions of g, by their path in the pack: a node's own, where
@@ -105,35 +113,33 @@ func (e *ChangedError) Error() string {
 	return fmt.Sprintf("the %s %s changed during the run (recorded sha256 %.12s…, now %.12s…); start a new run", e.Kind, e.Name, e.Recorded, e.Now)
 }
 
-// LoadSkills is the skills section of a session's prompt, for the skills it names, read from the libraries as they
-// are now: the operator's private skills are read again from their folder. A skill whose files do not hash as the
-// run kept is refused with a *ChangedError; one the run had not hashed yet is kept now, and checked from then on.
-// The pinned library is compiled into ygg and cannot change while it runs.
+// LoadSkills is the skills section of a session's prompt, for the skills it names, as the run began with them: neither ygg's library nor
+// the operator's private folder is read again (kept.go). A skill whose files do not hash as the run recorded is refused with a
+// *ChangedError; one with no hash in run.json yet gets it now.
 func (r *Run) LoadSkills(names []string) (string, error) {
 	if len(names) == 0 {
 		return "", nil
 	}
-	libs := r.Setup.Libs
-	if r.Setup.privateDir != "" {
-		p, err := havamal.OpenPrivate(r.Setup.privateDir)
-		if err != nil {
-			return "", err
+	var all []keptSkill
+	for i, name := range names {
+		at := slices.IndexFunc(r.Setup.skills, func(k keptSkill) bool { return k.Name == name })
+		if at < 0 {
+			return "", fmt.Errorf("the run has no skill %q: its graph does not name it", name)
 		}
-		libs.Private = p
-	}
-	loaded, err := havamal.Select(names, libs.Pinned, libs.Private)
-	if err != nil {
-		return "", err
+		if slices.Contains(names[:i], name) {
+			return "", fmt.Errorf("skill %q is named twice", name)
+		}
+		all = append(all, r.Setup.skills[at])
 	}
 	if r.State.SkillSHA256 == nil {
 		r.State.SkillSHA256 = map[string]string{}
 	}
-	for _, l := range loaded {
-		if err := r.State.keep(r.State.SkillSHA256, "skill", l.Name, havamal.SetHash([]havamal.Entry{l.Entry})); err != nil {
+	for _, k := range all {
+		if err := r.State.keep(r.State.SkillSHA256, "skill", k.Name, k.SHA256); err != nil {
 			return "", err
 		}
 	}
-	return libs.Load(names)
+	return joinSkills(all), nil
 }
 
 // keep keeps hash under name in kept if there is none, and refuses one that differs from what is kept.

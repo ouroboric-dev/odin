@@ -1,0 +1,303 @@
+package run
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/ouroboric-dev/gleipnir/skills"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/library"
+	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/shell"
+)
+
+// newRun is what tells what a run of the same command would take now. What guards is compared with that, and not with the folders
+// that the run took its own from (change changes-across-repositories, T022).
+type newRun struct {
+	cfg      *schema.Factory
+	config   string // the path of cfg
+	operator Operator
+	libs     func() (skills.Libraries, error)
+	over     bool // the run is opened to run no stage: it is done, or it is only read
+	retried  bool // the run is done, and a task that it gave up is to be taken up again
+}
+
+// wayOut ends a refusal: how is what puts things back, a sentence with no full stop, and command does it, "" for none.
+func (n newRun) wayOut(how, command string) string {
+	then := ". Then give the command again"
+	if n.retried {
+		how, then = how+" until the run is done", ". Then give the retry again; or start a new run"
+	} else if !n.over {
+		how, then = how+" until the run is done", ". Then answer the stop again; or start a new run"
+	}
+	if command != "" {
+		how += ": " + command
+	}
+	return how + then
+}
+
+// source is the folder in which the config names the realm or the graph called name now. When it names none, that is recorded, the folder
+// that the run took it from, and said is the sentence on that.
+func (n newRun) source(kind, name, recorded string) (dir, said string, err error) {
+	st := realm.Store{Kind: kind}
+	if kind == "graph" && n.cfg.Graphs != nil {
+		st.Dir = n.cfg.Graphs.Dir
+	} else if kind == "realm" && n.cfg.Realms != nil {
+		st.Dir = n.cfg.Realms.Dir
+	}
+	if st.Dir != "" { // the config has the section
+		_, err := os.Stat(filepath.Join(st.Dir, name, "pack.yaml"))
+		if err == nil {
+			dir, err = st.Find(name)
+			return dir, "", err
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", "", err
+		}
+	}
+	return recorded, fmt.Sprintf(" The config %s does not name it any more, so it was compared in the folder that the run took it from, %s.", n.config, recorded), nil
+}
+
+// putBack says how a person puts source back to what the run id began with: at commit, when source is in a git repository, and else from
+// the run's copy at kept, "" for none. The other one is set aside, not deleted. recorded is the folder that the run took it from. With
+// uncommitted, source has changes that a command would take away.
+func (n newRun) putBack(id, source, recorded, kept, commit string, uncommitted bool) string {
+	switch {
+	case source != recorded:
+		return n.wayOut(fmt.Sprintf("The run took it from %s: have the config %s name that folder again", recorded, n.config), "")
+	case uncommitted:
+		return "It has changes that are not committed. " + n.wayOut("Put it back as it was", "")
+	case commit != "" && realm.AtTop(source):
+		return n.wayOut("Put it back", shell.Line("git", "-C", source, "checkout", "--detach", commit))
+	case commit != "": // a folder of a repository, of which the rest stays
+		return n.wayOut("Put it back", shell.Line("git", "-C", source, "restore", "--source", commit, "--", "."))
+	case kept == "" || realm.CommitOf(source) != "":
+		return n.wayOut("Put it back as it was", "")
+	}
+	return n.wayOut("Put it back", shell.Line("mv", source, source+".after-"+id)+" && "+shell.Line("cp", "-R", kept, source))
+}
+
+// pins is the umbrella.yaml that a new run would start from. For a run in a copy it is that of the last commit of the operator's branch, or
+// of the commit that was named with --from. What it pins may not differ from what it pinned at the start, unless the run has it too: the
+// run pins things itself, and another run can bring the same. A run in place reads its own pins at each open, and refuses there.
+func (n newRun) pins(ctx context.Context, s *State, project string) (*schema.Umbrella, error) {
+	from := n.operator
+	if from.Project == "" {
+		if s.ProcessSHA256 == "" {
+			return nil, nil
+		}
+		return schema.LoadUmbrella(project)
+	}
+	at := func(dir, commit string) (*schema.Umbrella, error) {
+		data, err := git.ForeignOutput(ctx, dir, "cat-file", "blob", commit+":./"+schema.UmbrellaFile)
+		if err != nil {
+			return nil, err
+		}
+		return schema.ParseUmbrella(schema.UmbrellaFile+" of "+commit+" in "+dir, data)
+	}
+	now, err := at(project, from.Start) // the copy has that commit
+	was, where := now, filepath.Join(from.Project, schema.UmbrellaFile)
+	if err == nil && from.Branch != "" {
+		head := "HEAD"
+		for _, ref := range []string{"refs/remotes/origin/" + from.Branch, "refs/heads/" + from.Branch} {
+			if _, err := git.ForeignOutput(ctx, from.Project, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
+				head = ref
+			}
+		}
+		if head == "HEAD" {
+			where += " at HEAD, since the branch " + from.Branch + " is not there any more"
+		}
+		now, err = at(from.Project, head)
+	}
+	var own *schema.Umbrella
+	if err == nil {
+		own, err = schema.LoadUmbrella(project)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("what the project pins can't be read now (%s), so nobody can tell what guards a new run would have: %w. %s", where, err, n.wayOut("Put it back", ""))
+	}
+	// A repository that came after the start is compared once the run has it too, as it has it.
+	since := *was
+	since.Children = maps.Clone(was.Children)
+	for path, child := range own.Children {
+		_, had := was.Children[path]
+		if _, has := now.Children[path]; has && !had {
+			if since.Children == nil {
+				since.Children = map[string]schema.Child{}
+			}
+			since.Children[path] = child
+		}
+	}
+	compared := func(u *schema.Umbrella) *schema.Umbrella {
+		if s.ProcessSHA256 == "" {
+			return u
+		}
+		c := *u
+		c.Libraries = nil // the graph that is made from them is compared
+		return &c
+	}
+	d := differences("project", compared(&since), compared(now), false)
+	notOwn := differences("project", compared(own), compared(now), false)
+	d = slices.DeleteFunc(d, func(x difference) bool {
+		return !slices.ContainsFunc(notOwn, func(y difference) bool { return x.name == y.name })
+	})
+	if len(d) > 0 {
+		return nil, fmt.Errorf("what the project pins changed since the run started, in what guards: %s (%s). %s %s",
+			listSome(texts(d), 5), where, olderGuards, n.wayOut("Put it back there", ""))
+	}
+	return now, nil
+}
+
+// libraryGraph compares the library graph that the run began with, was, with the one that a new run would take from the pins of u: the
+// line that says that it is another one, "" when it is the same. The error is why the run can't go on.
+func (n newRun) libraryGraph(s *State, project string, was *schema.Graph, u *schema.Umbrella) (string, error) {
+	rec, err := s.checkProcessPack()
+	if err != nil {
+		return "", err
+	}
+	goesOn := fmt.Sprintf("Run %s goes on with the graph %s, with which it began.", s.ID, rec.Graph)
+	if rec.Local && len(s.LocalLibraries) == 0 { // of an older ygg
+		return goesOn + " It came from a folder that the run did not record (--library), so nobody can tell whether it changed.", nil
+	}
+	refuse := func(why, how, command string) error {
+		return fmt.Errorf("%s. %s %s", why, olderGuards, n.wayOut(how, command))
+	}
+	if n.operator.Project != "" {
+		project = n.operator.Project
+	}
+	if err := refuseGraphPin(u, project, rec.Graph); err != nil {
+		return "", refuse(err.Error(), "Take that pin out", "")
+	}
+	names := map[string]string{} // library: the commit of the run
+	for _, p := range rec.Parts {
+		lib, _, _ := strings.Cut(p.Ref, "/")
+		names[lib] = p.Commit
+		if _, ok := n.cfg.Libraries[lib]; !ok {
+			return "", refuse(fmt.Sprintf("the graph %s needs the library %s, and the config %s names none of that name now", rec.Graph, lib, n.config), "Put it back there", "")
+		}
+	}
+	o := Options{Graph: rec.Graph, Libraries: s.LocalLibraries, Set: s.Set}
+	for _, p := range rec.Params { // an older ygg recorded no --set: those that the graph itself has
+		if s.Set == nil && p.Layer == "run" && !strings.Contains(p.Path, ".") {
+			o.Set = append(o.Set, p.Path+"="+rawValue(p.Value))
+		}
+	}
+	rv, err := resolveProcess(o, n.cfg, u)
+	if err != nil {
+		return "", refuse(fmt.Sprintf("the graph %s can't be made from its libraries now, so nobody can tell what guards a new run would have: %v", rec.Graph, err),
+			"Put them back as they were", "")
+	}
+	now := rv.res.Record
+	if now.FlatSHA256 == rec.FlatSHA256 && reflect.DeepEqual(partHashes(now), partHashes(rec)) {
+		return "", nil
+	}
+	var commands []string
+	for _, p := range now.Parts {
+		lib, _, _ := strings.Cut(p.Ref, "/")
+		old := names[lib]
+		if old == "" || old == p.Commit {
+			continue
+		}
+		dir := n.cfg.Libraries[lib].Dir
+		if has, err := library.Has(dir, old); err != nil || !has {
+			return "", refuse(fmt.Sprintf("the library %s that the config %s names now (%s) is another one: it does not have the commit %.12s, from which the run took the graph %s",
+				lib, n.config, dir, old, rec.Graph), "Have the config name the one that has it", "")
+		}
+		command := shell.Line("git", "-C", dir, "checkout", "--detach", old)
+		if u.Libraries[lib] != "" {
+			command = shell.Line("ygg", "library", "pin", lib, old, "--project", project, "--config", n.config)
+		}
+		if !slices.Contains(commands, command) {
+			commands = append(commands, command)
+		}
+	}
+	pack, err := schema.LoadPack(s.GraphDir)
+	if err != nil {
+		return "", err
+	}
+	kept := taken{pack: pack, graph: was}
+	made := taken{pack: &schema.Pack{Name: rv.res.Name, Version: rv.res.Version, Graph: pack.Graph, DesignInput: rv.res.DesignInput}, graph: rv.res.Flat}
+	if d := kept.guardsThatDiffer(made, false); len(d) > 0 {
+		how := "Put it back"
+		if len(commands) == 0 {
+			how = "Put the library, or the params of the graph in the config, back as they were"
+		}
+		return "", refuse(fmt.Sprintf("the graph %s changed since the run started, in what guards: %s (made from the libraries that the config %s names)",
+			rec.Graph, listSome(texts(d), 5), n.config), how, strings.Join(commands, " && "))
+	}
+	return goesOn + " It changed since, and a new run takes that.", nil
+}
+
+// texts are the differences as a person reads them.
+func texts(d []difference) []string {
+	var out []string
+	for _, x := range d {
+		out = append(out, x.String())
+	}
+	return out
+}
+
+// partHashes is what a graph was made from, by the hash of each part.
+func partHashes(p schema.Process) map[string]string {
+	out := map[string]string{}
+	for _, part := range p.Parts {
+		out[part.Ref] = part.SHA256
+	}
+	return out
+}
+
+// rawValue is a value of the process record as --set gives it.
+func rawValue(v any) string {
+	if text, ok := v.(string); ok {
+		return text
+	}
+	raw, err := json.Marshal(v)
+	if err != nil { // it came from JSON
+		return fmt.Sprint(v)
+	}
+	return string(raw)
+}
+
+// makesNoRepository says whether it is sure that no stage of the run writes a repository or the files of the project from a template any
+// more, whatever comes back to an earlier stage: its graph g has no init stage, and every leaf that the run began with is there.
+func (s *State) makesNoRepository(project string, g *schema.Graph) bool {
+	if s.Position == 0 || slices.ContainsFunc(g.All(), func(n schema.Node) bool { return n.Kind == schema.KindInit }) {
+		return false
+	}
+	for path := range s.Leaves {
+		if _, err := os.Lstat(filepath.Join(project, filepath.FromSlash(path), ".git")); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// graphOf reads the graph of the run from the pack that it reads: its copy, its process pack, or the source of a run with no copy.
+func (s *State) graphOf(dir string) (*schema.Graph, error) {
+	pack, err := keptPath(dir, keptGraph)
+	if err != nil {
+		return nil, err
+	}
+	if pack == "" {
+		pack = s.GraphDir
+	}
+	p, err := schema.LoadPack(pack)
+	if err != nil {
+		return nil, err
+	}
+	file := filepath.Join(pack, filepath.FromSlash(p.Graph))
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	return schema.ParseGraph(file, data)
+}

@@ -7,11 +7,26 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/ouroboric-dev/odin/internal/git"
 )
+
+// An UncommittedError refuses a realm in a git work tree that has changes to the files Names.
+type UncommittedError struct {
+	Dir   string
+	Names []string
+}
+
+func (e *UncommittedError) Error() string {
+	return fmt.Sprintf("%s: %s differs from the committed realm; commit it or undo it, since a run reads the folder and the realm's hash is of the commit", e.Dir, strings.Join(e.Names, ", "))
+}
 
 // hashCommitted hashes a realm folder in a git work tree from its committed files at HEAD, read with
 // ls-tree and cat-file as the snapshot export reads them, in the format and order the folder walk uses, so a
@@ -25,7 +40,7 @@ import (
 // Odin does not write the realm repo's .git/config, so the repo is read through internal/git's committed-tree
 // reader (git.Foreign, shared with internal/library): a partial clone is refused, naming the folder and the key,
 // and every git call, the dirty check's included, runs with no transport allowed, so it can never fetch.
-func hashCommitted(gitDir, top, prefix, dir string, lim limits) (string, error) {
+func hashCommitted(gitDir, top, prefix, dir string, lim limits, f each) (string, error) {
 	ctx := context.Background()
 	repo, err := git.OpenForeign(ctx, gitDir, top)
 	var pc *git.PartialCloneError
@@ -53,7 +68,7 @@ func hashCommitted(gitDir, top, prefix, dir string, lim limits) (string, error) 
 				names = append(names, string(rec[3:]))
 			}
 		}
-		return "", fmt.Errorf("%s: %s differs from the committed realm; commit it or undo it, since a run reads the folder and the realm's hash is of the commit", dir, strings.Join(names, ", "))
+		return "", &UncommittedError{Dir: dir, Names: names}
 	}
 	blobs, err := repo.Tree(ctx, "HEAD", spec, git.Limits{Files: lim.files, Bytes: lim.bytes})
 	var me *git.ModeError
@@ -77,24 +92,58 @@ func hashCommitted(gitDir, top, prefix, dir string, lim limits) (string, error) 
 		return "", fmt.Errorf("%s: none of its files is committed (untracked or git-ignored files are not part of a realm's hash); "+
 			"commit them", dir)
 	}
-	// Files are named from the folder. The folder walk visits a folder's entries in name order, so "a/b" comes
-	// before "a.b".
-	name := func(b git.Entry) string { return strings.TrimPrefix(b.Name, prefix) }
-	slices.SortFunc(blobs, func(a, b git.Entry) int {
-		return slices.Compare(strings.Split(name(a), "/"), strings.Split(name(b), "/"))
-	})
+	name := func(b git.Entry) string { return strings.TrimPrefix(b.Name, prefix) } // from the folder
+	slices.SortFunc(blobs, func(a, b git.Entry) int { return walkOrder(name(a), name(b)) })
 	h := sha256.New()
 	err = repo.ReadBlobs(ctx, blobs, func(b git.Entry, data []byte) error {
-		mode := "file"
-		if b.Mode == "100755" {
-			mode = "exec"
-		}
-		fmt.Fprintf(h, "%s\x00%s\x00%d\x00", mode, name(b), b.Size)
-		h.Write(data)
-		return nil
+		return add(h, f, name(b), b.Mode == "100755", data)
 	})
 	if err != nil {
 		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// walkOrder compares two paths as the folder walk visits them, a folder's entries in name order, so "a/b" comes before "a.b".
+func walkOrder(a, b string) int { return slices.Compare(strings.Split(a, "/"), strings.Split(b, "/")) }
+
+// hashOnDisk hashes the files of the folder dir that its git index has, and those of more that are there, as they are on disk.
+func hashOnDisk(dir string, more Files, lim limits, f each) (string, error) {
+	ctx := context.Background()
+	out, err := git.ForeignOutput(ctx, dir, "ls-files", "-z", "--cached", "--", ".")
+	if err != nil {
+		return "", err
+	}
+	names := slices.Collect(maps.Keys(more))
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	slices.SortFunc(names, walkOrder)
+	h := sha256.New()
+	var files, size int64
+	for _, name := range slices.Compact(names) {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		info, err := os.Lstat(file)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		} else if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("%s is not a regular file", file)
+		}
+		if files, size = files+1, size+info.Size(); files > lim.files || size > lim.bytes {
+			return "", fmt.Errorf("%s holds more than %d files or %d bytes; a realm is text and small, so this is not one", dir, lim.files, lim.bytes)
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return "", err
+		}
+		if err := add(h, f, name, info.Mode()&0o111 != 0, data); err != nil {
+			return "", err
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

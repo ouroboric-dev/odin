@@ -10,6 +10,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/budget"
+	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -58,9 +59,13 @@ func TestTheDayCapCountsAllCopies(t *testing.T) {
 	if hit := second.Meter().Check(); hit != nil {
 		t.Fatalf("the second is refused below the cap: %v", hit)
 	}
+	head, err := git.Run(t.Context(), first.Project, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
 	// A command that takes the run up again names the project as the start did.
 	first.Close()
-	again, err := run.Open(t.Context(), first.Project, first.State.ID, "", run.WithOperator(project))
+	again, err := run.Open(t.Context(), first.Project, first.State.ID, "", run.WithOperator(run.Operator{Project: project, Start: head}))
 	if err != nil {
 		t.Fatal(err)
 	}

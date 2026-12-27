@@ -510,24 +510,35 @@ func (s *Setup) CheckNeedsWith(runtime *realm.Realm, extra []*realm.Realm) error
 	return nil
 }
 
-// prepareSkills opens the libraries and records the skills the graph names (spec §5.1). A node that
-// names a skill nobody has vendored refuses the run before it starts.
-func (s *Setup) prepareSkills(override *skills.Libraries) error {
-	if override != nil {
-		s.Libs = *override
-	} else {
-		libs, err := openLibraries(s.Config)
+// prepareSkills reads the skills the graph names (spec §5.1): the ones that the run in kept has a copy of, else those of the libraries.
+// A node that names a skill nobody has vendored refuses the run before it starts.
+func (s *Setup) prepareSkills(override *skills.Libraries, resume *State, kept string) error {
+	if resume != nil && kept != "" {
+		have, err := resume.readKeptSkills(kept)
 		if err != nil {
 			return err
 		}
-		s.Libs, s.privateDir = libs, s.Config.Skills.PrivateDir
+		if len(have) > 0 {
+			s.skills, s.Skills = have, resume.Skills
+			return nil
+		}
 	}
-	rec, err := recordSkills(s.Libs, s.Graph)
+	libs, err := s.libraries(override)
 	if err != nil {
 		return err
 	}
-	s.Skills = rec
-	return nil
+	if s.Skills, err = recordSkills(libs, s.Graph); err != nil {
+		return err
+	}
+	s.skills, err = skillTexts(libs, s.Skills.Skills)
+	return err
+}
+
+func (s *Setup) libraries(override *skills.Libraries) (skills.Libraries, error) {
+	if override != nil {
+		return *override, nil
+	}
+	return openLibraries(s.Config)
 }
 
 // openLibraries opens the libraries a config's skills come from: the pinned one, and the operator's private one

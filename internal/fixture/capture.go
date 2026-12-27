@@ -888,6 +888,9 @@ func (c *capturer) readFactory() error {
 		if dir, name := path.Split(rel); dir == "proj/.factory/runs/" && name != c.runID {
 			return true, false, nil
 		}
+		if slices.Contains(run.KeptFolders, strings.TrimPrefix(rel, runRel+"/")) { // it can have skills of a private folder
+			return true, false, nil
+		}
 		for _, ex := range c.exclude {
 			if rel == runRel+"/"+ex || strings.HasPrefix(rel, runRel+"/"+ex+"/") {
 				return true, false, nil

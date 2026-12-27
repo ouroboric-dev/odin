@@ -122,10 +122,10 @@ func TestTheHashRefusesARealmTooBigToBeOne(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		write(t, dir, "f"+string(rune('a'+i)), "x", 0o644)
 	}
-	if _, err := hashLimited(dir, limits{files: 4, bytes: 1 << 20}); err == nil || !strings.Contains(err.Error(), "files") {
+	if _, err := hashLimited(dir, limits{files: 4, bytes: 1 << 20}, nil); err == nil || !strings.Contains(err.Error(), "files") {
 		t.Errorf("too many files: %v", err)
 	}
-	if _, err := hashLimited(dir, limits{files: 100, bytes: 20}); err == nil || !strings.Contains(err.Error(), "bytes") {
+	if _, err := hashLimited(dir, limits{files: 100, bytes: 20}, nil); err == nil || !strings.Contains(err.Error(), "bytes") {
 		t.Errorf("too many bytes: %v", err)
 	}
 }
@@ -199,6 +199,43 @@ func TestAGitRealmIsItsCommittedFilesAndIgnoredOutputIsNotPartOfIt(t *testing.T)
 	}
 	if built.Hash != clean.Hash {
 		t.Error("the hash follows ignored or untracked files; it is of the committed files")
+	}
+}
+
+// A copy has the committed files and no other, each as executable as it was, and hashes as the realm does.
+func TestCopyIsTheFilesThatTheHashReads(t *testing.T) {
+	base := t.TempDir()
+	dir, to := filepath.Join(base, "midgard-react"), filepath.Join(base, "copy")
+	gitRealm(t, dir)
+	write(t, dir, "check.sh", "#!/bin/sh\n", 0o755)
+	for _, args := range [][]string{{"add", "--", "check.sh"}, {"commit", "-q", "-m", "a check"}} {
+		if _, err := git.Run(context.Background(), dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, dir, "dist/app.js", "built", 0o644)
+	write(t, dir, "untracked.md", "not committed", 0o644)
+	want, err := Hash(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Copy(dir, to)
+	if err != nil || got != want {
+		t.Fatalf("Copy() = %q, %v; want the hash %q", got, err, want)
+	}
+	if again, err := HashPlain(to); err != nil || again != want {
+		t.Errorf("HashPlain(copy) = %q, %v; want %q", again, err, want)
+	}
+	for _, name := range []string{".git", "dist", "untracked.md"} {
+		if _, err := os.Lstat(filepath.Join(to, name)); !os.IsNotExist(err) {
+			t.Errorf("the copy has %s: %v", name, err)
+		}
+	}
+	if st, err := os.Stat(filepath.Join(to, "check.sh")); err != nil || st.Mode().Perm()&0o100 == 0 {
+		t.Errorf("the copy of the script is not executable: %v", err)
+	}
+	if _, err := Copy(dir, to); err == nil {
+		t.Error("Copy() wrote into a folder that was there")
 	}
 }
 

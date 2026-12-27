@@ -136,7 +136,7 @@ func TestChecksRunInTheSandboxAndTheLeafIsTidiedAfterThem(t *testing.T) {
 		t.Errorf("the leaf has %q left by the checks", st)
 	}
 	r.Close()
-	again, err := run.Start(context.Background(), run.Options{Project: r.Project, Config: r.Setup.ConfigPath, Graph: r.Setup.GraphPack.Dir,
+	again, err := run.Start(context.Background(), run.Options{Project: r.Project, Config: r.Setup.ConfigPath, Graph: r.State.GraphDir,
 		Hooks: run.Hooks{NewSandbox: func(*run.SandboxSetup, string) (gungnir.Sandbox, error) { return fake, nil }}})
 	if err != nil {
 		t.Errorf("the next run couldn't start: %v", err)
@@ -230,6 +230,33 @@ func TestAnAgentSessionGetsTheSandboxItsSkillsAndReportsItsProvider(t *testing.T
 	for _, want := range []string{`"gen_ai.provider.name":"anthropic"`, `"ygg.agent.cli_version":"2.1.284"`, `"event":"sandbox_up"`, `"event":"sandbox_down"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the ledger lacks %s", want)
+		}
+	}
+}
+
+// No sandbox of a run can reach the run's copies: none is in a folder that a sandbox gets, and no command starts in one.
+func TestNoSandboxReachesWhatTheRunKept(t *testing.T) {
+	t.Parallel()
+	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, skills: [plain-language], input: [rejection], output: ygg.implement/v1 }\n" +
+		"  - { id: b, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.implement/v1 }\n"
+	script := buildScript + "  b:\n    - result: { status: ok, summary: said, output: '{\"summary\": \"done\"}' }\n"
+	r, fake := startSandboxedWith(t, nodes, script, run.Hooks{Libs: skillfake.Libraries(t, "plain-language", "Use short words.")})
+	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	kept := filepath.Join(r.Dir, "kept")
+	if _, err := os.Stat(filepath.Join(kept, "skills.json")); err != nil || len(fake.Ups) < 2 {
+		t.Fatalf("%v, and %d sandboxes; want the copies, a leaf's sandbox and a scratch one", err, len(fake.Ups))
+	}
+	within := func(folder, p string) bool {
+		rel, err := filepath.Rel(folder, p)
+		return err == nil && filepath.IsLocal(rel)
+	}
+	for _, up := range fake.Ups {
+		for _, folder := range []string{up.Leaf, up.GitDir} {
+			if folder != "" && (within(folder, kept) || within(kept, folder)) {
+				t.Errorf("the sandbox %s gets %s, which holds the copies or is in them", up.Name, folder)
+			}
 		}
 	}
 }

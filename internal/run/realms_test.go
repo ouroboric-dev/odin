@@ -156,6 +156,7 @@ func TestRunJSONRecordsEveryRealmAndAResumeRefusesOneThatChanged(t *testing.T) {
 		t.Fatalf("Open() with the realms as they were = %v", err)
 	}
 	r.Close()
+	keepsNothing(t, Dir(project, id)) // else the run goes on with its copy (kept_test.go)
 	prompt := filepath.Join(store, "helheim-go", "prompts")
 	entries, _ := os.ReadDir(prompt)
 	changed := filepath.Join(prompt, entries[0].Name())
@@ -173,7 +174,7 @@ func TestRunJSONRecordsEveryRealmAndAResumeRefusesOneThatChanged(t *testing.T) {
 	// The refusal says what to do: it names the folder, shows the hash the run began with and the one the
 	// realm has now, and says that putting the realm back lets the run resume or be graded (B-083).
 	was := got["helheim-go"].SHA256[:12]
-	for _, want := range []string{filepath.Join(store, "helheim-go"), "it was " + was, "put the realm back", "grade"} {
+	for _, want := range []string{filepath.Join(store, "helheim-go"), "it was " + was, "Put it back as it was", "answer the stop again"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal %q does not say %q", err, want)
 		}
@@ -409,6 +410,7 @@ func TestAResumeRefusesARealmTheProjectNamesAndTheRunDidNotStartWith(t *testing.
 		t.Fatal(err)
 	}
 	r.Close()
+	keepsNothing(t, Dir(project, id))
 	_, err = Open(ctx, project, id, "")
 	if err == nil || !strings.Contains(err.Error(), "the project now names the realm helheim-go") {
 		t.Errorf("Open() = %v, want a refusal that names the realm the run did not start with", err)

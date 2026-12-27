@@ -506,14 +506,9 @@ func TestAResumeReadsItsProcessPackNotTheLibrary(t *testing.T) {
 	}
 	id, sha, fp := r.State.ID, r.State.ProcessSHA256, r.State.Fingerprint
 	r.Close()
-	// The libraries move on and then go: a resume reads neither.
+	// The library moves on: a resume runs what the run began with.
 	flowFiles(t, flow, "2")
 	lgit(t, flow, "commit", "-q", "-am", "two turns")
-	for _, d := range []string{flow, parts} {
-		if err := os.Rename(d, d+"-gone"); err != nil {
-			t.Fatal(err)
-		}
-	}
 	r, err = Open(ctx, project, id, "")
 	if err != nil {
 		t.Fatalf("Open() = %v", err)

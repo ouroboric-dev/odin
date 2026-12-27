@@ -187,12 +187,12 @@ type flags struct {
 	command                                []string          // the command with its positional arguments (commandLine)
 }
 
-// operator is the operator's project of a run that works in a copy, "" for one in place.
-func (f *flags) operator() string {
-	if !f.place.InCopy() {
-		return ""
+// operatorOf is what a run at place was made from, the zero value for one in place.
+func operatorOf(place runcopy.Place) run.Operator {
+	if !place.InCopy() {
+		return run.Operator{}
 	}
-	return f.place.Project
+	return run.Operator{Project: place.Project, Start: place.Copy.Start, Branch: place.Copy.Branch}
 }
 
 // parse parses flags that may come before, between or after the positional arguments, and
@@ -474,12 +474,15 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	if err != nil {
 		return nil, c.refuse(err)
 	}
-	r, err := run.OpenWith(c.ctx, f.project, id, mode, c.hooks, run.WithOperator(f.operator()), run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
+	r, err := run.OpenWith(c.ctx, f.project, id, mode, c.hooks, run.WithOperator(operatorOf(f.place)), run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
 	if err != nil {
 		return nil, c.refuse(err)
 	}
 	for _, s := range r.Saved {
 		shell.Tell(c.err, "ygg: %s\n", s)
+	}
+	for _, line := range r.Moved {
+		shell.Tell(c.out, "%s\n", oneLine(line))
 	}
 	return r, ExitDone
 }
@@ -761,13 +764,16 @@ func (c *command) retry(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithOperator(f.operator()), run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
+	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithOperator(operatorOf(f.place)), run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
 	if err != nil {
 		return c.refuse(fmt.Errorf("run %s can't be resumed, so no task of it can be taken up again: %w", id, err))
 	}
 	defer r.Close()
 	for _, saved := range r.Saved {
 		shell.Tell(c.err, "ygg: %s\n", saved)
+	}
+	for _, line := range r.Moved {
+		shell.Tell(c.out, "%s\n", oneLine(line))
 	}
 	todo, kept, err := engine.Retry(c.ctx, r, task, f.reason)
 	if err != nil {
@@ -950,6 +956,7 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 			shell.Tell(c.out, "waiting:  %s (%s)\n", shown(at), shown(string(s.PendingGate)))
 		}
 	}
+	c.printMoved(place, dir, s) // before the parts, whose lines name the command that it can say is refused
 	c.printParts(dir, s)
 	for _, why := range owed {
 		shell.Tell(c.out, "delivery: %s\n", why)
@@ -1013,6 +1020,35 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 		c.bumpLines(project, "")
 	}
 	return s, ExitDone
+}
+
+// printMoved prints, for a run that waits, what it goes on with although a new run would take another, or why it can't go on, and for one
+// that is done why no task of it can be taken up again. The lines
+// can name a private skill and a folder, so the text that a person pastes elsewhere has none.
+func (c *command) printMoved(place runcopy.Place, dir string, s *run.State) {
+	if c.noFolders { // the reasons name folders
+		_, err := run.MovedToRead(c.ctx, dir, operatorOf(place), s)
+		if s.Status != run.StatusStopped {
+			err = run.RetryRefused(c.ctx, dir, operatorOf(place), s)
+		}
+		if err != nil {
+			fmt.Fprintln(c.out, "stuck:    what guards the run changed, or can't be read (ygg view status says what)")
+		}
+		return
+	}
+	if err := run.RetryRefused(c.ctx, dir, operatorOf(place), s); err != nil {
+		shell.Tell(c.out, "stuck:    ygg run retry is refused: %s\n", oneLine(err.Error()))
+	}
+	if s.Status != run.StatusStopped {
+		return
+	}
+	lines, err := run.MovedToRead(c.ctx, dir, operatorOf(place), s)
+	if err != nil {
+		shell.Tell(c.out, "stuck:    %s\n", oneLine(err.Error()))
+	}
+	for _, line := range lines {
+		shell.Tell(c.out, "keeps:    %s\n", oneLine(line))
+	}
 }
 
 // printParts prints how far each part of the run in dir is, and what a person does before the next one: first the shortest form, for one who

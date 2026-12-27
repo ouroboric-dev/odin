@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -55,11 +56,47 @@ func Load(dir string) (*Realm, error) { return load(dir, Hash) }
 // with Load's refusals and limits: a symlink anywhere in it, a file that is not regular, more than 5000 files or 64 MiB.
 func LoadPlain(dir string) (*Realm, error) {
 	return load(dir, func(abs string) (string, error) {
+		return HashPlain(abs)
+	})
+}
+
+// HashPlain is the hash that LoadPlain gives the folder dir, with its refusals.
+func HashPlain(dir string) (string, error) {
+	if err := refuseLinkRoot(dir); err != nil {
+		return "", err
+	}
+	return hashFolder(dir, defaultLimits, nil)
+}
+
+// Files are the files of a realm that its hash covers: the path of each, with slashes, and the hash of its bytes and of its bit to run.
+type Files map[string]string
+
+func (f Files) add(rel string, exec bool, data []byte) error {
+	f[rel] = fmt.Sprintf("%t %x", exec, sha256.Sum256(data))
+	return nil
+}
+
+// LoadFiles is Load, and LoadPlain when plain, with the files.
+func LoadFiles(dir string, plain bool) (*Realm, Files, error) {
+	files := Files{}
+	r, err := load(dir, func(abs string) (string, error) {
+		if !plain {
+			return hashLimited(abs, defaultLimits, files.add)
+		}
 		if err := refuseLinkRoot(abs); err != nil {
 			return "", err
 		}
-		return hashFolder(abs, defaultLimits)
+		return hashFolder(abs, defaultLimits, files.add)
 	})
+	return r, files, err
+}
+
+// LoadOnDisk is LoadFiles of a folder that LoadFiles refuses with an *UncommittedError, for a caller that only compares it: its files as
+// they are on disk. Of what git does not have it reads only what more names.
+func LoadOnDisk(dir string, more Files) (*Realm, Files, error) {
+	files := Files{}
+	r, err := load(dir, func(abs string) (string, error) { return hashOnDisk(abs, more, defaultLimits, files.add) })
+	return r, files, err
 }
 
 func load(dir string, hash func(abs string) (string, error)) (*Realm, error) {
@@ -85,6 +122,12 @@ func load(dir string, hash func(abs string) (string, error)) (*Realm, error) {
 	return r, nil
 }
 
+// AtTop says whether dir is the top of a git repository, and not a folder in one.
+func AtTop(dir string) bool {
+	_, _, prefix, err := workTreeOf(dir)
+	return err == nil && prefix == ""
+}
+
 type limits struct{ files, bytes int64 }
 
 // A realm is a few hundred small files. One with more is not a realm but a folder that holds build
@@ -101,9 +144,53 @@ var defaultLimits = limits{files: 5000, bytes: 64 << 20}
 // only: a symlink anywhere in it is refused, since a run reads prompts, first-commit files and the
 // template by following links, so a link could read outside the realm, and a change at its target would
 // not change the hash (review M-7).
-func Hash(dir string) (string, error) { return hashLimited(dir, defaultLimits) }
+func Hash(dir string) (string, error) { return hashLimited(dir, defaultLimits, nil) }
 
-func hashLimited(dir string, lim limits) (string, error) {
+// Copy writes the files that Hash reads in src into dst, a folder that is not there yet, and returns the hash of what it wrote, which
+// HashPlain gives for dst. A file that git does not have, and the .git, are not copied.
+func Copy(src, dst string) (string, error) {
+	if err := os.Mkdir(dst, 0o755); err != nil { //nolint:gosec // as readable as the run's folder
+		return "", err
+	}
+	return hashLimited(src, defaultLimits, func(rel string, exec bool, data []byte) error {
+		file, mode := filepath.Join(dst, filepath.FromSlash(rel)), fs.FileMode(0o644)
+		if exec {
+			mode = 0o755
+		}
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil { //nolint:gosec // as above
+			return err
+		}
+		return os.WriteFile(file, data, mode)
+	})
+}
+
+// CommitOf is the commit at which the git repository that has dir stands, "" for a folder in none.
+func CommitOf(dir string) string {
+	b, err := git.ForeignOutput(context.Background(), dir, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// each gets a file that a hash reads: its path in the folder, with slashes, whether it is executable, and its bytes. nil is none.
+type each func(rel string, exec bool, data []byte) error
+
+// add hashes one file into h, and gives it to each.
+func add(h io.Writer, f each, rel string, exec bool, data []byte) error {
+	mode := "file"
+	if exec {
+		mode = "exec"
+	}
+	fmt.Fprintf(h, "%s\x00%s\x00%d\x00", mode, rel, len(data))
+	h.Write(data)
+	if f == nil {
+		return nil
+	}
+	return f(rel, exec, data)
+}
+
+func hashLimited(dir string, lim limits, f each) (string, error) {
 	if err := refuseLinkRoot(dir); err != nil {
 		return "", err
 	}
@@ -116,7 +203,7 @@ func hashLimited(dir string, lim limits) (string, error) {
 	_, statErr := os.Lstat(filepath.Join(dir, ".git"))
 	switch {
 	case gitErr == nil:
-		return hashCommitted(gitDir, top, prefix, dir, lim)
+		return hashCommitted(gitDir, top, prefix, dir, lim, f)
 	case statErr == nil:
 		return "", fmt.Errorf("%s holds a .git that git does not accept, so its files can't be hashed from the commit: %w",
 			dir, gitErr)
@@ -126,7 +213,7 @@ func hashLimited(dir string, lim limits) (string, error) {
 		return "", fmt.Errorf("%s is inside a git repository that git does not accept, so its files can't be hashed from the commit: %w",
 			dir, gitErr)
 	}
-	return hashFolder(dir, lim)
+	return hashFolder(dir, lim, f)
 }
 
 // refuseLinkRoot refuses a folder that is a link: the walk does not enter a root that is a link, so its hash would be
@@ -141,7 +228,7 @@ func refuseLinkRoot(dir string) error {
 }
 
 // hashFolder hashes the folder dir as it is on disk, its .git aside, within lim.
-func hashFolder(dir string, lim limits) (string, error) {
+func hashFolder(dir string, lim limits, f each) (string, error) {
 	h := sha256.New()
 	var files, size int64
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -184,13 +271,7 @@ func hashFolder(dir string, lim limits) (string, error) {
 		if err != nil {
 			return err
 		}
-		mode := "file"
-		if info.Mode()&0o111 != 0 {
-			mode = "exec"
-		}
-		fmt.Fprintf(h, "%s\x00%s\x00%d\x00", mode, rel, len(b))
-		h.Write(b)
-		return nil
+		return add(h, f, rel, info.Mode()&0o111 != 0, b)
 	})
 	if err != nil {
 		return "", err

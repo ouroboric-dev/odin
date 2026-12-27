@@ -101,6 +101,7 @@ func TestAPromptThatChangedDuringTheRunIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
+	pack = r.Setup.GraphPack.Dir // the run's own copy, which alone is read
 	before, _ := os.ReadFile(filepath.Join(pack, "prompts", "plan.md"))
 	if err := os.WriteFile(filepath.Join(pack, "prompts", "plan.md"), []byte("Another plan prompt.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -124,8 +125,9 @@ func TestAPromptThatChangedDuringTheRunIsRefused(t *testing.T) {
 	}
 }
 
-// A private skill whose files changed during the run is refused when a session loads it (ruling R56).
-func TestASkillThatChangedDuringTheRunIsRefused(t *testing.T) {
+// A private skill whose files change during the run is the one of the start for each session: the run uses one set of instructions (ruling
+// R56), and a skill that does not hash as run.json says is refused.
+func TestASkillThatChangesDuringTheRunIsTheOneOfTheStart(t *testing.T) {
 	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	private := t.TempDir()
@@ -150,6 +152,10 @@ func TestASkillThatChangedDuringTheRunIsRefused(t *testing.T) {
 	if err := os.WriteFile(skill, []byte(strings.Replace(body, "short", "long", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if again, err := r.LoadSkills([]string{"house-style"}); err != nil || again != text {
+		t.Errorf("LoadSkills() after the folder changed = %q, %v", again, err)
+	}
+	r.State.SkillSHA256["house-style"] = strings.Repeat("0", 64)
 	_, err = r.LoadSkills([]string{"house-style"})
 	var ce *ChangedError
 	if !errors.As(err, &ce) || !strings.HasPrefix(err.Error(), "the skill house-style changed during the run (recorded sha256 ") ||

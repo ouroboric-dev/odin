@@ -69,7 +69,7 @@ func rulesRunWithRuntime(t *testing.T, mode string, runtimes []realmFiles, realm
 
 // realmDir is the folder of realm name in the run's realm store.
 func realmDir(r *run.Run, name string) string {
-	return filepath.Join(filepath.Dir(r.Setup.GraphPack.Dir), name)
+	return filepath.Join(filepath.Dir(r.State.GraphDir), name)
 }
 
 func TestTheSpecReadsTheRulesOfEveryBuildRealmAndThePlanThoseOfTheSpecsLeaves(t *testing.T) {
