@@ -99,6 +99,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   a folder on the way to such a `.git` is an error, and nothing that is missing is fetched. `copy.json` lists every repository by its path from the
   project, with its `kind` when it is an umbrella and the `umbrella` that lists it when that is not the project itself. A project below
   must be checked out, since what it lists is checked before anything is made.
+  The name of a submodule is unique in its own umbrella only, so each command finds a repository of the copy by its path from the project,
+  never by that name. The pin of a leaf is the one of its own umbrella in the copy (`runcopy.PinOf`, `Setup.Above`), and its address is
+  what the `.gitmodules` of that umbrella says at the start commit, a relative one resolved against the origin of that umbrella
+  (`Copy.LeafAddress`, `Copy.AddressIn`). The command for a repository that is not checked out goes to the umbrella that lists it, and
+  the outer one comes first. A project below has no entry in `delivery.json`: a run changes no more of it than pointers, and a person moves those after the merge.
 - Finds a run by its id (`runcopy.FindRun`; `findRun` in `internal/cli`, which every command with a run id but `ygg run rm`
   asks before it reads the run). A `Place` is the folder that holds the run's `.factory/`, the operator's project and, for a run in a copy, its
   `copy.json`. With no `--project` the copy in `<work>/runs/<run-id>/` comes first, then a run in place in a project at or above the
@@ -342,6 +347,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   repository (its objects borrowed for that one command) and the recorded push. The commits of the project's own `main` mix documents
   with moves of pointers, so the tree that its branch would get (`delivery.UmbrellaTree`) is compared with that of the start and of
   the delivered commit; a ref behind that `main` is counted as if `main` did not have it, since a later commit may have removed its files.
+  In a project below, a commit with which the run moved pointers is no work (`isMove`, `internal/runclean/moves.go`). It has one parent and
+  changes nothing but pins of leaves that the copy has there, and the run's records name it: a `pointer_moved` line of the ledger has the
+  commit, or each new pin is the commit that `run.json` has as landed. Each commit is judged by itself, and every other one is work.
   A commit that is in none of these is held all the same when it was squash-merged (`internal/runclean/squash.go`): `git merge-tree
   --write-tree` of the operator's default branch (`runcopy.DefaultRefs`: the local branch and the one last fetched) and the commit
   ends clean and gives the very tree of that branch. When one of the two is an ancestor of the other, the newer alone is asked,
