@@ -446,8 +446,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the whole tree: two are refused before a session, with the file of each pin. An umbrella that is not checked out is refused with
   the command that checks it out, since nobody can say what it lists (`findBelow`). A repository that the tree lists at two paths is refused
   too, with both: else the path that a plan names would choose what judges it (`listedOnce`). Two entries are one repository when an
-  address of the one, in `.gitmodules` or as the origin of its git folder, is that of the other, without scheme, user, port, letter case,
-  `.git` or a slash at the end (`tree.Repositories`); a host that only the machine's ssh or git settings rename is not seen. `ygg run`
+  address of the one, in `.gitmodules` or as the origin of its git folder, is that of the other (`tree.Address`). Scheme, password, letter case,
+  `.git` and a slash at the end tell nothing. Two ports of one scheme tell two repositories apart, and so do two queries, and two ssh users where the path is from the
+  user's home. A host that only the machine's ssh or git settings rename is not seen. The refusal gives the two paths and no address, which can hold a password.
+  Two branches of one repository as two submodules are refused as well: a run has one branch, `ygg/<run-id>`, in a repository, and both would land on it. `ygg run`
   still refuses a project whose umbrella lists another, also with `--disposable-clone` and under `ygg bridge` (`runcopy.InPlace`),
   until a landing there is built.
 - Loads the project's runtime realm (change gallery-runtime, spec §9.4): a realm with no leaf that names

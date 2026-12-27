@@ -244,6 +244,8 @@ func TestOneRepositoryListedTwice(t *testing.T) {
 		"in one umbrella":          {"", "products/tool", "ssh://git@example.org:2222/studio/api/", "products/site", "https://example.org/studio/api", []string{"products/tool", "products/site"}},
 		"an umbrella and its leaf": {"", "products/shop", "https://example.org/studio/shop", "products/site", "https://example.org/studio/shop.git", []string{"products/shop", "products/site"}},
 		"relative to its umbrella": {shop, "repos/api", "../site.git", "products/site", "https://example.org/studio/site", []string{"products/shop/repos/api", "products/site"}},
+		"two ports of one host":    {shop, "repos/api", "https://example.org:3000/studio/api", "products/site", "https://example.org:4000/studio/api", nil},
+		"with a password":          {shop, "repos/api", "https://name:pass-word@example.org/studio/api", "products/site", "https://example.org/studio/api", []string{"products/shop/repos/api", "products/site"}},
 		"two repositories":         {shop, "repos/api", "https://example.org/studio/api", "products/site", "https://example.org/studio/site", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -268,6 +270,9 @@ func TestOneRepositoryListedTwice(t *testing.T) {
 					t.Errorf("Prepare() = %v", err)
 				}
 				return
+			}
+			if err != nil && (strings.Contains(err.Error(), "example.org") || strings.Contains(err.Error(), "pass-word")) {
+				t.Errorf("Prepare() = %v, which has an address", err)
 			}
 			for _, w := range append(c.want, "are one repository", "list it once") {
 				if err == nil || !strings.Contains(err.Error(), w) {

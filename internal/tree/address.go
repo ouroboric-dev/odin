@@ -42,8 +42,8 @@ func AgainstOrigin(origin, address string) (_ string, ok bool) {
 
 // A Repository is a child of an umbrella, and the addresses that the tree has for it.
 type Repository struct {
-	Path      string   // as Node.Path
-	Addresses []string // as SameAddress compares them: of .gitmodules, and of the origin of its git folder when it is checked out
+	Path      string    // as Node.Path
+	Addresses []Address // of .gitmodules, and of the origin of its git folder when it is checked out
 }
 
 // Repositories are the children of the umbrella n that its .gitmodules names. It reads what the umbrella and its git folder hold, and runs nothing in a child.
@@ -83,7 +83,7 @@ func Repositories(ctx context.Context, n Node) ([]Repository, error) {
 		}
 		for _, a := range []string{address, own} {
 			if a != "" {
-				r.Addresses = append(r.Addresses, plainAddress(a))
+				r.Addresses = append(r.Addresses, ParseAddress(a))
 			}
 		}
 		out = append(out, r)
@@ -108,12 +108,34 @@ func originOf(ctx context.Context, gitDir string) (string, error) {
 // otherNames are hosts that serve ssh at the port of https for another host.
 var otherNames = map[string]string{"ssh.github.com": "github.com", "altssh.gitlab.com": "gitlab.com", "altssh.bitbucket.org": "bitbucket.org"}
 
-// plainAddress is address in the one form that every address of the same repository has: the host and the path, with no scheme, user, password,
-// port, letter case, .git or slash at the end. One host can serve one repository at a port for https and at another for ssh, so a port
-// tells nothing. A folder of this machine is its real path. What an ssh config or insteadOf calls a host is not known here.
-func plainAddress(address string) string {
+// An Address is where a repository is, in the one form that the addresses of the same repository share, and what can still tell two apart.
+// What an ssh config or insteadOf calls a host is not known here.
+type Address struct {
+	at     string // the host and the path, or the real path of a folder: no letter case, .git or slash at the end
+	query  string // of an address that has one: some hosts name the repository there
+	scheme string
+	port   string // "" for none given
+	user   string // the ssh user whose home the path starts from, "" when it starts elsewhere or the user is git
+	home   bool   // the path is from the home of an ssh user
+}
+
+// Same reports whether a and b are one repository. One host can serve one repository at a port for https and at another for ssh, so two ports
+// tell something only in one scheme, and only when both are given. A user tells something only where the path is from the user's home: elsewhere it is who asks.
+func (a Address) Same(b Address) bool {
+	switch {
+	case a.at != b.at || a.query != b.query:
+		return false
+	case a.scheme == b.scheme && a.port != "" && b.port != "" && a.port != b.port:
+		return false
+	}
+	return !a.home || !b.home || a.user == b.user
+}
+
+// ParseAddress reads the address of a submodule or an origin. It keeps no password.
+func ParseAddress(address string) Address {
 	scheme, rest, ok := strings.Cut(address, "://")
-	host, at := "", ""
+	var a Address
+	var host, at string
 	switch {
 	case ok && strings.EqualFold(scheme, "file"):
 		if i := strings.Index(rest, "/"); i > 0 { // file://localhost/a
@@ -122,30 +144,42 @@ func plainAddress(address string) string {
 		if p, err := url.PathUnescape(rest); err == nil {
 			rest = p
 		}
-		return plainFolder(rest)
+		return Address{at: plainFolder(rest)}
 	case ok:
+		a.scheme = strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(scheme), "git+"), "+git")
 		host, at, _ = strings.Cut(rest, "/")
-		at, _, _ = strings.Cut(at, "?")
 		at, _, _ = strings.Cut(at, "#")
+		at, a.query, _ = strings.Cut(at, "?")
 		if p, err := url.PathUnescape(at); err == nil {
 			at = p
 		}
-		host = host[strings.LastIndex(host, "@")+1:]
-		if i := strings.LastIndex(host, ":"); i > strings.LastIndex(host, "]") {
-			host = host[:i]
-		}
+		a.home = a.scheme == "ssh" && strings.HasPrefix(at, "~/")
 	default:
 		if host, at, ok = strings.Cut(address, ":"); !ok || strings.Contains(host, "/") {
-			return plainFolder(address)
+			return Address{at: plainFolder(address)}
 		}
-		host = host[strings.LastIndex(host, "@")+1:]
+		a.scheme, a.home = "ssh", !strings.HasPrefix(at, "/")
+	}
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		a.user, _, _ = strings.Cut(host[:i], ":")
+		host = host[i+1:]
+	}
+	if !a.home || a.user == "git" {
+		a.user = ""
+	}
+	if i := strings.LastIndex(host, ":"); i > strings.LastIndex(host, "]") {
+		host, a.port = host[:i], host[i+1:]
+	}
+	if a.home {
+		at = strings.TrimPrefix(at, "~/")
 	}
 	host = strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(host), "."), "www.")
 	if name := otherNames[host]; name != "" {
-		host = name
+		host, a.port = name, ""
 	}
 	at = strings.ToLower(path.Clean("/" + at))
-	return host + strings.TrimRight(strings.TrimSuffix(at, ".git"), "/")
+	a.at = host + strings.TrimRight(strings.TrimSuffix(at, ".git"), "/")
+	return a
 }
 
 // plainFolder is the real path of the git folder that git finds for the folder p, p itself when there is none.

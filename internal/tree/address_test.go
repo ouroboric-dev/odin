@@ -6,31 +6,55 @@ import (
 	"testing"
 )
 
-func TestPlainAddress(t *testing.T) {
+func TestAddressesOfOneRepository(t *testing.T) {
 	t.Parallel()
-	const want = "example.org/studio/api"
+	const one = "https://example.org/studio/api"
 	for _, a := range []string{
-		"https://example.org/studio/api", "https://example.org/studio/api.git", "https://example.org/studio/api/", "https://example.org/studio/api.git/",
+		one, one + ".git", one + "/", one + ".git/",
 		"https://Example.ORG/Studio/API.git", "https://user:word@example.org/studio/api", "https://example.org:3000/studio/api", "http://example.org//studio/./api",
-		"https://example.org/studio/%61pi", "https://www.example.org/studio/api", "https://example.org./studio/api", "https://example.org/studio/api?x=1#y",
+		"https://example.org/studio/%61pi", "https://www.example.org/studio/api", "https://example.org./studio/api", one + "#y",
 		"ssh://git@example.org/studio/api.git", "ssh://git@example.org:2222/studio/api", "git+ssh://example.org/studio/api", "git://example.org/studio/api",
-		"git@example.org:studio/api.git", "git@example.org:/studio/api", "example.org:Studio/api/",
+		"git@example.org:studio/api.git", "git@example.org:/studio/api", "example.org:Studio/api/", "alice@example.org:studio/api",
 	} {
-		if got := plainAddress(a); got != want {
-			t.Errorf("plainAddress(%q) = %q, want %q", a, got, want)
+		if !ParseAddress(a).Same(ParseAddress(one)) || !ParseAddress(one).Same(ParseAddress(a)) {
+			t.Errorf("%s is not taken for %s", a, one)
 		}
 	}
-	if a, b := plainAddress("ssh://git@ssh.github.com:443/studio/api.git"), plainAddress("https://github.com/studio/api"); a != b {
-		t.Errorf("%q and %q are one repository", a, b)
-	}
-	for _, a := range []string{"https://example.org/studio/api2", "https://example.org/other/api", "https://example.com/studio/api", "git@example.org:api", "/studio/api"} {
-		if got := plainAddress(a); got == want {
-			t.Errorf("plainAddress(%q) = %q, which is another repository", a, got)
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{"ssh://git@ssh.github.com:443/studio/api.git", "https://github.com/studio/api", true},
+		{"ssh://git@ssh.github.com:443/studio/api.git", "ssh://git@github.com:22/studio/api.git", true},
+		{one, one + "2", false},
+		{one, "https://example.org/other/api", false},
+		{one, "https://example.com/studio/api", false},
+		{one, "git@example.org:api", false},
+		{one, "/studio/api", false},
+		// Two ports of one scheme are two servers. Of two schemes they are two doors of one.
+		{"https://example.org:3000/studio/api", "https://example.org:4000/studio/api", false},
+		{"ssh://git@example.org:22/studio/api", "ssh://git@example.org:2222/studio/api", false},
+		{"https://example.org:3000/studio/api", "ssh://git@example.org:2222/studio/api", true},
+		{"ssh://git@example.org:2222/studio/api", "git@example.org:studio/api", true},
+		{"https://example.org/git?repo=api", "https://example.org/git?repo=web", false},
+		{"https://example.org/git?repo=api", "https://user@example.org/git?repo=api", true},
+		// The path is from the home of the user, so it is another folder.
+		{"alice@example.org:site.git", "bob@example.org:site.git", false},
+		{"alice@example.org:site.git", "git@example.org:site.git", false},
+		{"alice@example.org:site.git", "alice@example.org:site", true},
+		{"alice@example.org:site.git", "ssh://alice@example.org/~/site.git", true},
+		{"ssh://alice@example.org/~/site.git", "ssh://bob@example.org/~/site.git", false},
+		// Here it is who asks for the same folder.
+		{"alice@example.org:/srv/site.git", "bob@example.org:/srv/site.git", true},
+		{"https://alice@example.org/studio/api", "https://bob@example.org/studio/api", true},
+	} {
+		if got := ParseAddress(c.a).Same(ParseAddress(c.b)); got != c.same || ParseAddress(c.b).Same(ParseAddress(c.a)) != got {
+			t.Errorf("%s and %s: one repository = %v, want %v", c.a, c.b, got, c.same)
 		}
 	}
 }
 
-func TestPlainAddressOfAFolder(t *testing.T) {
+func TestTheAddressOfAFolder(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -52,8 +76,8 @@ func TestPlainAddressOfAFolder(t *testing.T) {
 		"web": "web/.git", "web/.git": "web/.git", "Web": "Web/.git", "none": "none",
 	} {
 		for _, scheme := range []string{"", "file://", "file://localhost"} {
-			if got := plainAddress(scheme + dir + "/" + a); got != filepath.Join(dir, want) {
-				t.Errorf("plainAddress(%s%s) = %q, want %q", scheme, a, got, want)
+			if got := ParseAddress(scheme + dir + "/" + a).at; got != filepath.Join(dir, want) {
+				t.Errorf("ParseAddress(%s%s) = %q, want %q", scheme, a, got, want)
 			}
 		}
 	}

@@ -73,7 +73,11 @@ func (s *Setup) fromProject(p string) (string, error) {
 // listedOnce refuses a repository that the project's tree lists at two paths. It would be judged by the entry whose path a plan names, and so
 // the one with the weaker checks could be chosen. Two entries are one repository when they have one address.
 func (s *Setup) listedOnce(ctx context.Context) error {
-	at := map[string]string{} // by address
+	type listed struct {
+		at      string
+		address tree.Address
+	}
+	var all []listed
 	for _, u := range s.umbrellas() {
 		repositories, err := tree.Repositories(ctx, u.node)
 		if err != nil {
@@ -85,10 +89,11 @@ func (s *Setup) listedOnce(ctx context.Context) error {
 				return err
 			}
 			for _, a := range r.Addresses {
-				if other, ok := at[a]; ok && other != here {
-					return fmt.Errorf("%s and %s are one repository, %s. The umbrella that lists a repository says what judges it, so list it once", other, here, a)
+				if i := slices.IndexFunc(all, func(l listed) bool { return l.at != here && l.address.Same(a) }); i >= 0 {
+					// No address: one can hold a password, and the person has both in .gitmodules.
+					return fmt.Errorf("%s and %s are one repository. The umbrella that lists a repository says what judges it, so list it once", all[i].at, here)
 				}
-				at[a] = here
+				all = append(all, listed{here, a})
 			}
 		}
 	}
