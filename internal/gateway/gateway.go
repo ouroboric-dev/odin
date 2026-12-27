@@ -25,6 +25,7 @@ import (
 	"time"
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
+	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
 )
 
@@ -34,7 +35,7 @@ const (
 	provider = "api.anthropic.com"
 )
 
-// closing is how long ygg waits for the engine, and for a gateway or its client to end.
+// closing is how long ygg waits for the engine. The end of a gateway and its client has longer: sandbox.EndTimeout.
 const closing = 30 * time.Second
 
 // ErrNoReport is wrapped by End when the gateway's report of a session did not come in time.
@@ -72,7 +73,7 @@ type Options struct {
 	now                                           func() time.Time
 	beat, refresh, startWait, endWait, rejectWait time.Duration
 	writeWait, beginWait, leftWait, leftPoll      time.Duration
-	closing, retryWait, goneWait                  time.Duration
+	closing, retryWait, goneWait, ending          time.Duration
 	lookup                                        func(context.Context, string) ([]netip.Addr, error)
 	podman                                        func(context.Context, ...string) (string, error)
 	start                                         func(context.Context, gleipnir.Engine, gleipnir.Spec) (*process, error)
@@ -85,7 +86,7 @@ func (o Options) withDefaults() Options {
 	}{{&o.beat, time.Second}, {&o.refresh, 5 * time.Minute}, {&o.startWait, time.Minute}, {&o.endWait, 10 * time.Second},
 		{&o.rejectWait, 20 * time.Second}, {&o.writeWait, 10 * time.Second}, {&o.beginWait, 30 * time.Second},
 		{&o.leftWait, 10 * time.Second}, {&o.leftPoll, 500 * time.Millisecond}, {&o.closing, closing},
-		{&o.retryWait, time.Second}, {&o.goneWait, 2 * time.Second}} {
+		{&o.retryWait, time.Second}, {&o.goneWait, 2 * time.Second}, {&o.ending, sandbox.EndTimeout}} {
 		if *d.to == 0 {
 			*d.to = d.is
 		}
@@ -222,7 +223,7 @@ func Open(ctx context.Context, o Options) (*Gateway, error) {
 		err = errors.Join(err, log.close())
 		if ctx.Err() != nil {
 			// The engine may have made the network although the call was cancelled.
-			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.closing)
+			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.ending)
 			defer cancel()
 			err = errors.Join(err, removeLeft(after, o))
 		}
@@ -610,7 +611,7 @@ func (g *Gateway) shut() error {
 			errs = append(errs, errors.New("the gateway's restart did not end"))
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), g.o.closing)
+	ctx, cancel := context.WithTimeout(context.Background(), g.o.ending)
 	defer cancel()
 	g.in.Lock()
 	gen := g.gen

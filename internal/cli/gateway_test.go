@@ -124,6 +124,17 @@ func TestDoctorAndTheGateway(t *testing.T) {
 		"run "+rmC+" left the gateway container ygg-gateway-"+rmC+"-aa (exited); run: ygg run clean",
 		"run "+rmC+" left the gateway network ygg-gw-"+rmC+"; run: ygg run clean")
 
+	// A run whose lock cannot be told may be live (as on btrfs, with a signal that cannot be read): its gateway is not
+	// called left, and no removal is offered.
+	old := runLocked
+	runLocked = func(string) (bool, bool) { return false, false }
+	out = doctor()
+	runLocked = old
+	wants(t, "with a lock that cannot tell", out, "cannot tell")
+	if strings.Contains(out, "left the gateway") || strings.Contains(out, "run: ygg run clean") || strings.Contains(out, "podman rm ygg-gateway-"+rmC) {
+		t.Errorf("a gateway of a run that may be live is offered for removal:\n%s", out)
+	}
+
 	// A list that the engine does not give is told, and never read as empty.
 	stubSays(t, log, "fail-gateway-list", "x")
 	wants(t, "with no list", doctor(), "ERROR gateways", "the engine is busy")

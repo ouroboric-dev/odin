@@ -69,7 +69,7 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 				_, _ = io.Copy(io.Discard, proc.stdout)
 				proc.wait()
 			}()
-			after, cancel := context.WithTimeout(context.Background(), g.o.closing)
+			after, cancel := context.WithTimeout(context.Background(), g.o.ending)
 			defer cancel()
 			_ = g.discard(after, proc)
 		}
@@ -141,13 +141,13 @@ func (g *Gateway) whyEnded(gen *generation) (reason string, why error) {
 	return gen.reason, gen.why
 }
 
-// remove ends gen and removes its container, in the time of closing at most. A container that it cannot remove is kept
+// remove ends gen and removes its container, in the time of ending at most. A container that it cannot remove is kept
 // for Close.
 func (g *Gateway) remove(ctx context.Context, gen *generation) error {
 	if gen.proc == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, g.o.closing)
+	ctx, cancel := context.WithTimeout(ctx, g.o.ending)
 	defer cancel()
 	// The input first: the gateway ends by itself, also when the engine has no container of it yet.
 	_ = gen.proc.stdin.Close()

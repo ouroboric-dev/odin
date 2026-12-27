@@ -50,6 +50,7 @@ type world struct {
 	stuck     error         // the error of "network rm"
 	unremoved error         // the error of the gateway's remove
 	unrm      error         // the error of "rm" of a container
+	slow      time.Duration // how long the removal of a gateway takes
 	apart     bool          // the gateway is not on its network
 	stall     chan struct{} // while it is open, the gateway reads no input
 
@@ -283,7 +284,15 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 			}
 			return "10.89.0.2", nil
 		},
-		remove: func(context.Context) error {
+		remove: func(ctx context.Context) error {
+			w.mu.Lock()
+			slow := w.slow
+			w.mu.Unlock()
+			select {
+			case <-time.After(slow):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 			if hangs {
 				w.note("remove " + name)
 				<-end

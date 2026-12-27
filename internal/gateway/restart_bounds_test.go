@@ -43,7 +43,7 @@ func (w *world) released(t *testing.T) {
 
 // short gives a gateway limits that a test can wait for.
 func short(o Options) Options {
-	o.startWait, o.closing = 100*time.Millisecond, 200*time.Millisecond
+	o.startWait, o.closing, o.ending = 100*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond
 	return o
 }
 
