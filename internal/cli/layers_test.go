@@ -203,17 +203,17 @@ func layerException(id, scope, date, expires string) string {
 // threeLayers is a chain of three, and the files of its last repository.
 func threeLayers() (layerTree, layerFiles) {
 	return layerTree{
-		layersHub + "top": {layersUp: layerPlace("", "mid", "other"), layersBase: "images: {min_age_days: 7, pinned: [go, node]}\n",
-			"standards/names.md": "## TO-AA-01 (MUST) Names say what a thing is\n\ntext\n\n## TO-AA-02 (MAY) A `title` with <marks>\n",
-			layersExc: layerException("EX-2026-001", `["*"]`, "2026-12-25", "2026-12-25") + layerException("EX-2026-002", "[mid, leaf]", "2026-01-01", `"2027-06-12"`) +
-				layerException("EX-2026-003", "[other]", "2026-01-01", "2027-06-12") + layerException("EX-2026-004", `["*"]`, "2026-12-26", "2027-06-12")},
-		layersHub + "mid": {layersUp: layerPlace("top", "leaf"), layersBase: "images: {min_age_days: 14, pinned: [go, node, python]}\nowner: {name: a team, since: 2026-12-25}\n",
-			"standards/more.md": "## MI-AA-01 (SHOULD) Second\n",
-			layersExc:           strings.ReplaceAll(layerException("EX-2026-005", `["*"]`, "2026-01-01", "2026-12-24"), "TO-AA", "MI-AA")},
-		layersHub + "other": {layersUp: layerPlace("top")},
-		layersHub + "gone":  {layersUp: layerPlace("absent")},
-	}, layerFiles{layersUp: layerPlace("mid"), layersBase: "images: {min_age_days: 14, pinned: [go, node, python, {name: rust, from: 2026-12-25}]}\nowner: {name: a team, since: 2026-12-25}\n",
-		"standards/notes/list.yaml": "[one, two]\n"}
+			layersHub + "top": {layersUp: layerPlace("", "mid", "other"), layersBase: "images: {min_age_days: 7, pinned: [go, node]}\n",
+				"standards/names.md": "## TO-AA-01 (MUST) Names say what a thing is\n\ntext\n\n## TO-AA-02 (MAY) A `title` with <marks>\n",
+				layersExc: layerException("EX-2026-001", `["*"]`, "2026-12-25", "2026-12-25") + layerException("EX-2026-002", "[mid, leaf]", "2026-01-01", `"2027-06-12"`) +
+					layerException("EX-2026-003", "[other]", "2026-01-01", "2027-06-12") + layerException("EX-2026-004", `["*"]`, "2026-12-26", "2027-06-12")},
+			layersHub + "mid": {layersUp: layerPlace("top", "leaf"), layersBase: "images: {min_age_days: 14, pinned: [go, node, python]}\nowner: {name: a team, since: 2026-12-25}\n",
+				"standards/more.md": "## MI-AA-01 (SHOULD) Second\n",
+				layersExc:           strings.ReplaceAll(layerException("EX-2026-005", `["*"]`, "2026-01-01", "2026-12-24"), "TO-AA", "MI-AA")},
+			layersHub + "other": {layersUp: layerPlace("top")},
+			layersHub + "gone":  {layersUp: layerPlace("absent")},
+		}, layerFiles{layersUp: layerPlace("mid"), layersBase: "images: {min_age_days: 14, pinned: [go, node, python, {name: rust, from: 2026-12-25}]}\nowner: {name: a team, since: 2026-12-25}\n",
+			"standards/notes/list.yaml": "[one, two]\n"}
 }
 
 // serial: sets HOME and git's variables, and t.Chdir changes the process's folder.
