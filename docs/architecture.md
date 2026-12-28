@@ -1566,6 +1566,28 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source`, with a warning when that variable is not set. A tracker's
   line is `credentials.trackers.<project>`. It prints the program alone, never an argument or a value.
 
+## A run that waits
+
+How an answer will reach a process that stays at a run's stop (change a-run-that-waits, part B). No command starts such
+a process yet. `internal/waiter` holds the loop and the mailbox.
+
+- **One waiting process for a run.** It holds `waiter.lock` in the run's folder, and writes until when it waits into
+  `waiter.json`, which counts only while the lock is held. The time is the wall clock's, and begins anew at each stop
+  that its own work reaches. A time of 0 begins no wait.
+- **An answer** is `answer.json`, mode 0600: the verb, the gate, the code, the texts and flags, the sender's build. It
+  holds no credential. The sender posts it under `mailbox.lock`, and a second one is refused while one is pending. The
+  waiting process takes only a regular file of its user that no other can write, at most 512 KiB, through no link,
+  under the same lock, and removes it. It holds `work.lock` until it wrote the result.
+- **The sender** copies what the answer prints (`answer-<id>.out` and `.err`) and reads `result-<id>.json`: an exit
+  code, or that it has to take the run over. When no result can come it says that the answer was not taken, and
+  withdraws it, or that it may have been taken. It never sends again by itself.
+- **It ends** at the time, when the stop or the run's folder is gone, or when a takeover asks. A takeover holds
+  `mailbox.lock` from its check of the run until the process is gone, and asks with `end.json`, which the process sees
+  without that lock. It is refused while an answer is worked on. A pending answer stays untaken.
+- **The mailbox is no proof** of who answers: any program of the user can write it.
+- **Credentials.** `Holder.Seal` and `Holder.Settle` leave no credential's command running or able to start, and
+  `Holder.CanGive` says whether a config can be served without one.
+
 ## Gateway
 
 The package `internal/gateway` runs the gateway of a run (change credential-gateway-claude-code): the container of
