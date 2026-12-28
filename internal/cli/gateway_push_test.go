@@ -56,6 +56,10 @@ func TestPushAfterAGatewayWentWrong(t *testing.T) {
 			if err != nil || out.Status != run.StatusFailed {
 				t.Fatalf("Advance() = %+v, %v", out, err)
 			}
+			// Without a gateway no sandbox starts, and so no session.
+			if name == "it did not open" && len(c.box.Ups)+len(c.sessions) != 0 {
+				t.Errorf("%d sandbox(es) and %d session(s) started with no gateway", len(c.box.Ups), len(c.sessions))
+			}
 			repair()
 			again, err := run.OpenWith(context.Background(), copied, id, "", c.options.Hooks, run.WithCredentials(c.options.Credentials))
 			if err != nil {
@@ -70,6 +74,9 @@ func TestPushAfterAGatewayWentWrong(t *testing.T) {
 			}
 			if err != nil || out.Status != run.StatusDone {
 				t.Fatalf("after the resume: %+v, %v", out, err)
+			}
+			if len(c.box.Ups) == 0 || len(c.sessions) == 0 {
+				t.Fatalf("after the resume %d sandbox(es) and %d session(s): the counts above show nothing", len(c.box.Ups), len(c.sessions))
 			}
 			put(t, filepath.Join(copied, "note.md"), "a note\n") // something that a push takes to the project
 			gitIn(t, copied, "add", "--", "note.md")
