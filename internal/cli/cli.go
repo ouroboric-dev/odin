@@ -26,7 +26,6 @@ import (
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
-	"github.com/ouroboric-dev/odin/internal/runview"
 	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
@@ -52,8 +51,8 @@ const usage = `usage:
   ygg layers     show
   ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone]
   ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-  ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-  ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+  ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+  ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
   ygg run        grade   <run-id> [--task <id>] [--project <dir>] [--config <factory.yaml>]
@@ -167,8 +166,8 @@ type command struct {
 // flags holds every flag; each command reads the ones it defines.
 type flags struct {
 	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design, resources string
-	expectStop                                                                                                 string            // approve, reject: --expect-stop, the stop that the answer is to
 	overrule                                                                                                   string            // reject: --overrule
+	seen                                                                                                       string            // approve, reject: --seen, the code of the stop that the answer is to
 	part                                                                                                       engine.PartAnswer // approve: --live and --merged
 	ledger                                                                                                     string            // metrics: --ledger
 	realms, rollout                                                                                            []string          // sandbox build: every --realm given; deps bump: every --rollout given
@@ -530,10 +529,8 @@ func (c *command) resume(args []string) int {
 	case run.StatusDone:
 		return c.refuse(nothingToResume(r.State.ID))
 	case run.StatusStopped:
-		// Save keeps a --mode switch made at this pause; advance then reports the gate it waits at.
-		if err := r.Save(); err != nil {
-			return c.refuse(err)
-		}
+		// advance reports the gate it waits at, and saves the run with a --mode or --config switch made at this pause. A
+		// stop that it refuses writes nothing, so it switches nothing.
 		return c.advance(r)
 	}
 	if err := r.Resumed(strings.Join(r.Saved, "; ")); err != nil {
@@ -550,7 +547,7 @@ func (c *command) decide(name string, args []string) int {
 	shorthand := map[string]string{"approve": "note", "reject": "reason"}[name]
 	f, pos, ok := c.parse("run "+name, args, 2, func(fs *flag.FlagSet, f *flags) {
 		continuedConfigFlag(fs, f)
-		fs.StringVar(&f.expectStop, "expect-stop", "", "") // the run page's, and in no help
+		fs.StringVar(&f.seen, "seen", "", "the `code` of the stop that this answers, as the command that ygg printed for the stop has it; needed")
 		if name == "approve" {
 			fs.StringVar(&f.decisions, "decisions", "", "a ygg.decisions/v1 `file`: decisions under ids of your own, and answers to the design's open questions by their ids; not with --note")
 			fs.StringVar(&f.note, "note", "", "shorthand for a decisions file with one decision, whose `text` is this one line, under the next free id: note-<gate>, then note-<gate>-2, …")
@@ -583,18 +580,15 @@ func (c *command) decide(name string, args []string) int {
 	if !ok {
 		return ExitRefused
 	}
-	var expect *expectedStop
-	if f.set["expect-stop"] {
-		var err error
-		if expect, err = parseExpectedStop(f.expectStop); err != nil {
-			return c.refuse(err)
-		}
-	}
 	partFlags := f.set["live"] || f.set["merged"] || f.set["part"]
 	if partFlags && pos[1] != string(gungnir.GatePartDone) {
 		return c.refuse(fmt.Errorf("--live, --merged and --part answer the approval point %s, and no other", gungnir.GatePartDone))
 	}
 	if err := c.findRun(f, pos[0]); err != nil {
+		return c.refuse(err)
+	}
+	// Before a source is asked or anything is sent: an answer to another stop changes nothing (change a-run-that-waits).
+	if err := c.checkSeen(f, pos[0], pos[1]); err != nil {
 		return c.refuse(err)
 	}
 	done, err := c.checkThenSendPending(f, pos[0], false)
@@ -638,7 +632,7 @@ func (c *command) decide(name string, args []string) int {
 		return code
 	}
 	defer r.Close()
-	if err := expect.check(r, pos[1]); err != nil { // the run's lock is held: the stop stays the one that is compared
+	if err := engine.CheckSeen(c.ctx, r.Project, r.Dir, r.State, pos[1], f.seen); err != nil { // again, with the lock held
 		return c.refuse(err)
 	}
 	atPart := r.State.PendingGate == gungnir.GatePartDone && pos[1] == string(gungnir.GatePartDone) // a graph may have a node of that name
@@ -680,35 +674,15 @@ func (c *command) decide(name string, args []string) int {
 	return c.advance(r)
 }
 
-// expectedStop is the stop that an answer of the run page is to: the approval point, and the time of the stop as the page
-// has it. --expect-stop gives it as KIND@TIME.
-type expectedStop struct {
-	gate  gungnir.Gate
-	since time.Time
-}
-
-func parseExpectedStop(text string) (*expectedStop, error) {
-	kind, at, _ := strings.Cut(text, "@") // the kind is empty when run.json records none
-	since, err := time.Parse(time.RFC3339Nano, at)
-	if err != nil {
-		return nil, fmt.Errorf("--expect-stop takes a stop as KIND@TIME, and %q is none", text)
-	}
-	return &expectedStop{gate: gungnir.Gate(kind), since: since}, nil
-}
-
-// check refuses an answer to another stop than the one that r waits at, under the name that the command gives it. With no expected stop it takes any.
-func (e *expectedStop) check(r *run.Run, node string) error {
-	if e == nil {
-		return nil
-	}
-	since, err := runview.NewReader(1).PendingSince(r.Dir, r.State.Pending) // the ledger names the node, also between two parts
+// checkSeen is engine.CheckSeen of the run id as its files are now, with no lock.
+func (c *command) checkSeen(f *flags, id, gate string) error {
+	dir := run.Dir(f.project, id)
+	s, err := run.LoadStateToRead(dir)
 	if err != nil {
 		return err
 	}
-	if r.State.WaitsAt() != node || r.State.PendingGate != e.gate || !since.Equal(e.since) {
-		return fmt.Errorf("the answer is not to the stop that run %s waits at now, so it was not given. Load the page again", r.State.ID)
-	}
-	return nil
+	s.CommandProject = f.named()
+	return engine.CheckSeen(c.ctx, f.project, dir, s, gate, f.seen)
 }
 
 // singleLine reports whether a shorthand is one line: no newline, carriage return, tab or other control character, and
@@ -837,6 +811,10 @@ func (c *command) advance(r *run.Run) int {
 	out, err := engine.Advance(c.ctx, r)
 	if err != nil {
 		c.sayWarnings(out.Warn)
+		var refused *engine.Refusal
+		if errors.As(err, &refused) {
+			return c.refuse(refused)
+		}
 		place, _ := placeOfRun(r)
 		shell.Tell(c.err, "ygg: run %s: %v\n%s", r.State.ID, err, shell.Own(inItsCopy(place)))
 		return ExitFailed
@@ -874,7 +852,7 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 		if r.State.PendingGate == gungnir.GateUI {
 			shell.Tell(c.out, "Review the screens first: %s. approve and reject then read the choices saved there.\n", r.State.Command("run review", out.Gate))
 		}
-		approval, rejection := r.State.Command("run approve", out.Gate), r.State.Command("run reject", out.Gate)
+		approval, rejection := r.State.Answer("run approve", out.Gate), r.State.Answer("run reject", out.Gate)
 		switch {
 		case reject && approve:
 			shell.Tell(c.out, "Run %s stopped at approval point %s. Read %s, then run one of:\n"+
@@ -908,10 +886,10 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 func (c *command) reportWait(r *run.Run, out engine.Outcome) {
 	shell.Tell(c.out, "Run %s waits before the part %q, at the approval point %s. Nothing runs meanwhile. What to do:\n", r.State.ID, out.Part, out.Gate)
 	for _, w := range out.Waits {
-		shell.Tell(c.out, "- %s\n", w.Line())
+		shell.Tell(c.out, "- %s\n", r.State.WithCode(w.Line()))
 	}
 	if len(out.Waits) == 0 {
-		shell.Tell(c.out, "- run: %s\n", r.State.Command("run approve", out.Gate))
+		shell.Tell(c.out, "- run: %s\n", r.State.Answer("run approve", out.Gate))
 	}
 }
 
@@ -952,6 +930,19 @@ func (c *command) status(args []string) int {
 			return ExitDone
 		case <-time.After(every):
 		}
+	}
+}
+
+// printCode prints the code of the stop that s waits at on a line of its own, which a script reads. A stop of an older
+// ygg has none: it takes no answer until a resume recorded it, and there is no such line.
+func (c *command) printCode(named string, s *run.State) {
+	switch {
+	case s.Status != run.StatusStopped || s.Pending == "":
+	case s.Stop == nil:
+		shell.Tell(c.out, "answer:   this stop takes no answer yet: an older ygg made it, and kept no record of what it showed. This records it: %s\n",
+			run.Command(named, "run resume", s.ID))
+	default:
+		shell.Tell(c.out, "seen:     %s\n", s.Stop.Code)
 	}
 }
 
@@ -996,6 +987,7 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 			shell.Tell(c.out, "waiting:  %s (%s)\n", shown(at), shown(string(s.PendingGate)))
 		}
 	}
+	c.printCode(named, s)
 	c.printMoved(place, dir, s) // before the parts, whose lines name the command that it can say is refused
 	c.printParts(dir, s)
 	for _, why := range owed {
@@ -1119,7 +1111,7 @@ func (c *command) printParts(dir string, s *run.State) {
 		for _, w := range waits {
 			inShort := func(o run.PartWait) bool { return o.Repository == w.Repository && o.Short != "" }
 			if w.Short != "" || !slices.ContainsFunc(waits, inShort) {
-				short = append(short, w.ShortLine())
+				short = append(short, s.WithCode(w.ShortLine()))
 			}
 		}
 		for _, line := range short {

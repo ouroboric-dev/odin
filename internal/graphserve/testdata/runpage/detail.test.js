@@ -74,13 +74,21 @@ function boot() {
   });
 }
 
-const first = { node: "build", gate: "escalation", since: "2026-12-20T10:00:00.123456789Z", file: "gates/a.md" };
-const second = { node: "build", gate: "escalation", since: "2026-12-20T11:00:00.000000005Z", file: "gates/b.md" };
-const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...more });
+const first = { node: "build", gate: "escalation", since: "2026-12-20T10:00:00.123456789Z", seen: "0123abcd", file: "gates/a.md" };
+const second = { node: "build", gate: "escalation", since: "2026-12-20T11:00:00.000000005Z", seen: "4567cdef", file: "gates/b.md" };
+const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, seen: w.seen, ...more });
+// An answer that left the run at its stop renews the code alone: that is a new stop to the page, whose answer is to the new code.
+{
+  const R = {};
+  vm.createContext(R);
+  vm.runInContext(fs.readFileSync(require("path").join(__dirname, "../../runpage/run.js"), "utf8"), Object.assign(R, { window: R }));
+  assert.ok(!R.YggRun.sameStop(first, { ...first, seen: "89ab0123" }));
+  assert.ok(R.YggRun.sameStop(first, { ...first }));
+}
 
 (async () => {
   // The dialog answers the stop for which it was opened, whatever a poll brought since, and says that the run left it.
-  for (const next of [second, { ...first, gate: "guardrail-change" }, null]) {
+  for (const next of [second, { ...first, gate: "guardrail-change" }, { ...first, seen: "89ab0123" }, null]) {
     const page = boot();
     page.waiting = first;
     await page.detail.open("r1");
@@ -343,6 +351,58 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...mor
     await settle();
     assert.strictEqual(between.posts.length, before + 1, "pressed anew: " + JSON.stringify(key));
   }
+
+  // A look between two parts renews the code alone, at the stop that the box is of: no words of a new stop, the focus stays, and
+  // the button sends the code that the box is drawn with now.
+  between.button("Look again and go on").focus();
+  between.waiting = { ...between.waiting, seen: "89ab0123" };
+  await between.detail.refresh();
+  assert.ok(!between.has("this is a new stop"));
+  assert.strictEqual(between.active(), between.button("Look again and go on"));
+  const looks = between.posts.length;
+  between.press("Look again and go on");
+  await settle();
+  assert.deepStrictEqual(between.posts[looks].body, names(between.waiting));
+
+  // That an answer was for an earlier stop is said until the next stop, also when only the code changed meanwhile.
+  between.waiting = { ...between.waiting, seen: "9ab01234" };
+  between.answer = { status: 409, json: { error: "Load the page again", earlier_stop: true } };
+  between.later(1000);
+  between.press("Look again and go on");
+  await settle();
+  assert.ok(between.has("Your answer did not count: it was for an earlier stop."));
+  between.waiting = { ...between.waiting, since: "2026-11-30T12:00:00Z", seen: "ab012345" };
+  await between.detail.refresh();
+  assert.ok(!between.has("Your answer did not count: it was for an earlier stop."), "it is not of this stop");
+
+  // A reason that was sent and then refused by the command is in the dialog again, also after a resume renewed the code.
+  const renewed = boot();
+  renewed.waiting = first;
+  await renewed.detail.open("r1");
+  renewed.press("Reject");
+  renewed.reason().enter("the contract is wrong");
+  renewed.confirm();
+  await settle();
+  renewed.waiting = { ...first, seen: "89ab0123" };
+  await renewed.detail.refresh();
+  renewed.press("Reject");
+  assert.strictEqual(renewed.reason().value, "the contract is wrong");
+  renewed.confirm();
+  await settle();
+  assert.deepStrictEqual(renewed.posts[1].body, names(renewed.waiting, { reason: "the contract is wrong" }));
+
+  // At every other stop a new code is a new stop: something that it showed changed, and a press on its way must not land on it.
+  const changed = boot();
+  changed.waiting = first;
+  await changed.detail.open("r1");
+  changed.button("Approve").focus();
+  changed.waiting = { ...first, seen: "89ab0123" };
+  await changed.detail.refresh();
+  assert.ok(changed.has("The run stopped again: this is a new stop."));
+  assert.ok(/new stop/.test(changed.active().textContent));
+  changed.press("Approve");
+  await settle();
+  assert.deepStrictEqual(changed.posts, []);
 
   // A run that goes on has its parts, and no box.
   between.waiting = null;

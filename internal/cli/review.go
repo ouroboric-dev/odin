@@ -115,9 +115,9 @@ func (c *command) savedChoices(r *run.Run, name, gate string, file, text bool) (
 	switch {
 	case name != saved && text:
 		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run %s, or give the %s you mean as a decisions file with --decisions",
-			path, saved, other, r.State.Command("run "+saved, gate), name)
+			path, saved, other, r.State.Answer("run "+saved, gate), name)
 	case name != saved:
-		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run %s", path, saved, other, r.State.Command("run "+saved, gate))
+		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run %s", path, saved, other, r.State.Answer("run "+saved, gate))
 	case text:
 		return left()
 	}

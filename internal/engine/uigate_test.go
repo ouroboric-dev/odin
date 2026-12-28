@@ -32,6 +32,7 @@ func uiGateRun(t *testing.T, mode string, designs int) *run.Run {
 	r := startRealms(t, realmsSetup{nodes: uiGateNodes, realms: realms, design: dir, mode: mode,
 		script: "steps:\n" + step("spec", uiSpec(t)) + step("ui-design", outputs...) + step("plan", "'"+planDone+"'")})
 	stopsAtTheUIGate(t, r)
+	wantRecorded(t, wantStopRecord(t, r), gungnir.SeenGateFile, "gates/ui-gate-1.md")
 	return r
 }
 

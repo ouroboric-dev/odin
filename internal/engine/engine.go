@@ -147,7 +147,7 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 			}
 			return Outcome{}, err
 		} else if len(waits) > 0 {
-			return stopAtPart(r, nodes, waits)
+			return stopAtPart(ctx, r, nodes, waits)
 		}
 		if moved, err := skipBlocked(r, nodes); err != nil {
 			return Outcome{}, err
@@ -228,7 +228,7 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 		}
 		var hs *hardStop
 		if errors.As(err, &hs) {
-			return stopHard(r, n, hs)
+			return stopHard(ctx, r, n, hs)
 		}
 		var p *pause
 		if errors.As(err, &p) {
@@ -251,7 +251,7 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 				}
 				continue
 			}
-			return stopEscalation(r, n, esc)
+			return stopEscalation(ctx, r, n, esc)
 		}
 		if err != nil {
 			return Outcome{}, err

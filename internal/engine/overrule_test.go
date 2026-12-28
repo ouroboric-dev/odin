@@ -46,6 +46,7 @@ func TestARejectionOverrulesAReviewersFindingAndItsRepeatDoesNotReopenIt(t *test
 	if err := RejectOverruling(context.Background(), r, "build", Reason(reason), []string{"spec-1"}); err != nil {
 		t.Fatalf("RejectOverruling() = %v", err)
 	}
+	wantGiven(t, r, gungnir.EventGateRejected, Reason(reason), []string{"spec-1"})
 	if status, person, proof := overruledBy(t, r, "build", "spec-1"); status != gungnir.FindingOverruled || !person || !strings.Contains(proof, reason) {
 		t.Errorf("spec-1 after the rejection: %s, by a person %v, proof %q; want overruled by a person with the reason", status, person, proof)
 	}

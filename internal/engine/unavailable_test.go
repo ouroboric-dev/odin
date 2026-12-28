@@ -136,14 +136,14 @@ func TestACheckWhoseServiceDidNotAnswerTwiceStopsTheLoopForAPersonWhoCanOnlySend
 	for _, want := range []string{"# Escalation at loop build (escalation)", "- Reason: check-unavailable",
 		"## What happened\n\ncheck unit could not run, twice in attempt 1: " + serviceDown + "\n\nWhat the check wrote is in logs/build-1-unit.log.\n\n",
 		"## Findings still open\n\nNone.\n", decide} {
-		if !strings.Contains(string(gate), want) {
+		if !strings.Contains(unseen(string(gate)), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gate)
 		}
 	}
-	if strings.Contains(string(gate), "ygg run approve") {
+	if strings.Contains(unseen(string(gate)), "ygg run approve") {
 		t.Errorf("the gate file offers an approval:\n%s", gate)
 	}
-	if strings.Contains(string(gate), "--overrule") { // the stop is about a service: words do not overrule a check
+	if strings.Contains(unseen(string(gate)), "--overrule") { // the stop is about a service: words do not overrule a check
 		t.Errorf("the gate file offers to overrule a finding at a check that did not run:\n%s", gate)
 	}
 	if Approvable(r) || !Rejectable(r) {
@@ -306,7 +306,7 @@ func TestAnUnattendedRunStopsAtACheckWithNoServiceWhenTheConfigSaysEscalationSto
 		}
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "p-t002-implement-1.md"))
-	if !strings.Contains(string(gate), "- Mode: unattended") || !strings.Contains(string(gate), "- Reason: check-unavailable") || strings.Contains(string(gate), "ygg run approve") {
+	if !strings.Contains(unseen(string(gate)), "- Mode: unattended") || !strings.Contains(unseen(string(gate)), "- Reason: check-unavailable") || strings.Contains(unseen(string(gate)), "ygg run approve") {
 		t.Errorf("the gate file:\n%s", gate)
 	}
 	if text := ledgerText(t, r); !strings.Contains(text, `"ygg.result":"stopped"`) || strings.Contains(text, `"ygg.result":"blocked"`) {

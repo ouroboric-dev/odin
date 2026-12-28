@@ -59,7 +59,7 @@ func TestAMalformedReviewerOutputStopsTheLoopForAPerson(t *testing.T) {
 	dir, config, realm := loopProject(t, script, "")
 	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", realm, "--mode", "unattended", "--brief", writeFile(t, "brief.md", "Write build.txt.\n"))
 	id := runID(t, dir)
-	if code != ExitStopped || !strings.Contains(out, "stopped at approval point build, which takes no approval") || !strings.Contains(out, "ygg run reject "+id+" build --project "+shell.Line(dir)+" --reason") || strings.Contains(out, "ygg run approve") {
+	if code != ExitStopped || !strings.Contains(out, "stopped at approval point build, which takes no approval") || !strings.Contains(unseen(out), "ygg run reject "+id+" build --project "+shell.Line(dir)+" --reason") || strings.Contains(out, "ygg run approve") {
 		t.Fatalf("run: exit %d:\n%s%s\nwant a stop that offers a rejection only", code, out, errOut)
 	}
 	code, out, _ = ygg(t, "view", "status", id, "--project", dir)

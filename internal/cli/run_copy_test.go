@@ -37,7 +37,7 @@ func yggWith(t *testing.T, box *sandboxfake.Sandbox, args ...string) (int, strin
 	t.Helper()
 	var out, errOut bytes.Buffer
 	c := &command{ctx: t.Context(), out: &out, err: &errOut, hooks: fakeSandbox(box)}
-	code := c.runGroup(args)
+	code := c.runGroup(withSeen(args))
 	return code, out.String(), errOut.String()
 }
 
@@ -739,6 +739,10 @@ func TestDisposableCloneWorksInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, file, string(b))
+	// That ygg kept no record of what the stop showed, which a resume makes.
+	if code, out, errOut = ygg(t, "run", "resume", id, "--project", dir); code != ExitStopped {
+		t.Fatalf("resume: exit %d:\n%s%s", code, out, errOut)
+	}
 	code = ExitStopped
 	for i := 0; code == ExitStopped && i < 9; i++ { // the toy has six stops
 		code, out, errOut = ygg(t, "run", "approve", id, pendingGate(t, dir, id), "--project", dir)

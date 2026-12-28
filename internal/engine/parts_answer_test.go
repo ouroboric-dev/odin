@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -185,6 +187,7 @@ func refusedAt(t *testing.T, r *run.Run, a PartAnswer, words ...string) {
 	if partsOf(t, r) != before || ledgerText(t, r) != ledger || r.State.PendingGate != gungnir.GatePartDone {
 		t.Errorf("%+v was refused, and something was recorded: %s", a, partsOf(t, r))
 	}
+	wantAnswerable(t, r) // also when the refusal wrote the part file again
 }
 
 // partsOf is what the run holds of its parts, with no time in it.
@@ -220,7 +223,7 @@ func linesAt(t *testing.T, r *run.Run) string {
 	}
 	var b strings.Builder
 	for _, w := range waits {
-		b.WriteString(w.Line() + "\n")
+		b.WriteString(unseen(w.Line()) + "\n")
 	}
 	return b.String()
 }
@@ -526,6 +529,35 @@ func TestAnAlteredMergeIsNamedOnce(t *testing.T) {
 	ends(t, r)
 }
 
+// The code of the stop goes into the commands of Odin alone. A file with the words of one in its name takes none into
+// the command that shows what was changed, which then shows every file.
+func TestACommittedNameTakesNoCode(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(report, needs(api, "a.txt")))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	standsAt(t, r, report, api)
+	fetched(t, r, api, func(in func(...string) string, put func(string, string)) {
+		in("merge", "-q", "--squash", "part")
+		put("built.txt", "changed by a reviewer\n")
+		put("x "+run.Command("", "run approve", r.State.ID, "part-done")+" --live '", "added by a reviewer\n")
+		in("commit", "-q", "-m", "the part, and more")
+	})
+	answersPart(t, r, schema.Decisions{}, PartAnswer{})
+	lines, err := os.ReadFile(filepath.Join(r.Dir, "gates", "part-done-2.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(lines), "to see what was changed, run: ")
+	diff, _, _ := strings.Cut(rest, "\n")
+	cmd := exec.Command("sh", "-c", diff)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_PAGER=cat"}
+	out, err := cmd.CombinedOutput()
+	if !strings.HasPrefix(diff, "git ") || strings.Contains(diff, "--seen") || err != nil ||
+		!strings.Contains(string(out), "+changed by a reviewer") || !strings.Contains(string(out), "+added by a reviewer") {
+		t.Errorf("%s\n= %v, and does not show both files, or has the code:\n%s", diff, err, out)
+	}
+}
+
 // After a rebase, a later commit on a file of the part can be the reviewer's, so the run asks once.
 func TestALaterCommitAfterARebaseAsksOnce(t *testing.T) {
 	t.Parallel()
@@ -792,6 +824,7 @@ func TestAResumeSavesWhatItSaw(t *testing.T) {
 		if !slices.Equal(waits, out.Waits) || len(waits) != 1 || !strings.Contains(waits[0].Do, want) || !strings.Contains(partFile(t, r, "part-done-2.md"), waits[0].Line()) {
 			t.Errorf("run.json has the lines %+v, the resume said %+v, want %q in both and in the gate file", waits, out.Waits, want)
 		}
+		wantAnswerable(t, r)
 	}
 	saved("its merge is there, as " + merged[:12])
 	partRecord(r, report).Waits = old // as after a kill once the gate file was written
@@ -1045,5 +1078,37 @@ func TestARefusedAnswerWritesTheGateFileAgain(t *testing.T) {
 	}
 	if text := partFile(t, r, "part-done-2.md"); strings.Contains(text, "its work is not on the branch") || !strings.Contains(text, "open a pull request for the branch ") {
 		t.Errorf("the gate file is\n%s", text)
+	}
+	wantAnswerable(t, r)
+}
+
+// Each line that an answer writes holds what was seen, the same on each, also when the run stays at the stop and no
+// gate_approved is written.
+func TestEveryLineOfAPartsAnswerHoldsWhatWasSeen(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(lib), partOf(web), partOf(report, needsLive(api), needsLive(lib), needsLive(web)))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	standsAt(t, r, report, api, lib, web)
+	code := wantStopRecord(t, r).Code
+	squashed(t, r, api)
+	squashed(t, r, lib)
+	answersPart(t, r, schema.Decisions{}, PartAnswer{Live: []string{api, lib}})
+	lines := slices.Concat(eventsNamed(t, r, gungnir.EventPartMerged), eventsNamed(t, r, gungnir.EventPartLive))
+	if len(lines) != 4 || r.State.PendingGate != gungnir.GatePartDone {
+		t.Fatalf("the run waits at %q with the lines %+v; want the two merges and the two words, and the stop", r.State.PendingGate, lines)
+	}
+	for _, e := range lines {
+		if e.Seen == nil || e.Seen.Code != code || len(e.Seen.Shown) == 0 || !reflect.DeepEqual(e.Seen, lines[0].Seen) {
+			t.Errorf("the line %s of %s holds %+v; want what was seen at the stop %s, as on the others", e.Name, e.Repository, e.Seen, code)
+		}
+	}
+	if want := givenHash(t, []string{api, lib}); lines[0].Seen.Given != want {
+		t.Errorf("given is %s, want the hash of what was said to be live, %s", lines[0].Seen.Given, want)
+	}
+	if len(eventsNamed(t, r, gungnir.EventGateApproved)) != 0 {
+		t.Error("the answer that stays at the stop approved the gate")
+	}
+	if next := wantStopRecord(t, r).Code; next == code {
+		t.Error("the answer left the stop its code")
 	}
 }

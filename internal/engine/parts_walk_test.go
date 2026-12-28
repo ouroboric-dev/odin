@@ -82,7 +82,7 @@ func partFile(t *testing.T, r *run.Run, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(text)
+	return unseen(string(text))
 }
 
 // fourInOrder is a plan whose order is api, web, lib and report, and only report waits.
@@ -110,6 +110,7 @@ func TestStopBeforeAPartThatWaits(t *testing.T) {
 
 	// The lines, in the file and on the terminal, hold the whole commands: the push, and what comes after the merge.
 	text := partFile(t, r, "part-done-4.md")
+	wantRecorded(t, wantStopRecord(t, r), gungnir.SeenGateFile, "gates/part-done-4.md")
 	if len(out.Waits) != 2 || !strings.Contains(text, "\n- "+out.Waits[0].Line()+"\n- "+out.Waits[1].Line()+"\n\n") {
 		t.Fatalf("the gate file has not the two lines %+v\n%s", out.Waits, text)
 	}

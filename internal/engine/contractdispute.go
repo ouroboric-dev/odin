@@ -310,6 +310,7 @@ func stopForRuling(ctx context.Context, r *run.Run, nodes []schema.Node) (Outcom
 	}
 	n := nodes[i]
 	s.Position = i
+	newStop(r, n, gungnir.GateEscalation)
 	unready, err := rulingReadiness(ctx, r)
 	if err != nil {
 		return Outcome{}, err
@@ -339,9 +340,9 @@ func stopForRuling(ctx context.Context, r *run.Run, nodes []schema.Node) (Outcom
 	b.WriteString(section)
 	b.WriteString("\n## Decide\n\n")
 	if d.Unready == "" {
-		fmt.Fprintf(&b, "    %s [--note \"...\" | --decisions <file>]\n", s.Command("run approve", n.ID))
+		fmt.Fprintf(&b, "    %s [--note \"...\" | --decisions <file>]\n", s.Answer("run approve", n.ID))
 	}
-	fmt.Fprintf(&b, "    %s --reason \"...\" | --decisions <file>\n\n", s.Command("run reject", n.ID))
+	fmt.Fprintf(&b, "    %s --reason \"...\" | --decisions <file>\n\n", s.Answer("run reject", n.ID))
 	if d.Unready == "" {
 		b.WriteString(mdsafe.Text(fmt.Sprintf("Approving writes the contract above into both leaves (the API leaf's contract and the web leaf's copy) "+
 			"and starts task %s again from its start, with the ruling. ", taskID(s, d.Task))))
@@ -365,6 +366,9 @@ func stopForRuling(ctx context.Context, r *run.Run, nodes []schema.Node) (Outcom
 		return Outcome{}, err
 	}
 	s.Status, s.Pending, s.PendingGate = run.StatusStopped, n.ID, gungnir.GateEscalation
+	if err := recordShown(ctx, r, rel); err != nil {
+		return Outcome{}, err
+	}
 	return Outcome{Status: run.StatusStopped, Gate: n.ID}, r.Save()
 }
 
@@ -376,7 +380,11 @@ func approveRuling(r *run.Run, gateID string, dec schema.Decisions) error {
 		return fmt.Errorf("the plan does not fit the contract written again by the ruling (the stop's page lists why), "+
 			"and the plan is not written again: reject the stop with a reason (--reason), which runs %s again to fit the plan", rulingSteps(r))
 	}
-	if err := r.Log(gungnir.Event{Name: gungnir.EventGateApproved, Node: gateID, Gate: gateID, Note: noteOf(dec)}); err != nil {
+	seen, err := seenOf(r, dec)
+	if err != nil {
+		return err
+	}
+	if err := r.Log(gungnir.Event{Name: gungnir.EventGateApproved, Node: gateID, Gate: gateID, Note: noteOf(dec), Seen: seen}); err != nil {
 		return err
 	}
 	d.Approved = true
@@ -454,7 +462,7 @@ func disputeDecideText(r *run.Run, n schema.Node) string {
 		where = "at the scenarios gate"
 	}
 	return "The implementer answered that the binding contract is wrong, for the reason above. It may not change the contract, and no check or reviewer judged the attempt.\n\n" +
-		"    " + r.State.Command("run reject", n.ID) + " --reason \"...\" | --decisions <file>\n\n" +
+		"    " + r.State.Answer("run reject", n.ID) + " --reason \"...\" | --decisions <file>\n\n" +
 		mdsafe.Text("The reason is your ruling. It runs "+steps+" again, each with your ruling and the implementer's words above as its rejection, "+
 			"and the run stops "+where+" with the contract before and after. Approving there writes the contract into "+
 			"both leaves (the API leaf's contract and the web leaf's copy) and starts this task again from its start, with your ruling. "+
@@ -483,7 +491,7 @@ func rulingSection(r *run.Run) (string, error) {
 			"and not the plan, whose tasks name their "+names+". Readiness reads the plan against what the ruling wrote and finds:") + "\n\n" +
 			mdsafe.Text(d.Unready) + "\n\n" + mdsafe.Text("Approving is refused while the plan does not fit, in every mode. Reject this stop with a reason, "+
 			"which runs "+rulingSteps(r)+" again to fit the plan:") + "\n\n" +
-			"    " + s.Command("run reject", r.Nodes()[s.Position].ID) + " --reason \"...\" | --decisions <file>\n")
+			"    " + s.Answer("run reject", r.Nodes()[s.Position].ID) + " --reason \"...\" | --decisions <file>\n")
 	}
 	cn := contractNode(r)
 	now, err := loadOutput[schema.APIContract](r, cn)

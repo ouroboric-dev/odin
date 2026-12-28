@@ -376,8 +376,9 @@ var YggRun = (function () {
   // stopWords gives the words of an approval point, or its name when it has none.
   function stopWords(gate) { return Object.hasOwn(STOPS, gate) ? STOPS[gate] : gate; }
 
-  // sameStop is whether a and b, two times what api/run says of the wait, are one stop: the node, the approval point and the time.
-  function sameStop(a, b) { return !!a && !!b && a.node === b.node && a.gate === b.gate && a.since === b.since; }
+  // sameStop is whether a and b, two times what api/run says of the wait, are one stop: the node, the approval point, the time and
+  // the code, which an answer that leaves the run at its stop renews.
+  function sameStop(a, b) { return !!a && !!b && a.node === b.node && a.gate === b.gate && a.since === b.since && a.seen === b.seen; }
 
   // rejectable is whether the stop of doc takes a rejection, as the engine says (engine.Rejectable): the step is a gate, or a loop
   // that gave up. A stop between two parts takes none. Without the graph the rest is not known here, and the engine refuses what it must.
@@ -492,10 +493,10 @@ var YggRun = (function () {
   function canReject(reason) { return typeof reason === 'string' && reason.trim() !== ''; }
 
   // send gives the server the person's answer: POST api/approve?run=<id> or api/reject?run=<id>, as JSON,
-  // {gate, stop, since} or {gate, stop, since, reason}, where gate is the node that waits, stop the approval point there and since
-  // the time of that stop, as api/run gave it. It gives { sent, words }: sent when the server took it (202), else the words to show.
+  // {gate, stop, since, seen} or {gate, stop, since, seen, reason}, where gate is the node that waits, stop the approval point there,
+  // since the time of that stop and seen its code, as api/run gave them. It gives { sent, words }: sent when the server took it (202), else the words to show.
   async function send(fetchFn, id, verb, waiting, text) {
-    const body = { gate: waiting.node, stop: waiting.gate, since: waiting.since };
+    const body = { gate: waiting.node, stop: waiting.gate, since: waiting.since, seen: waiting.seen };
     if (verb === 'reject') {
       if (!canReject(text)) return { sent: false, words: 'A reason is required.' };
       body.reason = text.trim();

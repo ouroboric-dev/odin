@@ -154,7 +154,7 @@ func gateFile(t *testing.T, r *run.Run) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	return unseen(string(b))
 }
 
 // gateTime is the line of a gate file that says when it was written.
@@ -296,7 +296,7 @@ func TestAChangedRecipeIsListedAtTheGate(t *testing.T) {
 				t.Fatal(err)
 			}
 			advanceDone(t, r)
-			all := []string{served, exported, file, publishedUI(t, r), sectionOf(t, promptOf(t, r, "plan-1"), "ui-design")}
+			all := []string{unseen(served), unseen(exported), file, publishedUI(t, r), sectionOf(t, promptOf(t, r, "plan-1"), "ui-design")}
 			for i := range all {
 				all[i] = keys.ReplaceAllString(strings.ReplaceAll(all[i], id, "RUN"), "/KEY/")
 			}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,7 +29,8 @@ func (e *escalation) Error() string {
 // stopEscalation stops the run at the approval point escalation, as a gate node stops: a gate file with
 // the findings that are still open and what the operator can do, gate_pending, and the run saved as
 // stopped. The leaf stays at the last attempt's commit, so nothing is lost.
-func stopEscalation(r *run.Run, n schema.Node, e *escalation) (Outcome, error) {
+func stopEscalation(ctx context.Context, r *run.Run, n schema.Node, e *escalation) (Outcome, error) {
+	newStop(r, n, gungnir.GateEscalation)
 	s := r.State
 	rel := filepath.Join("gates", fmt.Sprintf("%s-%d.md", n.ID, e.out.Attempts))
 	var b strings.Builder
@@ -101,6 +103,9 @@ func stopEscalation(r *run.Run, n schema.Node, e *escalation) (Outcome, error) {
 		return Outcome{}, err
 	}
 	s.Status, s.Pending, s.PendingGate = run.StatusStopped, n.ID, gungnir.GateEscalation
+	if err := recordShown(ctx, r, rel); err != nil {
+		return Outcome{}, err
+	}
 	return Outcome{Status: run.StatusStopped, Gate: n.ID}, r.Save()
 }
 
@@ -172,8 +177,8 @@ const overruleText = "With --reason, add --overrule <finding id>[,<finding id>] 
 // neither is a check that could not run. esc is the loop's escalation record, which names a blocked reviewer, or the
 // check and its service.
 func decideText(s *run.State, n schema.Node, reason string, esc *run.Escalation) string {
-	reject := "    " + s.Command("run reject", n.ID) + " --reason \"...\" | --decisions <file>\n\n"
-	approve := "\n    " + s.Command("run approve", n.ID) + " [--note \"...\" | --decisions <file>]\n\n"
+	reject := "    " + s.Answer("run reject", n.ID) + " --reason \"...\" | --decisions <file>\n\n"
+	approve := "\n    " + s.Answer("run approve", n.ID) + " [--note \"...\" | --decisions <file>]\n\n"
 	again := fmt.Sprintf("The reason goes to the implementer's next attempt, as its rejection input, and to each reviewer of the loop, as the operator's ruling. "+
 		"The loop gets %d more attempts, with the findings above.\n", n.Attempts) + overruleText
 	// What an approval's note does (change given-up-tasks, §7.2): it is kept for the loop's sessions, which read it if

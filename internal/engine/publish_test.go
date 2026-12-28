@@ -238,14 +238,15 @@ func TestABlockedOutputStopsAtItsPublishForAPerson(t *testing.T) {
 					t.Errorf("a blocked output was scanned: %q", fake.ScanFiles)
 				}
 				gf, _ := os.ReadFile(filepath.Join(r.Dir, "gates", fmt.Sprintf("%s-%d.md", docs, attempt)))
+				wantRecorded(t, wantStopRecord(t, r), gungnir.SeenGateFile, fmt.Sprintf("gates/%s-%d.md", docs, attempt))
 				for _, want := range []string{"# Hard stop at node " + docs + " (external-input)", c.node + " is blocked: " + reason,
 					"Nothing was published.", "approving runs " + c.node + " again, with the note as its rejection",
 					"ygg run approve " + r.State.ID + " " + docs + ` [--note "..." | --decisions <file>]`} {
-					if !strings.Contains(string(gf), want) {
+					if !strings.Contains(unseen(string(gf)), want) {
 						t.Errorf("the gate file lacks %q:\n%s", want, gf)
 					}
 				}
-				if strings.Contains(string(gf), "\n## Brief") {
+				if strings.Contains(unseen(string(gf)), "\n## Brief") {
 					t.Errorf("the blocked reason starts a heading of the gate file:\n%s", gf)
 				}
 			}
@@ -375,7 +376,7 @@ func TestASecretInAnOutputRunsItsStageAgainAndNothingIsPublishedWhileItStands(t 
 	gf, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "design-docs-1.md"))
 	for _, want := range []string{"Nothing was published, and nothing is while a finding stands.", "Approving runs design again",
 		"as its rejection", "Odin keeps it, publishes it and scans it again", "The stages before design are kept."} {
-		if !strings.Contains(string(gf), want) {
+		if !strings.Contains(unseen(string(gf)), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gf)
 		}
 	}

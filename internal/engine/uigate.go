@@ -92,7 +92,11 @@ func OpenUIReview(project, id, gate string) (*UIReview, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &UIReview{Review: uireview.Review{Run: s.ID, Gate: gate, Round: s.Attempts[gate], UI: u, Input: in, Compared: compared,
+	seen := ""
+	if s.Stop != nil {
+		seen = s.Stop.Code
+	}
+	return &UIReview{Review: uireview.Review{Run: s.ID, Gate: gate, Seen: seen, Round: s.Attempts[gate], UI: u, Input: in, Compared: compared,
 		Measured: openFindings(s, s.Reviewing), Shells: openShells(s, s.Reviewing)}, dir: dir, design: s.Outputs[s.Reviewing].SHA256}, nil
 }
 

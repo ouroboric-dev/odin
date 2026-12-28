@@ -209,7 +209,7 @@ func TestTheTrackerEntryIsTheOperatorsProject(t *testing.T) {
 			before := runFiles(t, run.Dir(copied, id))
 			var out, errOut bytes.Buffer
 			c := &command{ctx: context.Background(), out: &out, err: &errOut, environ: func() []string { return []string{"PATH=" + os.Getenv("PATH")} }}
-			if code := c.runGroup([]string{"approve", id, pendingGate(t, copied, id)}); code != ExitRefused || !strings.Contains(errOut.String(), "MY_TOKEN") ||
+			if code := c.runGroup(withSeen([]string{"approve", id, pendingGate(t, copied, id)})); code != ExitRefused || !strings.Contains(errOut.String(), "MY_TOKEN") ||
 				strings.Contains(errOut.String(), "warning") {
 				t.Errorf("exit %d, want one refusal, that names MY_TOKEN:\n%s%s", code, out.String(), errOut.String())
 			}

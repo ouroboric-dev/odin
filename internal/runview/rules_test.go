@@ -538,6 +538,14 @@ func TestTheTimes(t *testing.T) {
 		if v.Waiting == nil || !v.Waiting.Since.Equal(at(6)) {
 			t.Errorf("waiting = %+v; want a wait since %s", v.Waiting, at(6))
 		}
+		if v.Waiting != nil && v.Waiting.Seen != "" {
+			t.Errorf("a stop with no record has the code %q", v.Waiting.Seen)
+		}
+		st.Stop = &run.StopRecord{Code: "0123abcd", At: at(6)}
+		v = made(t, g, st, "free", line(0, gungnir.EventRunStarted, "", 0), line(6, gungnir.EventGatePending, "g", 1))
+		if v.Waiting == nil || v.Waiting.Seen != "0123abcd" {
+			t.Errorf("waiting = %+v; want the code of the stop", v.Waiting)
+		}
 	})
 	t.Run("a paused run stops on", func(t *testing.T) {
 		st := stateOf(run.StatusPaused, 0)

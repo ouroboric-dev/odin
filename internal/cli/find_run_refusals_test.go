@@ -97,12 +97,14 @@ func TestEveryPrintedCommandNamesTheProject(t *testing.T) {
 			for _, a := range c.args {
 				args = append(args, strings.NewReplacer("ID", id, "GATE", gate, "EXPORT", file).Replace(a))
 			}
-			if err := os.RemoveAll(filepath.Join(run.Dir(dir, id), "gates")); err != nil { // what the start wrote
-				t.Fatal(err)
-			}
+			before := gateFiles(t, run.Dir(dir, id)) // what the start wrote; an answer is refused without the stop's file
 			t.Chdir(filepath.Dir(dir))
 			_, out, errOut := ygg(t, append(args, "--project", filepath.Base(dir))...)
-			text := out + errOut + gateFiles(t, run.Dir(dir, id))
+			written := gateFiles(t, run.Dir(dir, id))
+			if written == before {
+				written = ""
+			}
+			text := out + errOut + strings.Replace(written, before, "", 1)
 			all := printed(text, id)
 			for _, w := range c.want {
 				if !strings.Contains(strings.Join(all, "\n"), w) {

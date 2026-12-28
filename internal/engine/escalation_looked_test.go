@@ -159,10 +159,10 @@ func TestTheGateFileOfACheckWithNoServiceNamesTheReviewersThatDidNotLook(t *test
 		t.Fatalf("Advance() = %+v, %v; want a stop for a check with no service", out, err)
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-1.md"))
-	if want := "## Reviewers that have not looked at attempt 1\n\n- spec, which has looked at no attempt\n"; !strings.Contains(string(gate), want) {
+	if want := "## Reviewers that have not looked at attempt 1\n\n- spec, which has looked at no attempt\n"; !strings.Contains(unseen(string(gate)), want) {
 		t.Errorf("the gate file lacks %q:\n%s", want, gate)
 	}
-	if strings.Contains(string(gate), "After an approval") || strings.Contains(string(gate), "not looked at since") {
+	if strings.Contains(unseen(string(gate)), "After an approval") || strings.Contains(unseen(string(gate)), "not looked at since") {
 		t.Errorf("the gate file speaks of an approval, or of findings, and it has neither:\n%s", gate)
 	}
 }

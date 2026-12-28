@@ -57,7 +57,8 @@ func publishedOf(t *testing.T, design schema.UI) map[string]string {
 	project, id := r.Project, r.State.ID
 	out := map[string]string{"gate file": gateTime.ReplaceAllString(gateFile(t, r), "- Time: TIME")}
 	r.Close()
-	out["served page"], out["exported page"] = pagesOf(t, project, id)
+	served, exported := pagesOf(t, project, id)
+	out["served page"], out["exported page"] = unseen(served), unseen(exported)
 	r = openAgain(t, project, id)
 	r.Setup.Clock = fixedClock
 	if err := Approve(context.Background(), r, "ui-gate", schema.Decisions{}); err != nil {

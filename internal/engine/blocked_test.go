@@ -60,7 +60,7 @@ func stopsAtTaskTwo(t *testing.T, r *run.Run) {
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "p-t002-implement-3.md"))
 	for _, want := range []string{"Escalation at loop p-t002-implement (escalation)", "- Mode: unattended", "- Reason: attempts-exhausted",
 		"ygg run reject " + r.State.ID + " p-t002-implement --reason", "ygg run approve " + r.State.ID + " p-t002-implement ["} {
-		if !strings.Contains(string(gate), want) {
+		if !strings.Contains(unseen(string(gate)), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gate)
 		}
 	}
@@ -98,7 +98,7 @@ func TestAnUnattendedRunStopsAtALoopThatGaveUpWhenTheConfigSaysEscalationStop(t 
 		realms: []realmFiles{recipeRealm("midgard-react", "0.1.0", "web.txt", "Web implementer prompt."), recipeRealm("helheim-go", "0.2.0", "api.txt", "API implementer prompt.")},
 		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}})
 	stopsAtTaskTwo(t, r)
-	if gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "p-t002-implement-3.md")); !strings.Contains(string(gate), "- spec-1 (major, from spec) at web.txt:1") {
+	if gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "p-t002-implement-3.md")); !strings.Contains(unseen(string(gate)), "- spec-1 (major, from spec) at web.txt:1") {
 		t.Errorf("the gate file lacks the open finding:\n%s", gate)
 	}
 	if err := Approve(ctx, r, "p-t002-implement", Note(r, "p-t002-implement", "the finding is a matter of taste")); err != nil {

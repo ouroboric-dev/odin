@@ -455,7 +455,7 @@ func TestPageNamesOnlyTheNewCommands(t *testing.T) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	for _, want := range []string{"decisions.reason ? 'ygg run reject' : 'ygg run approve'", "is ygg run review still running? "} {
+	for _, want := range []string{"decisions.reason ? page.dataset.reject : page.dataset.approve", "is ygg run review still running? "} {
 		if !strings.Contains(string(js), want) || !strings.Contains(page, want) {
 			t.Errorf("the script lacks %q", want)
 		}

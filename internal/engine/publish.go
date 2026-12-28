@@ -3,6 +3,8 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,6 +92,15 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 			return &nodeFailure{fmt.Errorf("publishing %s: %w", d.path, err)}
 		}
 	}
+	var written []run.PublishedFile
+	for _, d := range docs {
+		sum := sha256.Sum256(d.data)
+		written = append(written, run.PublishedFile{Path: d.path, SHA256: hex.EncodeToString(sum[:])})
+	}
+	if r.State.Published == nil {
+		r.State.Published = map[string][]run.PublishedFile{}
+	}
+	r.State.Published[n.ID] = written
 	gone, err := removeDocuments(project, stale)
 	if err != nil {
 		return &nodeFailure{fmt.Errorf("publishing the scenarios under %s: %w", view, err)}

@@ -99,6 +99,9 @@ func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 		}
 	}
 	private := privateAtGate(ctx, r, n)
+	if action != gate.Auto && !(action == gate.Block && blocksTasks(r, n)) {
+		newStop(r, n, n.Gate)
+	}
 	file, err := writeGateFile(r, n, attempt, action, verdict, private.section(evidence))
 	if err != nil {
 		return false, err
@@ -122,6 +125,9 @@ func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 	s.Status, s.Pending, s.PendingGate = run.StatusStopped, n.ID, n.Gate
 	if n.Gate == gungnir.GateUI {
 		s.Reviewing = designOf(r, n)
+	}
+	if err := recordShown(ctx, r, file); err != nil {
+		return false, err
 	}
 	return true, r.Save()
 }
@@ -254,10 +260,10 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 		if specAfter(r) {
 			cite = ", and the spec must cite each."
 		}
-		approve := "    " + s.Command("run approve", n.ID) + " [--note \"...\" | --decisions <file>]\n"
+		approve := "    " + s.Answer("run approve", n.ID) + " [--note \"...\" | --decisions <file>]\n"
 		noNote := takesNoNote(r, n) && s.Dispute == nil
 		if noNote {
-			approve = "    " + s.Command("run approve", n.ID) + "\n"
+			approve = "    " + s.Answer("run approve", n.ID) + "\n"
 		}
 		if s.Dispute != nil && s.Dispute.Unready != "" {
 			approve = "" // a ruling the kept plan does not fit takes no approval (contractdispute.go)
@@ -266,17 +272,17 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 			fmt.Fprintf(&b, "\n## Decide\n\n%s    %s --reason \"...\" | --decisions <file>\n\n"+
 				"A note given with an approval is recorded in the ledger and read by no stage: nothing after this gate reads decisions. "+
 				"A rejection re-runs %s with the reason, which is how to change the work. It takes a decisions file instead (--decisions FILE, "+
-				"ygg.decisions/v1): the reason, and answers to the design's open questions by their ids.\n", approve, s.Command("run reject", n.ID), rerunsOf(r, n))
+				"ygg.decisions/v1): the reason, and answers to the design's open questions by their ids.\n", approve, s.Answer("run reject", n.ID), rerunsOf(r, n))
 		} else if noNote {
 			fmt.Fprintf(&b, "\n## Decide\n\n%s    %s --reason \"...\" | --decisions <file>\n\n"+
 				"Approving takes no note here: nothing after this gate reads decisions, so the work stands as it is. "+
 				"A rejection re-runs %s with the reason, which is how to change it. It takes a decisions file instead (--decisions FILE, "+
-				"ygg.decisions/v1): the reason, and answers to the design's open questions by their ids.\n", approve, s.Command("run reject", n.ID), rerunsOf(r, n))
+				"ygg.decisions/v1): the reason, and answers to the design's open questions by their ids.\n", approve, s.Answer("run reject", n.ID), rerunsOf(r, n))
 		} else {
 			fmt.Fprintf(&b, "\n## Decide\n\n%s    %s --reason \"...\" | --decisions <file>\n\n"+
 				"A rejection re-runs %s with the reason. Either takes a decisions file instead (--decisions FILE, ygg.decisions/v1): "+
 				"decisions under ids of your own, answers to the design's open questions by their ids, and for a rejection the reason. "+
-				"The decisions hold for every later stage%s\n", approve, s.Command("run reject", n.ID), rerunsOf(r, n), cite)
+				"The decisions hold for every later stage%s\n", approve, s.Answer("run reject", n.ID), rerunsOf(r, n), cite)
 		}
 		if i := indexOf(r.Nodes(), n.Reruns); i >= 0 && r.Nodes()[i].Kind == schema.KindLoop {
 			b.WriteString("\n" + overruleText)
@@ -379,7 +385,7 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 	n := r.Nodes()[s.Position]
 	if takesNoNote(r, n) && (len(d.Decisions) > 0 || len(d.Answers) > 0) {
 		return fmt.Errorf("gate %s: nothing after it reads decisions, so a note or decisions given with an approval change nothing, "+
-			"and %s stands as it is. To change it, reject with a reason: %s --reason \"...\"", n.ID, n.Reruns, s.Command("run reject", n.ID))
+			"and %s stands as it is. To change it, reject with a reason: %s --reason \"...\"", n.ID, n.Reruns, s.Answer("run reject", n.ID))
 	}
 	if rulingStop(r) {
 		return approveRuling(r, gateID, d) // a ruling's stop at its loop, in a graph with no scenarios gate
@@ -422,7 +428,11 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 	if err != nil {
 		return err
 	}
-	if err := r.Log(gungnir.Event{Name: gungnir.EventGateApproved, Node: gateID, Gate: gateID, Note: noteOf(d)}); err != nil {
+	seen, err := seenOf(r, d)
+	if err != nil {
+		return err
+	}
+	if err := r.Log(gungnir.Event{Name: gungnir.EventGateApproved, Node: gateID, Gate: gateID, Note: noteOf(d), Seen: seen}); err != nil {
 		return err
 	}
 	switch {
@@ -587,7 +597,11 @@ func RejectOverruling(ctx context.Context, r *run.Run, gateID string, d schema.D
 	if err != nil {
 		return err
 	}
-	if err := r.Log(gungnir.Event{Name: gungnir.EventGateRejected, Node: gateID, Gate: gateID, Note: noteOf(d)}); err != nil {
+	seen, err := seenOf(r, d, overrule)
+	if err != nil {
+		return err
+	}
+	if err := r.Log(gungnir.Event{Name: gungnir.EventGateRejected, Node: gateID, Gate: gateID, Note: noteOf(d), Seen: seen}); err != nil {
 		return err
 	}
 	if loop != nil {
@@ -747,7 +761,8 @@ func journalCap(err error) bool {
 
 // stopHard stops the run at node n for the hard approval point h, as a gate node stops: a gate file,
 // gate_pending, and the run saved as stopped.
-func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
+func stopHard(ctx context.Context, r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
+	newStop(r, n, h.gate)
 	s := r.State
 	attempt := s.Attempts[n.ID]
 	rel := filepath.Join("gates", fmt.Sprintf("%s-%d.md", n.ID, attempt))
@@ -762,7 +777,7 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 	}
 	fmt.Fprintf(&b, "- Run: %s\n- Mode: %s\n- Time: %s\n\n## Why\n\n%s\n\n", s.ID, s.Mode,
 		time.Now().UTC().Format(time.RFC3339), why)
-	fmt.Fprintf(&b, "## Decide\n\n    %s [--note \"...\" | --decisions <file>]\n\n", s.Command("run approve", n.ID))
+	fmt.Fprintf(&b, "## Decide\n\n    %s [--note \"...\" | --decisions <file>]\n\n", s.Answer("run approve", n.ID))
 	switch {
 	case n.Kind == schema.KindPublish && h.gate == gungnir.GateRealSecrets:
 		fmt.Fprintf(&b, "Nothing was published, and nothing is while a finding stands. What the scan found is in the output of %s. "+
@@ -859,6 +874,9 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 		return Outcome{}, err
 	}
 	s.Status, s.Pending, s.PendingGate = run.StatusStopped, n.ID, h.gate
+	if err := recordShown(ctx, r, rel); err != nil {
+		return Outcome{}, err
+	}
 	return Outcome{Status: run.StatusStopped, Gate: n.ID}, r.Save()
 }
 

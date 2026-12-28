@@ -259,7 +259,7 @@ func credentialCommand(t *testing.T, args ...string) (int, string) {
 	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &out, err: &out,
 		environ: func() []string { return []string{"PATH=/usr/bin:/bin"} }}
 	defer c.closeCredentials()
-	code := c.runGroup(args)
+	code := c.runGroup(withSeen(args))
 	return code, out.String()
 }
 
@@ -434,7 +434,7 @@ func commandStartedWith(t *testing.T, environ []string, args ...string) (int, st
 	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &out, err: &out,
 		environ: func() []string { return append([]string{"PATH=/usr/bin:/bin"}, environ...) }}
 	defer c.closeCredentials()
-	code := c.runGroup(args)
+	code := c.runGroup(withSeen(args))
 	return code, out.String()
 }
 

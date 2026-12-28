@@ -65,7 +65,7 @@ func runItem(t *testing.T, args ...string) (code int, out, errOut string) {
 		environ: func() []string {
 			return []string{"PATH=" + os.Getenv("PATH"), "MY_TOKEN=fake-token-123", "OTHER_SECRET=x"}
 		}}
-	code = c.runGroup(args)
+	code = c.runGroup(withSeen(args))
 	return code, o.String(), e.String()
 }
 

@@ -59,7 +59,7 @@ func TestTheSpecGateOpensByItselfWhenTheSpecDoesNotDeviateFromTheDesign(t *testi
 		}
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "spec-gate-1.md"))
-	if !strings.Contains(string(gate), "## Design conformance") || !strings.Contains(string(gate), "The spec does not deviate from the design.") {
+	if !strings.Contains(unseen(string(gate)), "## Design conformance") || !strings.Contains(unseen(string(gate)), "The spec does not deviate from the design.") {
 		t.Errorf("the gate file lacks the verdict:\n%s", gate)
 	}
 	if _, err := os.Stat(filepath.Join(r.Project, publishedSpec)); err != nil {
@@ -78,7 +78,7 @@ func TestADeviationStopsTheSpecGateInEveryModeWithTheAmendment(t *testing.T) {
 		}
 		gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "spec-gate-1.md"))
 		for _, want := range []string{"The spec deviates from the design.", "add it or drop it from the spec.", "stopped for a decision"} {
-			if !strings.Contains(string(gate), want) {
+			if !strings.Contains(unseen(string(gate)), want) {
 				t.Errorf("%s: the gate file lacks %q:\n%s", mode, want, gate)
 			}
 		}
@@ -157,7 +157,7 @@ func TestStepByStepModeStopsAtTheSpecGateEvenWithoutADeviation(t *testing.T) {
 		t.Fatalf("Advance() = %+v, %v", out, err)
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "spec-gate-1.md"))
-	if !strings.Contains(string(gate), "The spec does not deviate from the design.") {
+	if !strings.Contains(unseen(string(gate)), "The spec does not deviate from the design.") {
 		t.Errorf("the gate file lacks the verdict:\n%s", gate)
 	}
 }
@@ -174,7 +174,7 @@ func TestABlockedVerdictStopsTheSpecGateWithItsReason(t *testing.T) {
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "spec-gate-1.md"))
 	for _, want := range []string{"could not check the spec", "the spec has no data model section"} {
-		if !strings.Contains(string(gate), want) {
+		if !strings.Contains(unseen(string(gate)), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gate)
 		}
 	}

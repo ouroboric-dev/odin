@@ -85,8 +85,11 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 		if lerr == nil && !reflect.DeepEqual(was, is) {
 			var waits []Wait
 			if waits, lerr = waitsFor(ctx, r, nodes); lerr == nil && len(waits) > 0 {
-				if _, lerr = writePartFile(r, nodes, waits); lerr == nil {
-					lerr = r.Save()
+				var file string
+				if file, lerr = writePartFile(r, nodes, waits); lerr == nil {
+					if lerr = recordShown(ctx, r, file); lerr == nil {
+						lerr = r.Save()
+					}
 				}
 			}
 		}
@@ -110,7 +113,7 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 		says := slices.Contains(a.Live, repository)
 		if st.wait != nil {
 			if isNamed || says {
-				return nil, nil, fmt.Errorf("the answer on %q is refused, and nothing of your answer was recorded: %s", repository, st.wait.Do)
+				return nil, nil, fmt.Errorf("the answer on %q is refused, and nothing of your answer was recorded: %s", repository, r.State.WithCode(st.wait.Do))
 			}
 			continue
 		}
@@ -186,7 +189,7 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 			}
 			text := ""
 			for _, w := range waits {
-				text += "\n- " + w.Line()
+				text += "\n- " + r.State.WithCode(w.Line())
 			}
 			return nil, nil, fmt.Errorf("--live is refused for %q, and nothing of your answer was recorded: it can be live only after its merge, which is not known yet%s", repository, text)
 		}
@@ -195,6 +198,12 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 		}
 	}
 
+	// Every line that this answer writes holds what it was bound to (change a-run-that-waits, R3): the stop as it was
+	// shown, before this answer gives it a new code.
+	seen, err := seenOf(r, d, a.Live, a.Part, a.Merged)
+	if err != nil {
+		return nil, nil, err
+	}
 	recording = true
 	record := func(repository, commit string) {
 		p := &s.Parts[slices.IndexFunc(s.Parts, func(p run.PartRecord) bool { return p.Repository == repository })]
@@ -209,7 +218,7 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 		record(repository, "")
 	}
 	for _, m := range merges {
-		if err := r.Log(gungnir.Event{Name: gungnir.EventPartMerged, Repository: m.repository, Commit: m.commit, Login: m.login}); err != nil {
+		if err := r.Log(gungnir.Event{Name: gungnir.EventPartMerged, Repository: m.repository, Commit: m.commit, Login: m.login, Seen: seen}); err != nil {
 			return nil, nil, err
 		}
 		record(m.repository, m.commit)
@@ -218,7 +227,7 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 		}
 	}
 	for _, w := range words {
-		if err := r.Log(gungnir.Event{Name: gungnir.EventPartLive, Repository: w.Repository, Login: a.Login,
+		if err := r.Log(gungnir.Event{Name: gungnir.EventPartLive, Repository: w.Repository, Login: a.Login, Seen: seen,
 			Note: fmt.Sprintf("for the part %q: %s", part.Repository, quoted([]string{metrics.Clean(w.Asked)}))}); err != nil {
 			return nil, nil, err
 		}
@@ -248,13 +257,23 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 				return nil, nil, err
 			}
 		}
-		if _, err := writePartFile(r, nodes, waits); err != nil {
+		// An answer that leaves the run at the stop gives the stop a new code, in the same Save as what it changes.
+		if s.Stop != nil {
+			s.Reissue(s.Pending, s.PendingGate)
+		}
+		file, err := writePartFile(r, nodes, waits)
+		if err != nil {
 			return nil, nil, err
+		}
+		if s.Stop != nil {
+			if err := recordShown(ctx, r, file); err != nil {
+				return nil, nil, err
+			}
 		}
 		reached("the gate file")
 		return taken, warnings, r.Save()
 	}
-	if err := r.Log(gungnir.Event{Name: gungnir.EventGateApproved, Node: s.Pending, Gate: string(gungnir.GatePartDone), Note: noteOf(d), Login: a.Login}); err != nil {
+	if err := r.Log(gungnir.Event{Name: gungnir.EventGateApproved, Node: s.Pending, Gate: string(gungnir.GatePartDone), Note: noteOf(d), Login: a.Login, Seen: seen}); err != nil {
 		return nil, nil, err
 	}
 	reached("gate_approved")

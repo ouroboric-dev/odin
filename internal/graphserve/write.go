@@ -79,11 +79,13 @@ const maxAnswerBody = 64 << 10
 
 // answerBody is the body of both routes: Gate is the node that waits, and Stop the approval point there that the page showed, since a
 // stop and a loop of one node have the same name. Since is the time of that stop as the page has it (waiting.since), since a node
-// can stop again for the same thing. Note is the approver's, Reason the rejecter's.
+// can stop again for the same thing. Seen is the code of that stop (waiting.seen), which the command takes as --seen. Note is the
+// approver's, Reason the rejecter's.
 type answerBody struct {
 	Gate   string    `json:"gate"`
 	Stop   string    `json:"stop"`
 	Since  time.Time `json:"since"`
+	Seen   string    `json:"seen"`
 	Note   string    `json:"note"`
 	Reason string    `json:"reason"`
 }
@@ -104,7 +106,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxAnswerBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&b); err != nil {
-		fail(w, http.StatusBadRequest, fmt.Errorf("the body is {gate, stop, since, note} or {gate, stop, since, reason}: %w", err))
+		fail(w, http.StatusBadRequest, fmt.Errorf("the body is {gate, stop, since, seen, note} or {gate, stop, since, seen, reason}: %w", err))
 		return
 	}
 	if b.Gate == "" {
@@ -158,6 +160,14 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		anotherStop(w, fmt.Errorf("the answer is not to the stop that run %s waits at now, at %s for %s. Load the page again", id, st.Pending, st.PendingGate))
 		return
 	}
+	if st.Stop == nil {
+		fail(w, http.StatusConflict, fmt.Errorf("run %s was stopped by an older ygg, which kept no record of what it showed, so it takes no answer yet. This records it: %s", id, run.Command(project, "run resume", id)))
+		return
+	}
+	if b.Seen != st.Stop.Code {
+		anotherStop(w, fmt.Errorf("the answer is not to the stop that run %s waits at now, at %s for %s. Load the page again", id, st.Pending, st.PendingGate))
+		return
+	}
 	if !s.reserve(dir) {
 		fail(w, http.StatusConflict, fmt.Errorf("run %s is being answered", id))
 		return
@@ -165,7 +175,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	held, known := run.Locked(dir)
 	if !known { // the command takes the run's lock itself, and so finds out
 		s.release(dir)
-		cmd, unsent := run.Command(project, "run "+verb, id, st.WaitsAt()), ""
+		cmd, unsent := run.Command(project, "run "+verb, id, st.WaitsAt(), "--seen", b.Seen), ""
 		if text != "" {
 			cmd += " --" + field + ` "..."`
 			unsent = " Your " + field + " was not sent: put it in place of the dots."
@@ -188,7 +198,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 			return
 		}
 	}
-	args := []string{"run", verb, id, st.WaitsAt(), "--project", project, "--expect-stop", b.Stop + "@" + since.Format(time.RFC3339Nano)}
+	args := []string{"run", verb, id, st.WaitsAt(), "--project", project, "--seen", b.Seen}
 	if text != "" {
 		args = append(args, "--"+field, text)
 	}

@@ -642,6 +642,9 @@ func (b *builder) waiting() *schema.RunViewWaiting {
 	}
 	p := b.m.Place(st.Pending)
 	w := &schema.RunViewWaiting{Node: metrics.Clean(st.Pending), Box: p.Box(), Task: p.Task, Gate: string(st.PendingGate)}
+	if st.Stop != nil {
+		w.Seen = st.Stop.Code
+	}
 	e, found := lastPending(b.events, st.Pending)
 	w.Since, w.File = e.Time, e.GateFile
 	switch {

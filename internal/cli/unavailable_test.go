@@ -69,7 +69,7 @@ func TestApprovingALoopWhoseCheckDidNotRunIsRefusedAtTheCommandLine(t *testing.T
 	}
 	// The run stays stopped, with exit 3, and the stop offers a rejection only.
 	code, text, errOut = ygg(t, "run", "resume", id, "--project", dir)
-	if code != ExitStopped || !strings.Contains(text, "stopped at approval point build, which takes no approval") || !strings.Contains(text, "ygg run reject "+id+" build --project "+shell.Line(dir)+" --reason") || strings.Contains(text, "ygg run approve") {
+	if code != ExitStopped || !strings.Contains(text, "stopped at approval point build, which takes no approval") || !strings.Contains(text, "ygg run reject "+id+" build --seen "+codeIn(t, text)+" --project "+shell.Line(dir)+" --reason") || strings.Contains(text, "ygg run approve") {
 		t.Errorf("resume: exit %d:\n%s%s\nwant exit 3 and a stop that offers a rejection only", code, text, errOut)
 	}
 }

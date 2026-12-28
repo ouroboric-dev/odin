@@ -151,11 +151,15 @@ type State struct {
 	// shells of the node's outline, each drawn alone, which the UI gate shows once (change ui-design-quality). A run
 	// record written before it has none, and loads as it is.
 	MeasuredShells map[string]OpenFindings `json:"measured_shells,omitempty"`
-	Ledger         ledger.Anchor           `json:"ledger"`
-	Error          string                  `json:"error,omitempty"`
-	Exec           *ExecProcess            `json:"exec,omitempty"` // the exec node running now, if any
-	Created        time.Time               `json:"created"`
-	Updated        time.Time               `json:"updated"`
+	// Stop is the record of the stop that the run waits at, and Published, by publish node id, the files that the node
+	// wrote (change a-run-that-waits).
+	Stop      *StopRecord                `json:"stop,omitempty"`
+	Published map[string][]PublishedFile `json:"published,omitempty"`
+	Ledger    ledger.Anchor              `json:"ledger"`
+	Error     string                     `json:"error,omitempty"`
+	Exec      *ExecProcess               `json:"exec,omitempty"` // the exec node running now, if any
+	Created   time.Time                  `json:"created"`
+	Updated   time.Time                  `json:"updated"`
 	// ProcessSHA256 and Fingerprint belong to a library run (spec §3.9): the sha256 of its process pack's process.json,
 	// which a resume refuses to differ, and its process's fingerprint (spec §3.8). A run of a graph pack has neither.
 	ProcessSHA256 string `json:"process_sha256,omitempty"`
