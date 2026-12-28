@@ -896,6 +896,26 @@ func TestATakeoverHoldsTheMailbox(t *testing.T) {
 	}
 }
 
+// Where it can't be told whether a process waits, a sender does not say that none does.
+func TestASenderThatCannotTell(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	f := newFake(t)
+	if err := os.Chmod(f.dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Chmod(f.dir, 0o700); err != nil {
+			t.Error(err)
+		}
+	}()
+	if s := send(f.dir, Answer{Verb: "approve"}); s.err == nil || errors.Is(s.err, ErrNoWaiter) {
+		t.Errorf("Send() = %v", s.err)
+	}
+}
+
 // What cannot be written, as on a full disk, ends no wait. A folder that takes no new file stands in for it.
 func TestWhatCannotBeWritten(t *testing.T) {
 	t.Parallel()

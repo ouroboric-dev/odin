@@ -1568,8 +1568,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 
 ## A run that waits
 
-How an answer will reach a process that stays at a run's stop (change a-run-that-waits, part B). No command starts such
-a process yet. `internal/waiter` holds the loop and the mailbox.
+How an answer reaches a process that stays at a run's stop (change a-run-that-waits, part B). `internal/waiter` holds the
+loop and the mailbox, and `internal/cli/waiting.go` what a command does with them. No command starts such a process yet:
+no flag and no terminal sets one, so no user can reach what follows.
 
 - **One waiting process for a run.** It holds `waiter.lock` in the run's folder, and writes until when it waits into
   `waiter.json`, which counts only while the lock is held. The time is over by the wall clock,
@@ -1597,6 +1598,21 @@ a process yet. `internal/waiter` holds the loop and the mailbox.
 - **The mailbox is no proof** of who answers: any program of the user can write it.
 - **Credentials.** `Holder.Seal` and `Holder.Settle` leave no credential's command running or able to start, and
   `Holder.CanGive` says whether a config can be served without one.
+- **Staying.** A command stays after it left the run at a stop: it returned, so the run is closed and no lock of the run
+  or the project is held. It seals its holder, and keeps of the run only its id, its place, the roles its graph uses,
+  whose tracker's token it needs and the time. It waits `wait` of the config that the run used last, 12 hours when the
+  config says nothing.
+- **Each answer** runs as a command of its own with the same holder and no config learned, so every config is read anew.
+  It reads the config that the answer goes on with once, asks `CanGive` about those bytes, and every later read gets
+  them or is refused. When the holder cannot give what the config needs, or the sender is another build (the SHA-256 of
+  `/proc/self/exe`; a file that cannot be read counts as another), it gives the run back. A refused answer changes the
+  run no more than a refused command does, and the process goes on waiting.
+- **Taking a run over** is one path, for a sender that the run was given back to, for `resume` and for `retry`: get the
+  run's credentials with no lock held, take the mailbox, check that the run stands where it did, end the process. A
+  command that cannot get them says so, and the process goes on waiting. It waits a few seconds for an answer that is
+  being worked on before it is refused. A sender whose answer is still pending after a few seconds says, once, why
+  that can be, and that Ctrl-C takes it back. The command that took over answers for the
+  wait from then on, and stays also when it then refuses what it was asked for.
 
 ## Gateway
 

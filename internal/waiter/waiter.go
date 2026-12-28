@@ -118,6 +118,15 @@ type Waiter struct {
 	up         func() time.Time // tests only: in place of time.Now, for the time that passed
 }
 
+// errCannotTell is what a sender and a takeover say when it can't be told whether a process waits.
+var errCannotTell = errors.New("whether a process waits for this run can't be told")
+
+// Working says whether the process that waits for the run in dir works on an answer now.
+func Working(dir string) bool {
+	held, _ := lock.HeldOrUnknown(filepath.Join(dir, workLock))
+	return held
+}
+
 // Held says whether a process waits for the run in dir, and whether that can be told.
 func Held(dir string) (held, known bool) { return lock.HeldOrUnknown(filepath.Join(dir, lockFile)) }
 
@@ -457,9 +466,16 @@ func locked(ctx context.Context, path string, poll time.Duration, take func(stri
 	}
 }
 
+// Notice has Send say, once, that its answer is still pending after After: working is whether the process works on another
+// answer then.
+type Notice struct {
+	After time.Duration
+	Say   func(working bool)
+}
+
 // Send hands a to the process that waits for the run in dir, copies what the answer prints to out and errw as it comes,
 // and returns how it ended. It never sends again by itself.
-func Send(ctx context.Context, dir string, a Answer, out, errw io.Writer, poll time.Duration) (Reply, error) {
+func Send(ctx context.Context, dir string, a Answer, out, errw io.Writer, poll time.Duration, notices ...Notice) (Reply, error) {
 	id := make([]byte, 8)
 	if _, err := rand.Read(id); err != nil {
 		return Reply{}, err
@@ -482,9 +498,16 @@ func Send(ctx context.Context, dir string, a Answer, out, errw io.Writer, poll t
 		_ = os.Remove(result)
 		return reply, err
 	}
+	posted := time.Now()
 	for {
 		for _, t := range printed {
 			t.copy()
+		}
+		if len(notices) > 0 && time.Since(posted) >= notices[0].After {
+			if pending, ok := read(at(answerFile)); ok && pending.ID == a.ID {
+				notices[0].Say(Working(dir))
+				notices = nil
+			}
 		}
 		if reply, ok := resultIn(result); ok {
 			return finish(reply, nil)
@@ -540,7 +563,10 @@ func post(ctx context.Context, dir string, a Answer, poll time.Duration) error {
 		return fmt.Errorf("the answer is %d bytes, and the process that waits takes %d at most", len(data), MaxAnswer)
 	}
 	// Nothing is made for a run that nobody waits for, or that is gone.
-	if held, _ := Held(dir); !held || removed(dir) {
+	switch held, known := Held(dir); {
+	case !known:
+		return errCannotTell
+	case !held || removed(dir):
 		return ErrNoWaiter
 	}
 	unlock, err := locked(ctx, filepath.Join(dir, mailboxLock), poll, lock.TakeThere)
@@ -551,7 +577,10 @@ func post(ctx context.Context, dir string, a Answer, poll time.Duration) error {
 		return err
 	}
 	defer unlock()
-	if held, known := Held(dir); !held || !known { // it ended meanwhile: it ends with this lock held
+	switch held, known := Held(dir); { // it ends with this lock held, so it may have ended meanwhile
+	case !known:
+		return errCannotTell
+	case !held:
 		return ErrNoWaiter
 	}
 	path := filepath.Join(dir, answerFile)
@@ -641,7 +670,7 @@ func Takeover(ctx context.Context, dir string, check func() error, poll time.Dur
 	defer unlock()
 	held, known := Held(dir)
 	if !known {
-		return errors.New("whether a process waits for this run can't be told")
+		return errCannotTell
 	}
 	if held {
 		if working, known := lock.HeldOrUnknown(filepath.Join(dir, workLock)); working || !known {

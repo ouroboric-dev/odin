@@ -369,12 +369,9 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 		if err != nil {
 			return err
 		}
-		key := backlog.MatchKey(ctx, project)
-		if i := slices.IndexFunc(s.Config.Trackers, func(t schema.FactoryTracker) bool { return t.Project == key }); i >= 0 {
-			trackers = s.Config.Trackers[i : i+1]
-		}
+		trackers = TrackerOf(s.Config, backlog.MatchKey(ctx, project))
 	}
-	roles := slices.Sorted(maps.Keys(s.Agents))
+	roles := s.Roles()
 	if err := s.credentials.NeedVariables(ctx, s.Config, roles, trackers...); err != nil {
 		return refusalBeforeSessions{err}
 	}
@@ -388,6 +385,47 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 		return refusalBeforeSessions{err}
 	}
 	return nil
+}
+
+// Roles are the roles that the graph of the run uses, sorted.
+func (s *Setup) Roles() []string { return slices.Sorted(maps.Keys(s.Agents)) }
+
+// TrackerOf is the tracker entry of f whose token a run of the project with key needs: the first that matches, as
+// backlog.Resolve takes it.
+func TrackerOf(f *schema.Factory, key string) []schema.FactoryTracker {
+	if i := slices.IndexFunc(f.Trackers, func(t schema.FactoryTracker) bool { return t.Project == key }); i >= 0 {
+		return f.Trackers[i : i+1]
+	}
+	return nil
+}
+
+// ReadyCredentials asks for the credentials of run id as Open would, or as OpenForRetry when goesOn, and writes
+// nothing: for a command that takes a run over from the process that waits for it, which it ends only once it has them.
+// Every refusal is returned. The setup is nil for a run that Open refuses as it stands.
+func ReadyCredentials(ctx context.Context, project, id string, goesOn bool, opts ...OpenOption) (*Setup, error) {
+	var opened openOptions
+	for _, opt := range opts {
+		opt(&opened)
+	}
+	project, err := filepath.Abs(project)
+	if err != nil {
+		return nil, err
+	}
+	s, err := LoadState(Dir(project, id))
+	if err != nil {
+		return nil, err
+	}
+	if s.Outputs == nil || s.Status == StatusDone && !goesOn {
+		return nil, nil // Open refuses it, and it asks for nothing
+	}
+	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, Hooks{}, opened, false)
+	if err != nil {
+		return nil, err
+	}
+	if setup.ownsHolder {
+		setup.credentials.Close()
+	}
+	return setup, nil
 }
 
 // refusalBeforeSessions is the refusal of Prepare's checks of the gateway and of the credentials, which
