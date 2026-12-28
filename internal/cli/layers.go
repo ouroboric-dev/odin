@@ -112,7 +112,7 @@ func (c *command) layersShow(args []string) int {
 	c.showChain(r.Chain)
 	c.showRules(r.Rules)
 	c.showData(r.Data)
-	c.showExceptions(r.Chain, o.Now)
+	c.showExceptions(r, o.Now)
 
 	problems := 0
 	for _, p := range r.Problems {
@@ -177,12 +177,12 @@ func (c *command) showData(data layers.Merged) {
 	c.noneOf(len(data))
 }
 
-func (c *command) showExceptions(chain []layers.Level, now time.Time) {
+func (c *command) showExceptions(r *layers.Result, now time.Time) {
 	fmt.Fprint(c.out, "\nexceptions in force\n")
-	in := exceptionsInForce(chain, now)
+	in := exceptionsInForce(r, now)
 	for _, e := range in {
-		shell.Tell(c.out, "  %s  %s  (%s)  last day %s", layerText(e.id), layerText(e.rule), layerName(e.layer), e.last)
-		if chain[len(chain)-1].Addr == (schema.Address{}) { // nobody can say whether the scope covers it
+		shell.Tell(c.out, "  %s  %s  (%s)  last day %s", layerText(e.id), e.rule, layerName(e.layer), e.last)
+		if r.Chain[len(r.Chain)-1].Addr == (schema.Address{}) { // nobody can say whether the scope covers it
 			names := make([]string, len(e.scope))
 			for n, name := range e.scope {
 				names[n] = layerName(name)
@@ -272,13 +272,14 @@ func layerDayOf(s string) (string, bool) {
 var plainKey = regexp.MustCompile(`^[A-Za-z0-9_/-]+$`)
 
 // layerText is a text of a layer on one line. It stands in quotes, as in JSON, when it could be read as another value. A
-// character that does not print is escaped; a text that holds a backslash is in quotes, so that no text looks like an escape.
+// character that does not print is escaped. A text that holds a backslash is in quotes, so that no text looks like an escape, and so
+// is one that holds two spaces in a row, which stand before the name of a layer.
 func layerText(s string) string {
 	_, day := layerDayOf(s)
 	_, notFloat := strconv.ParseFloat(s, 64)
 	_, notInt := strconv.ParseInt(s, 0, 64)
 	word := slices.Contains([]string{"", "~", "true", "false", "null"}, strings.ToLower(s))
-	if word || day || !isSyntax(notFloat) || !isSyntax(notInt) || strings.ContainsAny(s[:1], `"[{`) || strings.Contains(s, `\`) || strings.TrimSpace(s) != s {
+	if word || day || !isSyntax(notFloat) || !isSyntax(notInt) || strings.ContainsAny(s[:1], `"[{`) || strings.Contains(s, `\`) || strings.Contains(s, "  ") || strings.TrimSpace(s) != s {
 		return inQuotes(s)
 	}
 	return escaped(s, "")
@@ -322,24 +323,26 @@ type exceptionInForce struct {
 }
 
 // exceptionsInForce are the exceptions of the chain that cover its last repository on the day of now, in UTC. They are all those of
-// that day when its address is not known. The check reports a record that is not in the form of one, and it is left out here.
-func exceptionsInForce(chain []layers.Level, now time.Time) []exceptionInForce {
+// that day when its address is not known. A layer makes exceptions from its own rules alone, for repositories below it, and each says
+// what it is, why, and who approved it. The check reports a record that is none of this, and it is left out here.
+func exceptionsInForce(r *layers.Result, now time.Time) []exceptionInForce {
 	const path = "standards/urd/exceptions.yaml"
 	today := now.UTC().Format(time.DateOnly)
-	checked := chain[len(chain)-1].Addr
+	last := len(r.Chain) - 1
+	checked := r.Chain[last].Addr
 	var in []exceptionInForce
-	for _, l := range chain {
+	for n, l := range r.Chain {
 		data, err := schema.DecodeStrictYAML(path, l.Files[path])
 		if err != nil {
 			continue
 		}
 		records, _ := data.([]any)
-		for _, r := range records {
-			fields, _ := r.(map[string]any)
+		for _, record := range records {
+			fields, _ := record.(map[string]any)
 			text := func(field string) string { s, _ := fields[field].(string); return s }
-			first, isDay := layerDayOf(text("date"))
-			last, isLast := layerDayOf(text("expires"))
-			e := exceptionInForce{id: text("id"), rule: text("rule"), layer: l.Name, last: last}
+			start, isDay := layerDayOf(text("date"))
+			end, isEnd := layerDayOf(text("expires"))
+			e := exceptionInForce{id: text("id"), rule: text("rule"), layer: l.Name, last: end}
 			scope, _ := fields["scope"].([]any)
 			for _, s := range scope {
 				if name, ok := s.(string); ok {
@@ -347,13 +350,22 @@ func exceptionsInForce(chain []layers.Level, now time.Time) []exceptionInForce {
 				}
 			}
 			all := slices.Equal(e.scope, []string{"*"})
+			own := slices.ContainsFunc(r.Rules, func(rule layers.Rule) bool { return rule.ID == e.rule && rule.Level == l.Name })
 			switch {
-			case e.id == "" || e.rule == "" || !isDay || !isLast || len(e.scope) == 0 || len(e.scope) != len(scope) || !all && slices.Contains(e.scope, "*"):
-			case first > today || last < today: // days in this form stand in the order of their text
-			case all || checked == (schema.Address{}) || slices.Contains(e.scope, checked.Name()):
+			case !own || e.id == "" || !saysSomething(text("what")) || !saysSomething(text("why")) || !saysSomething(text("approved_by")):
+			case len(e.scope) == 0 || len(e.scope) != len(scope) || !all && slices.Contains(e.scope, "*"):
+			case !isDay || !isEnd || start > today || end < today: // days in this form stand in the order of their text
+			case all || checked == (schema.Address{}) || n < last && slices.Contains(e.scope, checked.Name()):
 				in = append(in, e)
 			}
 		}
 	}
 	return in
+}
+
+// saysSomething reports whether a reader sees a character of the text: no space, and none that takes no room of its own.
+func saysSomething(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsPrint(r) && r != ' ' && !unicode.In(r, unicode.Mn, unicode.Other_Default_Ignorable_Code_Point)
+	})
 }

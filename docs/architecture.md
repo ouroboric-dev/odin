@@ -1970,18 +1970,22 @@ folder. The rules of the check, and what it reads, are in Gungnir's `docs/archit
   3. The merged data files, with the layer that set each value and each entry of a list.
   4. The exceptions in force, with ID, rule, layer and last day: those of the chain whose `date` is today or earlier, in UTC, that have not
      expired, and whose scope covers the repository. When the address of the repository is not known, the scope does not count, and it is shown.
+     A layer makes exceptions from its own rules alone, for the repositories below it or for `*`. So a record for the rule of another layer is
+     left out, and so is one that does not say what it is, why, or who approved it.
 - `show` does not judge. Its exit code is 0 when the check would find a problem, and its last line then says how many and names
-  `ygg layers check`. When a layer cannot be read it prints the reason on standard error and nothing on standard output, with exit code 2.
+  `ygg layers check`. When the scope of an exception could not be checked, since a repository below its layer could not be read, the last line
+  says that not all could be checked, and the exit code stays 0. When a layer of the chain cannot be read it prints the reason on standard
+  error and nothing on standard output, with exit code 2.
 - `show` prints two values that differ for the check in two ways. A text that could be read as another value stands in quotes, as in JSON:
   one that looks like a number, a day, `true`, `false` or `null`, one that starts with a quote, `[` or `{`, an empty one, one with a space at
-  an end, and one that holds a backslash. A day that was written without quotes is printed as the day, `2026-12-25`, and has none, also
-  inside an entry that is a list or a mapping, which is printed as JSON. A key with another character than a letter, a digit, `_`, `/` or `-`
-  stands in quotes too, so that `a.b` is always a key in a mapping.
+  an end or two in a row, as before the name of a layer, and one that holds a backslash. A day that was written without quotes
+  is printed as the day, `2026-12-25`, and has none, also inside an entry that is a list or a mapping, which is printed as JSON. A key with
+  another character than a letter, a digit, `_`, `/` or `-` stands in quotes too, so that `a.b` is always a key in a mapping.
 - A character that does not print, such as one that controls a terminal or turns the direction of the text, is printed as `\u....`.
 - Neither command reads a `factory.yaml` or `YGG_HOME`, and neither changes a file of the repository. Git reads the layers with the operator's
   own settings, without the three fixed credential variables. A variable that a tracker's `token_env` names, and that is set in the shell,
   reaches git in this one fetch, since no config says its name ([Credentials](#credentials)).
-- A signal that ends `ygg` ends its git too and removes the temporary folders first, with exit code 2.
+- Ctrl-C, SIGTERM and SIGHUP stop both commands with exit code 2. They end the git that runs and remove the temporary folders first.
 - The source of the layers and the day are a field of `command` that only tests set. No option, variable or setting reaches it.
 
 ## Depends on

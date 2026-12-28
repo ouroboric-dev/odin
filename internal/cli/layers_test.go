@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -108,9 +109,14 @@ func layerCheckout(t *testing.T, name string, remote bool, files layerFiles) str
 // layersWith runs ygg layers in the current folder, with the layers of s.
 func layersWith(t *testing.T, s layers.Source, args ...string) (code int, out, errOut string) {
 	t.Helper()
+	return layersAt(t, layerDay, s, args...)
+}
+
+func layersAt(t *testing.T, now time.Time, s layers.Source, args ...string) (code int, out, errOut string) {
+	t.Helper()
 	var o, e bytes.Buffer
 	c := newCommand(t.Context(), nil, &o, &e)
-	c.layers = layers.Options{Source: s, Now: layerDay}
+	c.layers = layers.Options{Source: s, Now: now}
 	code = c.layersGroup(args)
 	c.flush()
 	return code, o.String(), e.String()
@@ -222,6 +228,21 @@ func TestLayersShow(t *testing.T) {
 			t.Errorf("exit %d, standard error %q, and this is not the golden file:\n%s", code, errOut, out)
 		}
 	})
+	t.Run("a day is one in UTC", func(t *testing.T) {
+		layerCheckout(t, "leaf", true, leaf)
+		for _, now := range []time.Time{ // each is 2026-12-25 in UTC, and another day where it is
+			layerDay.In(time.FixedZone("ahead", 9*3600)),
+			time.Date(2026, 12, 25, 1, 0, 0, 0, time.UTC).In(time.FixedZone("behind", -5*3600)),
+		} {
+			if code, out, _ := layersAt(t, now, s, "show"); code != ExitDone || out != golden {
+				t.Errorf("show on %s: exit %d, and this is not the golden file:\n%s", now, code, out)
+			}
+			want := "ygg layers: mid:" + layersExc + ": warning: EX-2026-005: expired after 2026-12-24\nygg layers: ok (1 warning); chain: top > mid > leaf\n"
+			if code, out, _ := layersAt(t, now, s, "check"); code != ExitDone || out != want {
+				t.Errorf("check on %s: exit %d:\n%s", now, code, out)
+			}
+		}
+	})
 	t.Run("nothing to show", func(t *testing.T) {
 		layerCheckout(t, "lone folder", false, nil)
 		code, out, errOut := layersWith(t, s, "show")
@@ -261,6 +282,58 @@ func TestLayersShow(t *testing.T) {
 	})
 }
 
+// An exception is in force only when its layer may make it, and it says what it is and who approved it.
+//
+// serial: sets HOME and git's variables, and t.Chdir changes the process's folder.
+func TestLayersShowNoFaultyException(t *testing.T) {
+	layersAlone(t)
+	record := func(id, rule, scope, rest string) string {
+		return "- {" + id + "rule: " + rule + ", scope: " + scope + ", date: 2026-01-01, expires: 2027-01-01" + rest + "}\n"
+	}
+	const all, id, texts = `["*"]`, "id: EX-2026-010, ", ", what: a, why: b, approved_by: c"
+	good := record("id: EX-2026-001, ", "LE-AA-01", all, texts)
+	const shown = "\nexceptions in force\n  EX-2026-001  LE-AA-01  (leaf)  last day 2027-01-01\n"
+	s := layerTree{layersHub + "top": {layersUp: layerPlace("", "leaf"), "standards/names.md": "## TO-AA-01 (MUST) One\n"}}
+	for name, faulty := range map[string]string{
+		"a rule of a layer above":          record(id, "TO-AA-01", all, texts),
+		"a rule of no layer":               record(id, "LE-AA-02", all, texts),
+		"a rule that only looks the same":  record(id, `"LE-AA-01\u202e"`, all, texts),
+		"no rule":                          record(id, `""`, all, texts),
+		"nobody approved it":               record(id, "LE-AA-01", all, ", what: a, why: b"),
+		"an empty name approved it":        record(id, "LE-AA-01", all, `, what: a, why: b, approved_by: ""`),
+		"a space approved it":              record(id, "LE-AA-01", all, `, what: a, why: b, approved_by: " "`),
+		"a name that does not show":        record(id, "LE-AA-01", all, `, what: a, why: b, approved_by: "\u200b\u3164"`),
+		"a list approved it":               record(id, "LE-AA-01", all, ", what: a, why: b, approved_by: [c]"),
+		"it does not say what":             record(id, "LE-AA-01", all, ", why: b, approved_by: c"),
+		"it does not say why":              record(id, "LE-AA-01", all, ", what: a, approved_by: c"),
+		"no ID":                            record("", "LE-AA-01", all, texts),
+		"an empty ID":                      record(`id: "", `, "LE-AA-01", all, texts),
+		"an empty scope":                   record(id, "LE-AA-01", "[]", texts),
+		"a scope that is a text":           record(id, "LE-AA-01", `"*"`, texts),
+		"a scope that mixes * with a name": record(id, "LE-AA-01", `["*", leaf]`, texts),
+		"a scope with a number":            record(id, "LE-AA-01", `["*", 14]`, texts),
+		"a scope that names its holder":    record(id, "LE-AA-01", "[leaf]", texts),
+		"no last day":                      strings.Replace(record(id, "LE-AA-01", all, texts), ", expires: 2027-01-01", "", 1),
+		"a last day that is none":          strings.Replace(record(id, "LE-AA-01", all, texts), "expires: 2027-01-01", "expires: never", 1),
+		"no first day":                     strings.Replace(record(id, "LE-AA-01", all, texts), ", date: 2026-01-01", "", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			layerCheckout(t, "leaf", true, layerFiles{layersUp: layerPlace("top"), "standards/own.md": "## LE-AA-01 (MUST) Two\n", layersExc: good + faulty})
+			code, out, errOut := layersWith(t, s, "show")
+			if code != ExitDone || errOut != "" || !strings.Contains(out, shown+"\n") || !strings.HasSuffix(out, ": ygg layers check says which\n") {
+				t.Errorf("exit %d, %q:\n%s", code, errOut, out)
+			}
+		})
+	}
+	t.Run("the address is not known", func(t *testing.T) { // an empty scope is no scope to show
+		files := layerFiles{"standards/own.md": "## LE-AA-01 (MUST) Two\n", layersExc: good + record(id, "LE-AA-01", "[]", texts) + record(id, "LE-AA-01", `["*", leaf]`, texts)}
+		layerCheckout(t, "leaf", false, files)
+		if code, out, _ := layersWith(t, s, "show"); code != ExitDone || !strings.Contains(out, strings.TrimSuffix(shown, "\n")+"  scope *\n\n") {
+			t.Errorf("exit %d:\n%s", code, out)
+		}
+	})
+}
+
 // serial: sets HOME and git's variables, and t.Chdir changes the process's folder.
 func TestLayersShowRefuses(t *testing.T) {
 	layersAlone(t)
@@ -296,9 +369,10 @@ func TestLayersShowEscapes(t *testing.T) {
 	values := []struct{ yaml, want string }{
 		{`14`, `14`}, {`"14"`, `"14"`}, {`-1.5`, `-1.5`}, {`"-1.5"`, `"-1.5"`}, {`"1e3"`, `"1e3"`}, {`"0x1f"`, `"0x1f"`}, {`1.2.3`, `1.2.3`},
 		{`true`, `true`}, {`"true"`, `"true"`}, {`false`, `false`}, {`"false"`, `"false"`}, {`null`, `null`}, {`"null"`, `"null"`}, {`truely`, `truely`},
+		{`"~"`, `"~"`}, {`"True"`, `"True"`}, {`"NULL"`, `"NULL"`}, {`"99999999999999999999"`, `"99999999999999999999"`}, {`"1e999"`, `"1e999"`}, {`"0xffffffffffffffffff"`, `"0xffffffffffffffffff"`},
 		{`2026-12-25`, `2026-12-25`}, {`"2026-12-25"`, `"2026-12-25"`},
 		{`""`, `""`}, {`'""'`, `"\"\""`}, {`'"a"'`, `"\"a\""`}, {`a`, `a`}, {`" a"`, `" a"`}, {`a "b" c`, `a "b" c`},
-		{`'["a"]'`, `"[\"a\"]"`}, {`'{"a":1}'`, `"{\"a\":1}"`}, {`'[]'`, `"[]"`}, {`'{}'`, `"{}"`}, {`'a  (top)'`, `a  (top)`},
+		{`'["a"]'`, `"[\"a\"]"`}, {`'{"a":1}'`, `"{\"a\":1}"`}, {`'[]'`, `"[]"`}, {`'{}'`, `"{}"`}, {`'a (top)'`, `a (top)`}, {`'a  (top)'`, `"a  (top)"`}, {`'a: 14  (top)'`, `"a: 14  (top)"`},
 		{`"\u202e"`, `\u202e`}, {`'\u202e'`, `"\\u202e"`}, {`"\e[2K"`, `\u001b[2K`}, {`"a\nb"`, `a\u000ab`}, {`'a\u000ab'`, `"a\\u000ab"`}, {`"a\\\nb"`, `"a\\\u000ab"`}, {`"\U000E0001"`, `\udb40\udc01`},
 	}
 	nested := []struct{ yaml, want string }{ // entries of a list
@@ -309,9 +383,10 @@ func TestLayersShowEscapes(t *testing.T) {
 		{`{a: {b: 1}}`, "a.b: 1"}, {`{"a.b": 1}`, `"a.b": 1`}, {`{"a: 1": 1}`, `"a: 1": 1`}, {`{"\u202e": 1}`, `"\u202e": 1`}, {`{'\u202e': 1}`, `"\\u202e": 1`}, {`{"": 1}`, `"": 1`}, {`{a/b_c-1: 1}`, `a/b_c-1: 1`},
 		{`{a: {}}`, "a: {}"}, {`{a: []}`, "a: []"}, {`{a: '{}'}`, `a: "{}"`},
 	}
-	files := layerFiles{"standards/a.md": "## TO-AA-01 (MUST) A \x1b[2K and \u202e\n\n## TO-AA-02 (MUST) A \\u202e\n", "standards/scalar.yaml": "'a: 1'\n",
+	files := layerFiles{"standards/a\x1b[2K\nb.yaml": "one: 1\n", `standards/a\u001bb.yaml`: "two: 2\n", "standards/a.md": "## TO-AA-01 (MUST) A \x1b[2K and \u202e\n\n## TO-AA-02 (MUST) A \\u202e\n", "standards/scalar.yaml": "'a: 1'\n",
 		layersExc: layerException(`"EX\e\u202e"`, `["*"]`, "2026-01-01", "2027-01-01")}
 	wants := []string{"    TO-AA-01 (MUST) A \\u001b[2K and \\u202e\n", "    TO-AA-02 (MUST) \"A \\\\u202e\"\n", "  standards/scalar.yaml: a: 1  (leaf)\n",
+		"\n  standards/a\\u001b[2K\\u000ab.yaml\n    one: 1  (leaf)\n", "\n  \"standards/a\\\\u001bb.yaml\"\n    two: 2  (leaf)\n",
 		"  EX\\u001b\\u202e  TO-AA-01  (leaf)  last day 2027-01-01\n"}
 	list, seen := "", map[string]string{}
 	for n, v := range values {
@@ -346,6 +421,24 @@ func TestLayersShowEscapes(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Log(out)
+	}
+
+	// The names of the layers: that of a folder, and one of an address, which may hold a backslash but no character that does not print.
+	own := layerFiles{"standards/a.md": "## TO-AA-01 (MUST) One\n", "standards/a.yaml": "a: 1\n", layersExc: layerException("EX-2026-001", `["*"]`, "2026-01-01", "2027-01-01")}
+	end := func(name string) string {
+		return "\n\nrules\n  " + name + "\n    TO-AA-01 (MUST) One\n\ndata\n  standards/a.yaml\n    a: 1  (" + name + ")\n\nexceptions in force\n  EX-2026-001  TO-AA-01  (" + name + ")  last day 2027-01-01"
+	}
+	layerCheckout(t, "a \x1b[2K\n\u202e", false, own)
+	const folder = `"a \u001b[2K\u000a\u202e"`
+	if _, out, _ := layersWith(t, layerTree{}, "show"); out != "chain\n  "+folder+"  address not known  working tree"+end(folder)+"  scope *\n" {
+		t.Errorf("a folder with such a name:\n%q", out)
+	}
+	own[layersUp] = "version: 1\nchildren: [" + layersHub + "leaf]\n"
+	layerCheckout(t, "leaf", true, layerFiles{layersUp: "version: 1\nparent: 'https://github.com/org/a\\u202e'\n"})
+	const address = `"a\\u202e"`
+	want := "chain\n  " + address + `  "https://github.com/org/a\\u202e"  ` + strings.Repeat("1", 40) + "\n  leaf        https://github.com/org/leaf.git    working tree" + end(address) + "\n"
+	if _, out, _ := layersWith(t, layerTree{layersHub + `a\u202e`: own}, "show"); out != want {
+		t.Errorf("an address with a backslash:\n%q\nwant\n%q", out, want)
 	}
 }
 
@@ -444,7 +537,8 @@ func TestLayersInterrupted(t *testing.T) {
 	h := newLayerHost(t)
 	h.commit(t, "top", layerFiles{layersUp: layerPlace("", "leaf")})
 	layerCheckout(t, "leaf", true, layerFiles{layersUp: layerPlace("top")})
-	for _, sub := range []string{"check", "show"} {
+	for n, stop := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		sub := []string{"check", "show"}[n/3]
 		temporary := t.TempDir()
 		cmd := exec.Command(program, "layers", sub)
 		cmd.Env = append(os.Environ(), "TMPDIR="+temporary)
@@ -462,23 +556,23 @@ func TestLayersInterrupted(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				_ = cmd.Process.Kill()
 				<-ended
-				t.Fatalf("%s: %s\n%s%s", sub, what, out.String(), errOut.String())
+				t.Fatalf("%s, %s: %s\n%s%s", sub, stop, what, out.String(), errOut.String())
 			}
 		}
 		wait("no fetch came", h.hung)
 		if folders, err := os.ReadDir(temporary); err != nil || len(folders) == 0 {
 			t.Errorf("%s: no temporary folder, error %v", sub, err)
 		}
-		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		if err := cmd.Process.Signal(stop); err != nil {
 			t.Fatal(err)
 		}
 		wait("git still runs", h.left)
 		wait("it did not end", ended)
 		if code := cmd.ProcessState.ExitCode(); code != ExitRefused || out.String() != "" || errOut.String() != "ygg layers: it was stopped before the check ended\n" {
-			t.Errorf("%s: exit %d, %q, %q", sub, code, out.String(), errOut.String())
+			t.Errorf("%s, %s: exit %d, %q, %q", sub, stop, code, out.String(), errOut.String())
 		}
 		if folders, err := os.ReadDir(temporary); err != nil || len(folders) != 0 {
-			t.Errorf("%s: %d temporary folders are left, error %v", sub, len(folders), err)
+			t.Errorf("%s, %s: %d temporary folders are left, error %v", sub, stop, len(folders), err)
 		}
 	}
 }
