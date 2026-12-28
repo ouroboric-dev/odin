@@ -717,3 +717,178 @@ func TestTheHookNeverGetsANameThatIsNotASecrets(t *testing.T) {
 		t.Errorf("taken out: %q, want %q", out.names, Variables())
 	}
 }
+
+// Once sealed, a holder gives what it has and starts no command, for any way of asking.
+func TestASealedHolderRunsNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	asked, late := filepath.Join(dir, "asked"), filepath.Join(dir, "late")
+	command := script(t, `echo run >> "$1"; echo made-up-claude`, asked)
+	shop := schema.FactoryTracker{Project: "acme/shop", Token: &schema.CredentialSource{
+		Command: script(t, `echo run >> "$1"; echo made-up-shop`, late)}}
+	f := claudeBy(command)
+	f.Credentials[schema.CredentialOpenRouter] = schema.CredentialSource{Command: script(t, `echo run >> "$1"; exit 1`, asked)}
+	f.Trackers = []schema.FactoryTracker{shop, {Project: "acme/docs", TokenEnv: "DOCS_PAT"}}
+	h := New(f, environ("DOCS_PAT=made-up-docs"), nil, true)
+	defer h.Close()
+	ctx := context.Background()
+	if _, err := h.Get(ctx, schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	_, failure := h.Get(ctx, schema.CredentialOpenRouter)
+	if failure == nil {
+		t.Fatal("the failing command gave a credential")
+	}
+	h.Seal()
+	h.Seal() // a second one does nothing
+
+	if got, err := h.Get(ctx, schema.CredentialClaude); err != nil || got != "made-up-claude" {
+		t.Errorf("Get(claude) = %q, %v, want the answer it had", got, err)
+	}
+	if got := h.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); got != "made-up-claude" {
+		t.Errorf("Getenv() = %q, want the answer it had", got)
+	}
+	if _, err := h.Get(ctx, schema.CredentialOpenRouter); err == nil || err.Error() != failure.Error() {
+		t.Errorf("Get(openrouter) = %v, want the failure it had: %v", err, failure)
+	}
+	if got, ok, err := h.Tracker(ctx, f.Trackers[1]); err != nil || !ok || got != "made-up-docs" {
+		t.Errorf("Tracker(docs) = %q, %t, %v, want the variable", got, ok, err)
+	}
+
+	want := "trackers.acme/shop.token: the command sh was not run: " + ErrSealed.Error()
+	if got, ok, err := h.Tracker(ctx, shop); got != "" || !ok || !errors.Is(err, ErrSealed) || err.Error() != want {
+		t.Errorf("Tracker(shop) = %q, %t, %v, want %q", got, ok, err, want)
+	}
+	if err := h.Need(ctx, f, nil, shop); !errors.Is(err, ErrSealed) {
+		t.Errorf("Need() = %v, want ErrSealed", err)
+	}
+	// The failure of before Seal is passed over, so that the command that was never run is reached.
+	got, err := h.ValuesBut(ctx, func(_ *schema.Factory, err error) bool { return !errors.Is(err, ErrSealed) })
+	if got != nil || !errors.Is(err, ErrSealed) {
+		t.Errorf("Values() = %q, %v, want no values and ErrSealed", got, err)
+	}
+	if n := lines(t, late); n != 0 {
+		t.Errorf("a command ran %d times after Seal", n)
+	}
+	if n := lines(t, asked); n != 2 {
+		t.Errorf("the commands asked before Seal ran %d times, want once each", n)
+	}
+}
+
+func TestCanGive(t *testing.T) {
+	t.Parallel()
+	runs := filepath.Join(t.TempDir(), "runs")
+	gives := func(value string) []string { return script(t, `echo run >> "$1"; echo `+value, runs) }
+	claude, router, shopBy := gives("made-up-claude"), gives("made-up-router"), gives("made-up-shop")
+	fails := script(t, `echo run >> "$1"; exit 1`, runs)
+	other := gives("made-up-other")
+
+	config := func(claude, router []string, trackers ...schema.FactoryTracker) *schema.Factory {
+		f := &schema.Factory{
+			Roles: map[string]schema.Role{
+				"writer":  {Agent: "claude-code"},
+				"second":  {Agent: "claude-code"},
+				"checker": {Agent: "opencode", Model: "made-up/model"},
+				"local":   {Agent: "opencode", Model: "local/model"},
+			},
+			Credentials: map[string]schema.CredentialSource{},
+			Trackers:    trackers,
+		}
+		if claude != nil {
+			f.Credentials[schema.CredentialClaude] = schema.CredentialSource{Command: claude}
+		}
+		if router != nil {
+			f.Credentials[schema.CredentialOpenRouter] = schema.CredentialSource{Command: router}
+		}
+		return f
+	}
+	byCommand := func(project string, command []string) schema.FactoryTracker {
+		return schema.FactoryTracker{Project: project, Token: &schema.CredentialSource{Command: command}}
+	}
+	byVariable := func(project, variable string) schema.FactoryTracker {
+		return schema.FactoryTracker{Project: project, TokenEnv: variable}
+	}
+	shop := byCommand("acme/shop", shopBy)
+	docs := byVariable("acme/docs", "DOCS_PAT")
+	empty := byVariable("acme/empty", "EMPTY_PAT")
+	unset := byVariable("acme/unset", "UNSET_PAT")
+	broken := byCommand("acme/broken", fails)
+	idle := byCommand("acme/idle", other) // made from, and never asked
+	none := schema.FactoryTracker{Project: "acme/none"}
+
+	made := config(claude, nil, shop, docs, empty, unset, broken, idle)
+	h := New(made, environ("DOCS_PAT=made-up-docs", "EMPTY_PAT=", "BLOG_PAT=made-up-blog",
+		"OPENROUTER_API_KEY=made-up-router"), nil, true)
+	defer h.Close()
+	ctx := context.Background()
+	writer := []string{"writer"}
+
+	if h.CanGive(made, writer) {
+		t.Error("CanGive() before the command was asked, want no")
+	}
+	if n := lines(t, runs); n != 0 {
+		t.Fatalf("CanGive() ran %d commands", n)
+	}
+	if err := h.Need(ctx, made, writer, shop); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.Tracker(ctx, broken); err == nil {
+		t.Fatal("the failing command gave a token")
+	}
+	before := lines(t, runs)
+
+	for name, c := range map[string]struct {
+		f        *schema.Factory
+		roles    []string
+		trackers []schema.FactoryTracker
+		want     bool
+	}{
+		"nothing needed":                    {f: made, want: true},
+		"what was asked":                    {f: made, roles: writer, trackers: []schema.FactoryTracker{shop}, want: true},
+		"a variable that is set":            {f: made, roles: []string{"checker"}, trackers: []schema.FactoryTracker{docs}, want: true},
+		"a token variable set and empty":    {f: made, trackers: []schema.FactoryTracker{empty}, want: true},
+		"a role of a local model":           {f: made, roles: []string{"local"}, want: true},
+		"an entry with no token":            {f: made, trackers: []schema.FactoryTracker{none}, want: true},
+		"another role of a given source":    {f: made, roles: []string{"writer", "second"}, want: true},
+		"a config read anew":                {f: config(slices.Clone(claude), nil, shop), roles: writer, trackers: []schema.FactoryTracker{shop}, want: true},
+		"a token variable that is not set":  {f: made, trackers: []schema.FactoryTracker{unset}},
+		"a command that failed":             {f: made, trackers: []schema.FactoryTracker{broken}},
+		"a command never asked":             {f: made, trackers: []schema.FactoryTracker{shop, idle}},
+		"another command for claude":        {f: config(other, nil), roles: writer},
+		"claude by the variable, not asked": {f: config(nil, nil), roles: writer},
+		"a command in place of a variable":  {f: config(claude, router), roles: []string{"checker"}},
+		"an added tracker by a variable":    {f: made, trackers: []schema.FactoryTracker{byVariable("acme/blog", "BLOG_PAT")}},
+		"an added tracker by a command":     {f: made, trackers: []schema.FactoryTracker{byCommand("acme/blog", shopBy)}},
+		"a tracker's other command":         {f: made, trackers: []schema.FactoryTracker{byCommand("acme/shop", other)}},
+		"a tracker's variable for command":  {f: made, trackers: []schema.FactoryTracker{byVariable("acme/shop", "BLOG_PAT")}},
+		"a tracker's other variable":        {f: made, trackers: []schema.FactoryTracker{byVariable("acme/docs", "BLOG_PAT")}},
+	} {
+		if got := h.CanGive(c.f, c.roles, c.trackers...); got != c.want {
+			t.Errorf("%s: CanGive() = %t, want %t", name, got, c.want)
+		}
+	}
+	if n := lines(t, runs); n != before {
+		t.Errorf("CanGive() ran %d commands", n-before)
+	}
+
+	// An added role needs what the holder does not have: no.
+	bare := New(config(claude, nil), environ(), nil, true)
+	defer bare.Close()
+	if _, err := bare.Get(ctx, schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	if !bare.CanGive(config(claude, nil), writer) || bare.CanGive(config(claude, nil), []string{"writer", "checker"}) {
+		t.Error("CanGive() with an added role, want yes before it and no with it")
+	}
+	// A config that the holder took later is not the one it was made from.
+	if err := bare.Add(config(claude, nil, docs)); err != nil {
+		t.Fatal(err)
+	}
+	if bare.CanGive(config(claude, nil, docs), writer, docs) {
+		t.Error("CanGive() of a tracker of a config taken later, want no")
+	}
+	h.Close()
+	if h.CanGive(made, writer) {
+		t.Error("CanGive() of a closed holder, want no")
+	}
+}
