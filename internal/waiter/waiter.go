@@ -125,7 +125,8 @@ type state struct {
 	Until time.Time `json:"until"`
 }
 
-// Until is until when the run in dir is waited for.
+// Until is until when the run in dir is waited for. A caller asks Held first: with a process that waits, no time means
+// that until when is not known.
 func Until(dir string) (time.Time, bool) {
 	if held, known := Held(dir); !held || !known {
 		return time.Time{}, false
@@ -159,7 +160,7 @@ func (w *Waiter) Wait(ctx context.Context) error {
 		return nil
 	}
 	// The mailbox is taken before waiter.lock: a takeover holds it while it waits for waiter.lock to be free.
-	unlock, err := locked(ctx, w.path(mailboxLock), w.Poll)
+	unlock, err := locked(ctx, w.path(mailboxLock), w.Poll, lock.Take)
 	if err != nil {
 		return err
 	}
@@ -190,7 +191,7 @@ func (w *Waiter) Wait(ctx context.Context) error {
 		if err := w.write(stateFile, state{Until: until}); err != nil {
 			// Rather no time than one that is over: the file goes, or else loses its text.
 			if os.Remove(w.path(stateFile)) != nil {
-				_ = os.Truncate(w.path(stateFile), 0)
+				empty(w.path(stateFile))
 			}
 		}
 	}
@@ -210,7 +211,8 @@ func (w *Waiter) Wait(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if removed(w.Dir) || w.endAsked() {
+		// Without its lock no sender and no takeover finds the process, as after a removal that stopped halfway.
+		if _, err := os.Lstat(w.path(lockFile)); errors.Is(err, fs.ErrNotExist) || removed(w.Dir) || w.endAsked() {
 			return nil
 		}
 		now, waits := w.Stop()
@@ -267,6 +269,13 @@ func (w *Waiter) Wait(ctx context.Context) error {
 			return ctx.Err()
 		case <-time.After(w.Poll):
 		}
+	}
+}
+
+// empty takes the text from the file at path, through no link and without a wait for a pipe.
+func empty(path string) {
+	if f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0); err == nil { //nolint:gosec // in the run's folder
+		_ = f.Close()
 	}
 }
 
@@ -432,10 +441,11 @@ func (w *Waiter) run(ctx context.Context, t taken) Outcome {
 	return out
 }
 
-// locked takes the lock at path, waiting for it.
-func locked(ctx context.Context, path string, poll time.Duration) (unlock func(), err error) {
+// locked takes the lock at path with take, waiting for it. A sender takes with lock.TakeThere: a wait made mailbox.lock,
+// and a sender makes nothing again in a folder that is being removed.
+func locked(ctx context.Context, path string, poll time.Duration, take func(string) (func(), error)) (unlock func(), err error) {
 	for {
-		unlock, err = lock.Take(path)
+		unlock, err = take(path)
 		if !errors.Is(err, lock.ErrHeld) {
 			return unlock, err
 		}
@@ -456,6 +466,9 @@ func Send(ctx context.Context, dir string, a Answer, out, errw io.Writer, poll t
 	}
 	a.ID = hex.EncodeToString(id)
 	if err := post(ctx, dir, a, poll); err != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			err = errors.Join(ErrNotTaken, err) // cancelled before it posted
+		}
 		return Reply{}, err
 	}
 	at := func(name string) string { return filepath.Join(dir, name) }
@@ -482,7 +495,10 @@ func Send(ctx context.Context, dir string, a Answer, out, errw io.Writer, poll t
 		select {
 		case <-ctx.Done():
 			reply, err := withdraw(dir, a.ID, poll)
-			return finish(reply, errors.Join(err, ctx.Err()))
+			if err != nil {
+				err = errors.Join(err, ctx.Err())
+			}
+			return finish(reply, err)
 		case <-time.After(poll):
 		}
 	}
@@ -490,12 +506,16 @@ func Send(ctx context.Context, dir string, a Answer, out, errw io.Writer, poll t
 
 // withdraw takes back the answer id of a sender that is cancelled, so that no process runs it later.
 func withdraw(dir, id string, poll time.Duration) (Reply, error) {
+	result := filepath.Join(dir, "result-"+id+".json")
+	if reply, ok := resultIn(result); ok {
+		return reply, nil
+	}
 	if removed(dir) {
 		return Reply{}, ErrMaybeTaken
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), cancelWait)
 	defer cancel()
-	unlock, err := locked(ctx, filepath.Join(dir, mailboxLock), poll)
+	unlock, err := locked(ctx, filepath.Join(dir, mailboxLock), poll, lock.TakeThere)
 	if err != nil {
 		return Reply{}, ErrMaybeTaken
 	}
@@ -503,6 +523,9 @@ func withdraw(dir, id string, poll time.Duration) (Reply, error) {
 	path := filepath.Join(dir, answerFile)
 	if a, ok := read(path); ok && a.ID == id && os.Remove(path) == nil {
 		return Reply{}, ErrNotTaken
+	}
+	if reply, ok := resultIn(result); ok { // written since the first look
+		return reply, nil
 	}
 	return Reply{}, ErrMaybeTaken
 }
@@ -516,12 +539,14 @@ func post(ctx context.Context, dir string, a Answer, poll time.Duration) error {
 	if len(data) > MaxAnswer {
 		return fmt.Errorf("the answer is %d bytes, and the process that waits takes %d at most", len(data), MaxAnswer)
 	}
-	// Nothing is made for a run that nobody waits for, or that is gone. A run that is removed between this look and the
-	// lock gets a mailbox.lock again, which stays behind.
+	// Nothing is made for a run that nobody waits for, or that is gone.
 	if held, _ := Held(dir); !held || removed(dir) {
 		return ErrNoWaiter
 	}
-	unlock, err := locked(ctx, filepath.Join(dir, mailboxLock), poll)
+	unlock, err := locked(ctx, filepath.Join(dir, mailboxLock), poll, lock.TakeThere)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrNoWaiter
+	}
 	if err != nil {
 		return err
 	}
@@ -551,7 +576,7 @@ func gone(dir, id, result string) (reply Reply, done bool, err error) {
 	if removed(dir) { // nothing is made in its place
 		return Reply{}, true, ErrMaybeTaken
 	}
-	unlock, err := lock.Take(filepath.Join(dir, mailboxLock))
+	unlock, err := lock.TakeThere(filepath.Join(dir, mailboxLock))
 	if errors.Is(err, lock.ErrHeld) {
 		return Reply{}, false, nil
 	}
@@ -609,7 +634,7 @@ func Takeover(ctx context.Context, dir string, check func() error, poll time.Dur
 	if removed(dir) {
 		return errors.New("the run is gone")
 	}
-	unlock, err := locked(ctx, filepath.Join(dir, mailboxLock), poll)
+	unlock, err := locked(ctx, filepath.Join(dir, mailboxLock), poll, lock.Take)
 	if err != nil {
 		return err
 	}

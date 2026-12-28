@@ -1583,9 +1583,11 @@ a process yet. `internal/waiter` holds the loop and the mailbox.
   result are read by the same rules.
 - **The sender** copies what the answer prints (`answer-<id>.out` and `.err`) and reads `result-<id>.json`: an exit
   code, or that it has to take the run over. When no result can come it says that the answer was not taken, and
-  withdraws it, or that it may have been taken. A sender that is cancelled withdraws a pending answer. It never sends
-  again by itself.
-- **It ends** at the time, when the stop or the run is gone (`run.json`), or when a takeover asks. A takeover holds
+  withdraws it, or that it may have been taken. A sender that is cancelled withdraws a pending answer, and hears the
+  result of one that has ended. It never sends again by itself, and makes no file in the run's folder but its answer:
+  it takes `mailbox.lock` only when the file is there (`lock.TakeThere`).
+- **It ends** at the time, when the stop or the run is gone (`run.json`), when `waiter.lock` is gone, so that nothing could reach the process, or
+  when a takeover asks. A takeover holds
   `mailbox.lock` from its check of the run until the process is gone, and asks with `end.json`, which the process sees
   without that lock. It is refused while an answer is worked on. A pending answer stays untaken. A wait takes
   `mailbox.lock` before `waiter.lock`, so that the two never wait for each other. With no stop and no answer pending it
