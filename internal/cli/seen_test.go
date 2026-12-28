@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -291,4 +292,57 @@ func TestResumeRefusesAStopWhoseGateFileIsGone(t *testing.T) {
 // unseen is s with the codes of the stops taken out of its commands, for a test of their other words.
 func unseen(s string) string {
 	return regexp.MustCompile(` --seen [0-9a-f]{8}`).ReplaceAllString(s, "")
+}
+
+// The status of a stopped run gives the code on a line of its own, which a script reads; for a stop with no record it
+// says in words that it takes no answer yet, and how to record it, and has no such line.
+func TestStatusGivesTheCode(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, seen := atTheDesignGate(t)
+	line := regexp.MustCompile(`(?m)^seen:.*$`)
+	status := func() string {
+		t.Helper()
+		code, out, errOut := asGiven(t, "view", "status", id, "--project", dir)
+		if code != ExitDone {
+			t.Fatalf("status: exit %d:\n%s%s", code, out, errOut)
+		}
+		return out
+	}
+	out := status()
+	if got := line.FindAllString(out, -1); len(got) != 1 || !regexp.MustCompile(`^seen: +`+seen+`$`).MatchString(got[0]) {
+		t.Errorf("the lines of the code are %q; want one, with %s and nothing else:\n%s", got, seen, out)
+	}
+	if waiting := regexp.MustCompile(`(?m)^waiting:.*$`).FindString(out); waiting == "" || strings.Contains(waiting, seen) {
+		t.Errorf("the waiting line is %q", waiting)
+	}
+
+	s, err := run.LoadState(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Stop = nil
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(runDir, "run.json"), string(b))
+	out = status()
+	if line.MatchString(out) || !strings.Contains(out, "takes no answer") || !strings.Contains(out, "ygg run resume "+id+" --project ") {
+		t.Errorf("a stop with no record has the status:\n%s", out)
+	}
+
+	if code, out, errOut := asGiven(t, "run", "resume", id, "--project", dir); code != ExitStopped {
+		t.Fatalf("resume: exit %d:\n%s%s", code, out, errOut)
+	}
+	got := line.FindString(status())
+	if code, out, errOut := asGiven(t, "run", "approve", id, "design-gate", "--seen", strings.TrimSpace(strings.TrimPrefix(got, "seen:")), "--project", dir); code != ExitDone {
+		t.Fatalf("approve with the status's code %q: exit %d:\n%s%s", got, code, out, errOut)
+	}
+	if out := status(); line.MatchString(out) {
+		t.Errorf("a run that does not wait has a line of a code:\n%s", out)
+	}
+	// The flag of the run page's earlier answers is gone.
+	if code, _, errOut := asGiven(t, "run", "approve", id, "design-gate", "--expect-stop", "design@x", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "expect-stop") {
+		t.Errorf("--expect-stop: exit %d, %s", code, errOut)
+	}
 }

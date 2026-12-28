@@ -67,7 +67,7 @@ func TestTheRunsOfCopies(t *testing.T) {
 	if w := post(s, "approve", copied, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("approve = %d: %s", w.Code, w.Body)
 	}
-	want := []string{"run", "approve", copied, "design-gate", "--project", filepath.Join(runcopy.Root(work, copied), "studio"), "--expect-stop", "design@" + gateSince()}
+	want := []string{"run", "approve", copied, "design-gate", "--project", filepath.Join(runcopy.Root(work, copied), "studio"), "--seen", gateSeen()}
 	if !slices.Equal(f.started[0].Args, want) {
 		t.Errorf("args %q, want %q", f.started[0].Args, want)
 	}

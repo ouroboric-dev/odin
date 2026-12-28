@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -81,8 +82,26 @@ func gateSince() string {
 	return v.Waiting.Since.Format(time.RFC3339Nano)
 }
 
-// asked is body as the page sends it: an answer that names a stop has the time of it too.
+// gateSeen is the code of the stop of the fixture Gate, as the view gives it (waiting.seen).
+func gateSeen() string {
+	fixturesMu.Lock()
+	f := fixtures["Gate"]
+	fixturesMu.Unlock()
+	if f == nil || !f.ok {
+		return ""
+	}
+	v, err := runview.Build(f.f.Dir)
+	if err != nil || v.Waiting == nil {
+		return ""
+	}
+	return v.Waiting.Seen
+}
+
+// asked is body as the page sends it: an answer that names a stop has the time and the code of it too.
 func asked(body string) *strings.Reader {
+	if seen := gateSeen(); seen != "" && !strings.Contains(body, `"seen"`) {
+		body = strings.Replace(body, `"stop":`, `"seen":"`+seen+`","stop":`, 1)
+	}
 	if since := gateSince(); since != "" && !strings.Contains(body, `"since"`) {
 		body = strings.Replace(body, `"stop":`, `"since":"`+since+`","stop":`, 1)
 	}
@@ -122,7 +141,7 @@ func TestApproveStartsOneProcess(t *testing.T) {
 	if f.count() != 1 {
 		t.Fatalf("started %d processes, want 1", f.count())
 	}
-	want := []string{"run", "approve", id, "design-gate", "--project", project, "--expect-stop", "design@" + gateSince(), "--note", "Looks right."}
+	want := []string{"run", "approve", id, "design-gate", "--project", project, "--seen", gateSeen(), "--note", "Looks right."}
 	if g := f.started[0].Args; strings.Join(g, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args %q, want %q", g, want)
 	}
@@ -150,7 +169,7 @@ func TestRejectArgs(t *testing.T) {
 	if w := post(s, "reject", id, `{"gate":"design-gate","stop":"design","reason":"Name the users."}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
 	}
-	want := []string{"run", "reject", id, "design-gate", "--project", project, "--expect-stop", "design@" + gateSince(), "--reason", "Name the users."}
+	want := []string{"run", "reject", id, "design-gate", "--project", project, "--seen", gateSeen(), "--reason", "Name the users."}
 	if g := f.started[0].Args; strings.Join(g, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args %q, want %q", g, want)
 	}
@@ -218,7 +237,7 @@ func TestAnAnswerToAnEarlierStopOfTheNode(t *testing.T) {
 		if w := post(s, "approve", id, body("approve", second), nil); w.Code != http.StatusAccepted {
 			t.Fatalf("the answer to this stop = %d: %s", w.Code, w.Body)
 		}
-		if got, want := f.started[i].Args, string(kind)+"@"+second.Format(time.RFC3339Nano); !slices.Contains(got, want) {
+		if got, want := f.started[i].Args, gateSeen(); !slices.Contains(got, want) {
 			t.Errorf("args %q, want %q among them", got, want)
 		}
 	}
@@ -246,7 +265,7 @@ func TestAnAnswerBetweenTwoParts(t *testing.T) {
 	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"part-done"}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
 	}
-	if got, want := f.started[0].Args, []string{"run", "approve", id, "part-done", "--project", project, "--expect-stop", "part-done@" + gateSince()}; !slices.Equal(got, want) {
+	if got, want := f.started[0].Args, []string{"run", "approve", id, "part-done", "--project", project, "--seen", gateSeen()}; !slices.Equal(got, want) {
 		t.Errorf("args %q, want %q", got, want)
 	}
 }
@@ -332,7 +351,7 @@ func TestNoAnswerWhenItCannotTell(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusConflict {
 			t.Fatalf("%s = %d: %s", verb, w.Code, w.Body)
 		}
-		for _, want := range []string{"cannot tell whether a ygg works on this run", "Look at the stop first: ygg view status " + id + " --project '" + project + "'", "ygg run " + verb + " " + id + " design-gate --project '" + project + "'" + c.tail, c.unsent} {
+		for _, want := range []string{"cannot tell whether a ygg works on this run", "Look at the stop first: ygg view status " + id + " --project '" + project + "'", "ygg run " + verb + " " + id + " design-gate --seen " + gateSeen() + " --project '" + project + "'" + c.tail, c.unsent} {
 			if !strings.Contains(got.Error, want) {
 				t.Errorf("%s: %q lacks %q", verb, got.Error, want)
 			}
@@ -632,4 +651,42 @@ func TestAStartedYggGetsTheCredentialVariables(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The page's answer counts only with the code of the stop that waits (change a-run-that-waits, T003): a page that was
+// loaded at an earlier stop is refused, also when the node, the approval point and the time are the same, and a stop of
+// an older ygg takes no answer.
+func TestAnAnswerNeedsTheCodeOfTheStop(t *testing.T) {
+	s, f, project, _ := writeServer(t)
+	id := runID(930)
+	dir := copyRun(t, fixture(t, "Gate"), project, id, nil)
+	if !regexp.MustCompile(`^[0-9a-f]{8}$`).MatchString(gateSeen()) {
+		t.Fatalf("the view gives the code %q", gateSeen())
+	}
+	for _, seen := range []string{"00000000", ""} {
+		w := post(s, "approve", id, `{"gate":"design-gate","stop":"design","seen":"`+seen+`"}`, nil)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Load the page again") || !strings.Contains(w.Body.String(), `"earlier_stop":true`) {
+			t.Errorf("the code %q = %d: %s; want 409 for an earlier stop", seen, w.Code, w.Body)
+		}
+		if strings.Contains(w.Body.String(), gateSeen()) {
+			t.Errorf("the refusal gives the code: %s", w.Body)
+		}
+	}
+	st, err := run.LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Stop = nil
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTo(t, filepath.Join(dir, "run.json"), string(b))
+	w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "ygg run resume "+id) || strings.Contains(w.Body.String(), "earlier_stop") {
+		t.Errorf("a stop with no record = %d: %s; want 409 that names ygg run resume", w.Code, w.Body)
+	}
+	if f.count() != 0 {
+		t.Errorf("%d processes were started", f.count())
+	}
 }

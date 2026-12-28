@@ -74,9 +74,17 @@ function boot() {
   });
 }
 
-const first = { node: "build", gate: "escalation", since: "2026-12-20T10:00:00.123456789Z", file: "gates/a.md" };
-const second = { node: "build", gate: "escalation", since: "2026-12-20T11:00:00.000000005Z", file: "gates/b.md" };
-const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...more });
+const first = { node: "build", gate: "escalation", since: "2026-12-20T10:00:00.123456789Z", seen: "0123abcd", file: "gates/a.md" };
+const second = { node: "build", gate: "escalation", since: "2026-12-20T11:00:00.000000005Z", seen: "4567cdef", file: "gates/b.md" };
+const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, seen: w.seen, ...more });
+// An answer that left the run at its stop renews the code alone: that is a new stop to the page, whose answer is to the new code.
+{
+  const R = {};
+  vm.createContext(R);
+  vm.runInContext(fs.readFileSync(require("path").join(__dirname, "../../runpage/run.js"), "utf8"), Object.assign(R, { window: R }));
+  assert.ok(!R.YggRun.sameStop(first, { ...first, seen: "89ab0123" }));
+  assert.ok(R.YggRun.sameStop(first, { ...first }));
+}
 
 (async () => {
   // The dialog answers the stop for which it was opened, whatever a poll brought since, and says that the run left it.
