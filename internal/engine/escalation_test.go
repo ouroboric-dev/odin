@@ -54,7 +54,7 @@ func TestALoopThatRunsOutOfAttemptsStopsTheRunForAPersonInEveryMode(t *testing.T
 		gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-3.md"))
 		for _, want := range []string{"Escalation at loop build", "3 attempts ended with 1 blocking finding(s) open", "- check-unit-result (blocker, from unit)",
 			"ygg run reject " + r.State.ID + ` build --reason "..." | --decisions <file>`, "ygg run approve " + r.State.ID + ` build [--note "..." | --decisions <file>]`} {
-			if !strings.Contains(string(gate), want) {
+			if !strings.Contains(unseen(string(gate)), want) {
 				t.Errorf("%s: the gate file lacks %q:\n%s", mode, want, gate)
 			}
 		}
@@ -150,7 +150,7 @@ func TestAMalformedReviewerOutputStopsTheLoopAndIsNeverAPass(t *testing.T) {
 		t.Error("the refusal changed the run, or approve was offered")
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-1.md"))
-	if !strings.Contains(string(gate), "Approving is not offered") || strings.Contains(string(gate), "ygg run approve") {
+	if !strings.Contains(unseen(string(gate)), "Approving is not offered") || strings.Contains(unseen(string(gate)), "ygg run approve") {
 		t.Errorf("the gate file offers an approval:\n%s", gate)
 	}
 	// Sending it back asks the reviewer again, and the loop goes on from there.
@@ -248,11 +248,11 @@ func TestAReviewerThatIsBlockedTwiceStopsTheLoopForAPersonWhoMayApprove(t *testi
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-1.md"))
 	for _, want := range []string{"Reason: reviewer-blocked", "I cannot read the diff.", "The reviewer answered that it could not review the work",
 		"ygg run approve " + r.State.ID + ` build [--note "..." | --decisions <file>]`} {
-		if !strings.Contains(string(gate), want) {
+		if !strings.Contains(unseen(string(gate)), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gate)
 		}
 	}
-	if strings.Contains(string(gate), "can't be read") {
+	if strings.Contains(unseen(string(gate)), "can't be read") {
 		t.Errorf("the gate file calls a blocked reviewer unreadable:\n%s", gate)
 	}
 	if !Approvable(r) || !Rejectable(r) {
@@ -301,7 +301,7 @@ func TestARejectionOfABlockedReviewerGoesToThatReviewer(t *testing.T) {
 		t.Fatalf("Advance() = %+v; want a stop", out)
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-1.md"))
-	if want := "The reason goes to the reviewer spec, as its rejection input"; !strings.Contains(string(gate), want) {
+	if want := "The reason goes to the reviewer spec, as its rejection input"; !strings.Contains(unseen(string(gate)), want) {
 		t.Errorf("the gate file lacks %q:\n%s", want, gate)
 	}
 	const reason = "The diff is in the leaf now."
@@ -368,7 +368,7 @@ func TestARejectionOfAnUnreadableReviewerGoesToThatReviewer(t *testing.T) {
 		t.Fatalf("Advance() = %+v; want a stop for an unreadable reviewer", out)
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-1.md"))
-	if want := "The reason goes to the reviewer spec, as its rejection input"; !strings.Contains(string(gate), want) {
+	if want := "The reason goes to the reviewer spec, as its rejection input"; !strings.Contains(unseen(string(gate)), want) {
 		t.Errorf("the gate file lacks %q:\n%s", want, gate)
 	}
 	const reason = "Answer with a JSON review."

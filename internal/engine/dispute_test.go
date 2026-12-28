@@ -115,7 +115,7 @@ func TestADisputeWhoseTestIsNotAmongThePassedTestsDoesNotHoldAndTheLoopEscalates
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-3.md"))
 	for _, want := range []string{"Reason: finding-disputed", "curl showed findIndex is defined", "ygg run approve " + r.State.ID + " build", "ygg run reject " + r.State.ID + " build"} {
-		if !strings.Contains(string(gate), want) {
+		if !strings.Contains(unseen(string(gate)), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gate)
 		}
 	}

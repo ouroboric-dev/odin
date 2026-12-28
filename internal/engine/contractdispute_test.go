@@ -592,6 +592,7 @@ func TestARulingWithNoScenariosGateStopsAtTheLoopAgain(t *testing.T) {
 				t.Errorf("the API leaf holds a contract before anyone approved the ruling:\n%s", got)
 			}
 			page := readFile(t, filepath.Join(r.Dir, r.State.Dispute.Page))
+			wantRecorded(t, wantStopRecord(t, r), gungnir.SeenGateFile, filepath.ToSlash(r.State.Dispute.Page))
 			for _, want := range []string{"## What the ruling changed", theRuling, disputedReason, "```yaml\n" + ruledContract + "```\n",
 				"### The contract before the ruling", "```yaml\n" + scenarioContract + "```\n",
 				"ygg run approve " + r.State.ID + " p-t001-implement", "ygg run reject " + r.State.ID + " p-t001-implement"} {

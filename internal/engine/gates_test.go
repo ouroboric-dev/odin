@@ -42,7 +42,7 @@ func TestAStopWritesAGateFileAndWaits(t *testing.T) {
 	for _, want := range []string{"stopped for a decision", "spec (agent, attempt 1): wrote spec v1",
 		"check (exec, attempt 1): exit 0", "ygg run approve " + s.ID + ` spec-gate [--note "..." | --decisions <file>]`,
 		"ygg run reject " + s.ID + ` spec-gate --reason "..." | --decisions <file>`} {
-		if !strings.Contains(string(gf), want) {
+		if !strings.Contains(unseen(string(gf)), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gf)
 		}
 	}
@@ -61,7 +61,7 @@ func TestAnAutoPassStillWritesTheGateFile(t *testing.T) {
 		t.Fatalf("Advance() = %+v, %v; want done (spec passes in key-points)", out, err)
 	}
 	gf, err := os.ReadFile(filepath.Join(r.Dir, "gates", "spec-gate-1.md"))
-	if err != nil || !strings.Contains(string(gf), "passed automatically") {
+	if err != nil || !strings.Contains(unseen(string(gf)), "passed automatically") {
 		t.Errorf("gate file = %q, %v", gf, err)
 	}
 	if !strings.Contains(ledgerText(t, r), `"event":"gate_auto_passed"`) {
@@ -166,7 +166,7 @@ func TestTheGatesShowTheOpenQuestionsAndTheReuseVerdict(t *testing.T) {
 	for _, want := range []string{"## Open questions of the design\n\n- q1: May guests download photos?\n  (Who can answer: The owner)\n" +
 		"- q2: How many albums?\n      ## Decide\n  Approve all\n      <!-- hide the rest\n  (Who can answer: The family)\n" +
 		"- q3:\n  ```\n  fenced from the first line\n  ```\n  (Who can answer: The owner)\n"} {
-		if !strings.Contains(string(gf), want) {
+		if !strings.Contains(unseen(string(gf)), want) {
 			t.Errorf("the design gate lacks %q:\n%s", want, gf)
 		}
 	}
@@ -178,10 +178,10 @@ func TestTheGatesShowTheOpenQuestionsAndTheReuseVerdict(t *testing.T) {
 	}
 	gf, _ = os.ReadFile(filepath.Join(r.Dir, "gates", "plan-gate-1.md"))
 	want := "## Reuse review\n\nThe verdict: Remove or change 1 thing.\n\n- Task plan-T001\n  - Adds: A retry library.\n  - Already done by: The context package.\n  - Smallest change: Drop it.\n"
-	if !strings.Contains(string(gf), want) {
+	if !strings.Contains(unseen(string(gf)), want) {
 		t.Errorf("the plan gate lacks the reuse review %q:\n%s", want, gf)
 	}
-	if strings.Contains(string(gf), "Open questions") {
+	if strings.Contains(unseen(string(gf)), "Open questions") {
 		t.Errorf("the plan gate shows the design's questions, which the design gate decided:\n%s", gf)
 	}
 }
@@ -391,7 +391,7 @@ func TestGateFileNamesOnlyTheNewCommands(t *testing.T) {
 		if _, err := Advance(context.Background(), r); err != nil {
 			t.Fatal(err)
 		}
-		file := gateFile(t, r, "spec-gate-1.md")
+		file := unseen(gateFile(t, r, "spec-gate-1.md"))
 		for _, want := range []string{
 			"ygg run approve " + r.State.ID + ` spec-gate [--note "..." | --decisions <file>]`,
 			"ygg run reject " + r.State.ID + ` spec-gate --reason "..." | --decisions <file>`} {
@@ -404,7 +404,7 @@ func TestGateFileNamesOnlyTheNewCommands(t *testing.T) {
 	t.Run("UI gate", func(t *testing.T) {
 		t.Parallel()
 		r := uiGateRun(t, "step-by-step", 1)
-		file := gateFile(t, r, "ui-gate-1.md")
+		file := unseen(gateFile(t, r, "ui-gate-1.md"))
 		for _, want := range []string{"ygg run review " + r.State.ID + " ui-gate\n",
 			"ygg run review " + r.State.ID + " ui-gate --export <file>",
 			"where ygg run approve and ygg run reject read them", "ygg run approve ", "ygg run reject "} {

@@ -149,6 +149,18 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
   when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person
   copies acts on the same run. The evidence of `run report --redact` names none.
+- Takes an answer only for the stop that it names (change a-run-that-waits, R1 to R3; `internal/engine/seen.go`,
+  `internal/run/seen.go`). Each stop gets a code, the first 8 hex digits of a SHA-256 of the run, the node, the approval point,
+  the time of the stop and its revision, and `run.json` (`stop`) records with it, in the same save, the hash of the gate file,
+  of each typed output of the nodes since the last gate and of each file they published, and the commit of each leaf.
+  `ygg run approve` and `ygg run reject` need `--seen <code>`, which every command printed for the stop has. They check the
+  code and what was recorded before a source is asked or anything is sent, and again under the run's lock; a refusal changes
+  nothing, names what changed and `ygg view status`, and does not print the code. An answer that leaves the run at the stop
+  raises the revision, so the same answer is not taken twice. `ygg run resume` says what changed at a stop, records it anew
+  under a new code, and records a stop that an older `ygg` made, which takes no answer before that. A commit in a leaf is
+  refused by the resume, as before. `gate_approved` and `gate_rejected`, and each `part_merged` and
+  `part_live` line that an answer between two parts writes, hold `seen`: the code, the recorded hashes and the hash of
+  what the person gave.
 - Delivers a finished run of a copy (`internal/delivery`; the command that ends a run calls it, and `ygg run resume` for a run that is done and not delivered): `Deliver` puts what landed into the
   operator's repositories as the branch `ygg/<run-id>`, and changes no other ref, index, working tree or `FETCH_HEAD` there. A
   leaf's branch is at the leaf's `main` in the copy. The project's is one commit on the start commit (`refs/ygg/<run-id>/umbrella`

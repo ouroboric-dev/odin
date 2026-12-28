@@ -48,6 +48,9 @@ const (
 type Review struct {
 	Run  string
 	Gate string
+	// Seen is the code of the stop that waits at the gate, which a command for an answer carries with --seen; "" for
+	// a stop of an older ygg.
+	Seen string
 	// Project is the folder that a command for the run names with --project; "" names none (run.State.CommandProject).
 	Project string
 	Round   int
@@ -66,7 +69,20 @@ type Review struct {
 
 // Command is ygg run <verb> for the run at its gate, as a person copies it.
 func (r Review) Command(verb string) string {
-	return run.Command(r.Project, "run "+verb, r.Run, r.Gate)
+	return r.command(r.Project, verb)
+}
+
+// ApproveCommand and RejectCommand are the commands that an exported page shows. They name no folder: the page
+// goes to another person.
+func (r Review) ApproveCommand() string { return r.command("", "approve") }
+func (r Review) RejectCommand() string  { return r.command("", "reject") }
+
+func (r Review) command(project, verb string) string {
+	args := []string{r.Gate}
+	if r.Seen != "" {
+		args = append(args, "--seen", r.Seen)
+	}
+	return run.Command(project, "run "+verb, r.Run, args...)
 }
 
 // ShellFindings is what the measured check left open of one shell drawn alone: one line for each fault, and the

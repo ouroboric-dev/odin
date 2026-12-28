@@ -28,7 +28,7 @@ func rejectPart(ctx context.Context, r *run.Run) error {
 	fmt.Fprintf(&b, "nothing can be rejected at %s: no work is in hand there, and nothing was changed. The run waits before the part %q. To go on:\n",
 		gungnir.GatePartDone, partAt(s, r.Nodes()))
 	for _, w := range waits {
-		b.WriteString("- " + w.Line() + "\n")
+		b.WriteString("- " + s.WithCode(w.Line()) + "\n")
 	}
 	var there, here []string
 	for _, part := range s.Parts {

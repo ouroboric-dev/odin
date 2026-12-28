@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,8 +22,34 @@ import (
 func ygg(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code := Main(context.Background(), args, &out, &errOut)
+	code := Main(context.Background(), withSeen(args), &out, &errOut)
 	return code, out.String(), errOut.String()
+}
+
+// withSeen is args with the code of the stop that the run waits at added to an approve or a reject that has none, as a
+// person copies it from what ygg printed. What an answer without it, or with another code, gets is in seen_test.go.
+func withSeen(args []string) []string {
+	at := 0 // of the verb
+	if len(args) > 0 && args[0] == "run" {
+		at = 1
+	}
+	if len(args) < at+3 || args[at] != "approve" && args[at] != "reject" || slices.Contains(args, "--seen") {
+		return args
+	}
+	project, i := ".", slices.Index(args, "--project")
+	if i >= 0 && i+1 < len(args) {
+		project = args[i+1]
+	}
+	// The run may work in a copy: find it as the command does.
+	place, err := (&command{ctx: context.Background(), out: io.Discard, err: io.Discard}).runPlace(args, project, i >= 0, args[at+1])
+	if err != nil {
+		return args
+	}
+	s, err := run.LoadStateToRead(run.Dir(place.Dir, args[at+1]))
+	if err != nil || s.Stop == nil {
+		return args
+	}
+	return append(slices.Clone(args), "--seen", s.Stop.Code)
 }
 
 // withJournal names a spend journal of the test's own in the budget: section of a factory.yaml body, so

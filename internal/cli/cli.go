@@ -169,6 +169,7 @@ type flags struct {
 	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design, resources string
 	expectStop                                                                                                 string            // approve, reject: --expect-stop, the stop that the answer is to
 	overrule                                                                                                   string            // reject: --overrule
+	seen                                                                                                       string            // approve, reject: --seen, the code of the stop that the answer is to
 	part                                                                                                       engine.PartAnswer // approve: --live and --merged
 	ledger                                                                                                     string            // metrics: --ledger
 	realms, rollout                                                                                            []string          // sandbox build: every --realm given; deps bump: every --rollout given
@@ -551,6 +552,7 @@ func (c *command) decide(name string, args []string) int {
 	f, pos, ok := c.parse("run "+name, args, 2, func(fs *flag.FlagSet, f *flags) {
 		continuedConfigFlag(fs, f)
 		fs.StringVar(&f.expectStop, "expect-stop", "", "") // the run page's, and in no help
+		fs.StringVar(&f.seen, "seen", "", "the `code` of the stop that this answers, as the command that ygg printed for the stop has it; needed")
 		if name == "approve" {
 			fs.StringVar(&f.decisions, "decisions", "", "a ygg.decisions/v1 `file`: decisions under ids of your own, and answers to the design's open questions by their ids; not with --note")
 			fs.StringVar(&f.note, "note", "", "shorthand for a decisions file with one decision, whose `text` is this one line, under the next free id: note-<gate>, then note-<gate>-2, …")
@@ -597,6 +599,10 @@ func (c *command) decide(name string, args []string) int {
 	if err := c.findRun(f, pos[0]); err != nil {
 		return c.refuse(err)
 	}
+	// Before a source is asked or anything is sent: an answer to another stop changes nothing (change a-run-that-waits).
+	if err := c.checkSeen(f, pos[0], pos[1]); err != nil {
+		return c.refuse(err)
+	}
 	done, err := c.checkThenSendPending(f, pos[0], false)
 	if err != nil {
 		return c.refuse(err)
@@ -639,6 +645,9 @@ func (c *command) decide(name string, args []string) int {
 	}
 	defer r.Close()
 	if err := expect.check(r, pos[1]); err != nil { // the run's lock is held: the stop stays the one that is compared
+		return c.refuse(err)
+	}
+	if err := engine.CheckSeen(c.ctx, r.Project, r.Dir, r.State, pos[1], f.seen); err != nil { // again, with the lock held
 		return c.refuse(err)
 	}
 	atPart := r.State.PendingGate == gungnir.GatePartDone && pos[1] == string(gungnir.GatePartDone) // a graph may have a node of that name
@@ -709,6 +718,23 @@ func (e *expectedStop) check(r *run.Run, node string) error {
 		return fmt.Errorf("the answer is not to the stop that run %s waits at now, so it was not given. Load the page again", r.State.ID)
 	}
 	return nil
+}
+
+// checkSeen is engine.CheckSeen of the run id as its files are now, with no lock. A run that another ygg works on is
+// left to the open of the run, which says so.
+func (c *command) checkSeen(f *flags, id, gate string) error {
+	dir := run.Dir(f.project, id)
+	s, err := run.LoadStateToRead(dir)
+	if err != nil {
+		return err
+	}
+	if s.Status == run.StatusRunning {
+		if held, known := runLocked(dir); held || !known {
+			return nil
+		}
+	}
+	s.CommandProject = f.named()
+	return engine.CheckSeen(c.ctx, f.project, dir, s, gate, f.seen)
 }
 
 // singleLine reports whether a shorthand is one line: no newline, carriage return, tab or other control character, and
@@ -874,7 +900,7 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 		if r.State.PendingGate == gungnir.GateUI {
 			shell.Tell(c.out, "Review the screens first: %s. approve and reject then read the choices saved there.\n", r.State.Command("run review", out.Gate))
 		}
-		approval, rejection := r.State.Command("run approve", out.Gate), r.State.Command("run reject", out.Gate)
+		approval, rejection := r.State.Answer("run approve", out.Gate), r.State.Answer("run reject", out.Gate)
 		switch {
 		case reject && approve:
 			shell.Tell(c.out, "Run %s stopped at approval point %s. Read %s, then run one of:\n"+
@@ -908,10 +934,10 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 func (c *command) reportWait(r *run.Run, out engine.Outcome) {
 	shell.Tell(c.out, "Run %s waits before the part %q, at the approval point %s. Nothing runs meanwhile. What to do:\n", r.State.ID, out.Part, out.Gate)
 	for _, w := range out.Waits {
-		shell.Tell(c.out, "- %s\n", w.Line())
+		shell.Tell(c.out, "- %s\n", r.State.WithCode(w.Line()))
 	}
 	if len(out.Waits) == 0 {
-		shell.Tell(c.out, "- run: %s\n", r.State.Command("run approve", out.Gate))
+		shell.Tell(c.out, "- run: %s\n", r.State.Answer("run approve", out.Gate))
 	}
 }
 
@@ -1119,7 +1145,7 @@ func (c *command) printParts(dir string, s *run.State) {
 		for _, w := range waits {
 			inShort := func(o run.PartWait) bool { return o.Repository == w.Repository && o.Short != "" }
 			if w.Short != "" || !slices.ContainsFunc(waits, inShort) {
-				short = append(short, w.ShortLine())
+				short = append(short, s.WithCode(w.ShortLine()))
 			}
 		}
 		for _, line := range short {

@@ -45,7 +45,7 @@ func Parts(runDir string, s *run.State) ([]schema.RunViewPart, error) {
 		case i == next:
 			v.State = schema.PartWaiting
 			for _, w := range WaitsOf(runDir, s, i) {
-				v.Lines = append(v.Lines, w.Line())
+				v.Lines = append(v.Lines, s.WithCode(w.Line()))
 			}
 		case p.Merged != "":
 			v.State = schema.PartMerged

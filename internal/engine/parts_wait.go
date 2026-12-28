@@ -609,9 +609,10 @@ func inOrder(commands []string) string {
 
 // stopAtPart stops the run before the part of the task that comes next, as a gate node stops: a gate file with a line for each
 // wait, gate_pending, and the run saved as stopped.
-func stopAtPart(r *run.Run, nodes []schema.Node, waits []Wait) (Outcome, error) {
+func stopAtPart(ctx context.Context, r *run.Run, nodes []schema.Node, waits []Wait) (Outcome, error) {
 	s := r.State
 	n := nodes[s.Position]
+	newStop(r, n, gungnir.GatePartDone)
 	file, err := writePartFile(r, nodes, waits)
 	if err != nil {
 		return Outcome{}, err
@@ -629,6 +630,9 @@ func stopAtPart(r *run.Run, nodes []schema.Node, waits []Wait) (Outcome, error) 
 	}
 	reached("gate_pending")
 	s.Status, s.Pending, s.PendingGate = run.StatusStopped, n.ID, gungnir.GatePartDone
+	if err := recordShown(ctx, r, file); err != nil {
+		return Outcome{}, err
+	}
 	if err := r.Save(); err != nil {
 		return Outcome{}, err
 	}
@@ -646,7 +650,7 @@ func writePartFile(r *run.Run, nodes []schema.Node, waits []Wait) (string, error
 	fmt.Fprintf(&b, "# The run waits before the part %q (%s)\n\n", s.Parts[at].Repository, gungnir.GatePartDone)
 	fmt.Fprintf(&b, "- Run: %s\n- Mode: %s\n- Time: %s\n\n## What to do\n\n", s.ID, s.Mode, time.Now().UTC().Format(time.RFC3339))
 	for _, w := range waits {
-		b.WriteString("- " + w.Line() + "\n")
+		b.WriteString("- " + s.WithCode(w.Line()) + "\n")
 	}
 	b.WriteString("\nThe run goes on when nothing is left to wait for. Until then nothing runs, and no later part goes ahead of this one.\n")
 	b.WriteString(notesOf(s.Parts[at].Tries))
@@ -683,6 +687,13 @@ func leavePart(s *run.State) {
 // are new, as the status and the views show them.
 func waiting(ctx context.Context, r *run.Run) (Outcome, error) {
 	out := Outcome{Status: run.StatusStopped, Gate: r.State.WaitsAt()}
+	said, err := recordAgain(ctx, r)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if said != "" {
+		out.Warn = append(out.Warn, said)
+	}
 	if r.State.PendingGate != gungnir.GatePartDone {
 		return out, nil
 	}
@@ -708,7 +719,11 @@ func waiting(ctx context.Context, r *run.Run) (Outcome, error) {
 	if !looked && slices.Equal(out.Waits, r.State.Parts[at].Waits) {
 		return out, nil
 	}
-	if _, err := writePartFile(r, r.Nodes(), out.Waits); err != nil {
+	file, err := writePartFile(r, r.Nodes(), out.Waits)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if err := recordShown(ctx, r, file); err != nil {
 		return Outcome{}, err
 	}
 	return out, r.Save()

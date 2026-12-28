@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -220,7 +221,7 @@ func linesAt(t *testing.T, r *run.Run) string {
 	}
 	var b strings.Builder
 	for _, w := range waits {
-		b.WriteString(w.Line() + "\n")
+		b.WriteString(unseen(w.Line()) + "\n")
 	}
 	return b.String()
 }
@@ -1045,5 +1046,33 @@ func TestARefusedAnswerWritesTheGateFileAgain(t *testing.T) {
 	}
 	if text := partFile(t, r, "part-done-2.md"); strings.Contains(text, "its work is not on the branch") || !strings.Contains(text, "open a pull request for the branch ") {
 		t.Errorf("the gate file is\n%s", text)
+	}
+}
+
+// Each line that an answer writes holds what was seen, the same on each, also when the run stays at the stop and no
+// gate_approved is written.
+func TestEveryLineOfAPartsAnswerHoldsWhatWasSeen(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(lib), partOf(web), partOf(report, needsLive(api), needsLive(lib), needsLive(web)))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	standsAt(t, r, report, api, lib, web)
+	code := wantStopRecord(t, r).Code
+	squashed(t, r, api)
+	squashed(t, r, lib)
+	answersPart(t, r, schema.Decisions{}, PartAnswer{Live: []string{api, lib}})
+	lines := slices.Concat(eventsNamed(t, r, gungnir.EventPartMerged), eventsNamed(t, r, gungnir.EventPartLive))
+	if len(lines) != 4 || r.State.PendingGate != gungnir.GatePartDone {
+		t.Fatalf("the run waits at %q with the lines %+v; want the two merges and the two words, and the stop", r.State.PendingGate, lines)
+	}
+	for _, e := range lines {
+		if e.Seen == nil || e.Seen.Code != code || len(e.Seen.Shown) == 0 || !reflect.DeepEqual(e.Seen, lines[0].Seen) {
+			t.Errorf("the line %s of %s holds %+v; want what was seen at the stop %s, as on the others", e.Name, e.Repository, e.Seen, code)
+		}
+	}
+	if len(eventsNamed(t, r, gungnir.EventGateApproved)) != 0 {
+		t.Error("the answer that stays at the stop approved the gate")
+	}
+	if next := wantStopRecord(t, r).Code; next == code {
+		t.Error("the answer left the stop its code")
 	}
 }

@@ -118,7 +118,7 @@ func TestARejectionOfALoopThatGaveUpReachesEachReviewerAsTheOperatorsRuling(t *t
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-3.md"))
 	for _, want := range []string{"The reason goes to the implementer's next attempt, as its rejection input, and to each reviewer of the loop, as the operator's ruling",
 		"A note goes to each reviewer of the loop, and to the implementer, as the operator's ruling"} {
-		if !strings.Contains(string(gate), want) {
+		if !strings.Contains(unseen(string(gate)), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gate)
 		}
 	}

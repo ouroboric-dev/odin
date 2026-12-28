@@ -1,0 +1,281 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
+
+	"github.com/ouroboric-dev/odin/internal/leaf"
+	"github.com/ouroboric-dev/odin/internal/ledger"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/tree"
+)
+
+// What a stop shows, and the answer that is bound to it (change a-run-that-waits, part A). Every stop takes a record
+// (newStop) before it writes its file, so that the file's commands hold the code, and fills it (recordShown) before the
+// Save that stops the run. CheckSeen holds an answer to it.
+
+// newStop gives the run a new stop record at node n for the approval point point.
+func newStop(r *run.Run, n schema.Node, point gungnir.Gate) { r.State.NewStop(n.ID, point) }
+
+// recordShown puts into the stop's record what the stop shows, as it is now: its gate file, gate (in the run folder);
+// the typed outputs of the nodes since the last gate and of the node the run stands at, and the files that they
+// published; and the head of each leaf's branch of the run, which is what an answer lets the run land.
+func recordShown(ctx context.Context, r *run.Run, gate string) error {
+	s := r.State
+	var shown []gungnir.SeenItem
+	add := func(kind gungnir.SeenKind, root, name string) error {
+		hash, found, err := fileHash(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			return err
+		}
+		if !found && kind == gungnir.SeenGateFile {
+			return fmt.Errorf("the gate file of the stop, %s in the run folder, is not there", name)
+		}
+		if found && !slices.ContainsFunc(shown, func(i gungnir.SeenItem) bool { return i.Kind == kind && i.Name == name }) {
+			shown = append(shown, gungnir.SeenItem{Kind: kind, Name: name, Hash: hash})
+		}
+		return nil
+	}
+	if err := add(gungnir.SeenGateFile, r.Dir, filepath.ToSlash(gate)); err != nil {
+		return err
+	}
+	nodes := sinceLastGate(r)
+	if s.Position < len(r.Nodes()) {
+		nodes = append(slices.Clone(nodes), r.Nodes()[s.Position])
+	}
+	for _, n := range nodes {
+		ids := []string{n.ID}
+		for _, b := range n.Body {
+			ids = append(ids, b.ID)
+		}
+		for _, key := range slices.Sorted(maps.Keys(s.Outputs)) {
+			// A fanout keeps the answer of each item under its body's id and the item's.
+			if slices.ContainsFunc(ids, func(id string) bool { return key == id || len(n.Body) > 0 && strings.HasPrefix(key, id+"-") }) {
+				if err := add(gungnir.SeenOutput, r.Dir, s.Outputs[key].Path); err != nil {
+					return err
+				}
+			}
+		}
+		for _, f := range s.Published[n.ID] {
+			if err := add(gungnir.SeenFile, r.Project, f.Path); err != nil {
+				return err
+			}
+		}
+	}
+	for _, repo := range slices.Sorted(maps.Keys(s.Leaves)) {
+		head, err := branchHead(ctx, r.Project, repo, s.Leaves[repo].Branch)
+		if err != nil {
+			return err
+		}
+		if head != "" {
+			shown = append(shown, gungnir.SeenItem{Kind: gungnir.SeenCommit, Name: repo, Hash: head})
+		}
+	}
+	s.Stop.Shown = shown
+	return nil
+}
+
+// fileHash is the hex SHA-256 of the file at path, and whether it is there: of no bytes when it is not.
+func fileHash(path string) (hash string, found bool, err error) {
+	data, err := os.ReadFile(path) //nolint:gosec // a path that Odin recorded, in the run folder or the project
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", false, err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), err == nil, nil
+}
+
+// branchHead is the commit of the branch of the leaf at repo of project, "" when the leaf or the branch is not there.
+// It runs git with the leaf's git dir as the tree gives it, never the one that the leaf's .git file names.
+func branchHead(ctx context.Context, project, repo, branch string) (string, error) {
+	root, rel, err := tree.FindRoot(ctx, project)
+	if err != nil {
+		return "", err
+	}
+	node, err := tree.Locate(ctx, root, filepath.Join(rel, filepath.FromSlash(repo)))
+	if err != nil || !node.Present {
+		return "", err
+	}
+	l, err := leaf.Open(node)
+	if err != nil {
+		return "", err
+	}
+	head, err := l.Rev(ctx, "refs/heads/"+branch)
+	if err != nil {
+		return "", ctx.Err()
+	}
+	return head, nil
+}
+
+// changedSince names what the stop showed that is another one now.
+func changedSince(ctx context.Context, project, dir string, s *run.State) ([]string, error) {
+	var changed []string
+	for _, item := range s.Stop.Shown {
+		var now string
+		var err error
+		switch item.Kind {
+		case gungnir.SeenCommit:
+			var branch string
+			if rec, ok := s.Leaves[item.Name]; ok {
+				branch = rec.Branch
+			}
+			now, err = branchHead(ctx, project, item.Name, branch)
+		case gungnir.SeenFile:
+			now, _, err = fileHash(filepath.Join(project, filepath.FromSlash(item.Name)))
+		default:
+			now, _, err = fileHash(filepath.Join(dir, filepath.FromSlash(item.Name)))
+		}
+		if err != nil {
+			return nil, err
+		}
+		if now != item.Hash {
+			changed = append(changed, item.Name)
+		}
+	}
+	return changed, nil
+}
+
+// CheckSeen refuses an answer at the approval point gate with the code seen, for the run of s in dir of project,
+// unless seen is the code of the stop that the run waits at and what that stop showed is unchanged. It reads, and
+// writes nothing. A command makes it before it asks a source or sends anything, and again with the run's lock held.
+func CheckSeen(ctx context.Context, project, dir string, s *run.State, gate, seen string) error {
+	show, resume := s.Command("view status"), s.Command("run resume")
+	switch {
+	case s.Status != run.StatusStopped || s.Pending == "":
+		return fmt.Errorf("run %s isn't waiting at an approval point. This says where it stands: %s", s.ID, show)
+	case s.WaitsAt() != gate:
+		return fmt.Errorf("run %s is waiting at %s, not %s", s.ID, s.WaitsAt(), gate)
+	case s.Stop == nil:
+		return fmt.Errorf("run %s was stopped by an older ygg, which kept no record of what it showed, so it takes no answer yet. This records it: %s", s.ID, resume)
+	case seen == "":
+		return fmt.Errorf("an answer needs --seen <code>, the code of the stop it is given to. This shows the stop: %s", show)
+	case seen != s.Stop.Code:
+		return fmt.Errorf("%s is not the code of the stop that run %s waits at now, so the answer was not given. This shows the stop: %s", seen, s.ID, show)
+	}
+	changed, err := changedSince(ctx, project, dir, s)
+	if err != nil {
+		return err
+	}
+	if len(changed) > 0 {
+		return fmt.Errorf("what run %s showed at this stop changed since: %s. The answer was not given. This shows the stop: %s. This records what is there now, under a new code: %s",
+			s.ID, strings.Join(changed, ", "), show, resume)
+	}
+	return nil
+}
+
+// recordAgain is what a resume does at a stop: it keeps the record of a stop whose files are unchanged. It makes one
+// for a stop that an older ygg made. When something that the stop showed changed, it records what is there now under a
+// new code, which the gate file then holds, saves, and says so.
+func recordAgain(ctx context.Context, r *run.Run) (said string, err error) {
+	s := r.State
+	if s.Stop == nil {
+		gate, err := stopGateFile(r)
+		if err != nil {
+			return "", err
+		}
+		if gate == "" {
+			return "", fmt.Errorf("the ledger of run %s names no gate file for the stop, so what it showed can't be recorded: start a new run", s.ID)
+		}
+		newStop(r, schema.Node{ID: s.Pending}, s.PendingGate)
+		if err := recordShown(ctx, r, gate); err != nil {
+			return "", err
+		}
+		return "", r.Save()
+	}
+	changed, err := changedSince(ctx, r.Project, r.Dir, s)
+	if err != nil || len(changed) == 0 {
+		return "", err
+	}
+	i := slices.IndexFunc(s.Stop.Shown, func(i gungnir.SeenItem) bool { return i.Kind == gungnir.SeenGateFile })
+	if i < 0 {
+		return "", fmt.Errorf("the record of the stop of run %s names no gate file", s.ID)
+	}
+	gate, old := s.Stop.Shown[i].Name, s.Stop.Code
+	_, there, err := fileHash(filepath.Join(r.Dir, filepath.FromSlash(gate)))
+	if err != nil {
+		return "", err
+	}
+	// Only the file of part-done can be written again from what run.json holds. No answer is bound to a file that is gone.
+	if !there && s.PendingGate != gungnir.GatePartDone {
+		return "", fmt.Errorf("the gate file of this stop, %s in the run folder, is gone, so what it showed can't be recorded: put it back, or start a new run", gate)
+	}
+	s.Reissue(s.Pending, s.PendingGate)
+	if at := partToStart(s, r.Nodes()); !there && at >= 0 {
+		if _, err := writePartFile(r, r.Nodes(), s.Parts[at].Waits); err != nil {
+			return "", err
+		}
+	}
+	if err := recode(filepath.Join(r.Dir, filepath.FromSlash(gate)), old, s.Stop.Code); err != nil {
+		return "", err
+	}
+	if err := recordShown(ctx, r, gate); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("what this stop showed changed since: %s. It is recorded as it is now: read it again, and answer with the new code, %s",
+		strings.Join(changed, ", "), s.Stop.Code), r.Save()
+}
+
+// recode replaces the code old with the code now in the commands of the gate file at path, when it is there.
+func recode(path, old, now string) error {
+	data, err := os.ReadFile(path) //nolint:gosec // the gate file, in the run folder
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, bytes.ReplaceAll(data, []byte(run.SeenArgs(old)), []byte(run.SeenArgs(now))), 0o644) //nolint:gosec // as readable as run.json
+}
+
+// stopGateFile is the file of the stop that the run waits at, as the ledger's last gate_pending line of its node names
+// it, "" when there is none.
+func stopGateFile(r *run.Run) (string, error) {
+	gate := ""
+	_, err := ledger.Has(filepath.Join(r.Dir, "ledger.jsonl"), func(e gungnir.Event) bool {
+		if e.Name == gungnir.EventGatePending && e.Node == r.State.Pending {
+			gate = e.GateFile
+		}
+		return false
+	})
+	return gate, err
+}
+
+// seenOf is what the ledger line of an answer says it was bound to: the stop's code and record, and in given the
+// SHA-256 of what the person gave with the answer, their decisions and more, each as JSON; of no bytes when they gave
+// nothing. The person's login is never part of it: a hash of a login can be guessed. It is nil for a stop with no
+// record.
+func seenOf(r *run.Run, d schema.Decisions, more ...any) (*gungnir.Seen, error) {
+	stop := r.State.Stop
+	if stop == nil || len(stop.Shown) == 0 {
+		return nil, nil
+	}
+	if given(d) {
+		more = append([]any{d}, more...)
+	}
+	var data []byte
+	for _, g := range more {
+		j, err := json.Marshal(g)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains([]string{`null`, `""`, `[]`, `{}`}, string(j)) {
+			data = append(append(data, j...), '\n')
+		}
+	}
+	sum := sha256.Sum256(data)
+	return &gungnir.Seen{Code: stop.Code, Shown: stop.Shown, Given: hex.EncodeToString(sum[:])}, nil
+}

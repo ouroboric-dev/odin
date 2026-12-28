@@ -135,7 +135,7 @@ function start() {
         return null;
       }
       try { localStorage.setItem(kept, JSON.stringify(c)); } catch (e) { /* the download holds them */ }
-      return {decisions: decisions, command: decisions.reason ? 'ygg run reject' : 'ygg run approve'};
+      return {decisions: decisions, command: decisions.reason ? page.dataset.reject : page.dataset.approve};
     }
     const key = location.pathname.split('/')[2];
     try {

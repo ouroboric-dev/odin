@@ -209,15 +209,16 @@ func TestABlockedImplementerStopsTheRun(t *testing.T) {
 		t.Errorf("a check ran, or the ledger lacks the reason:\n%s", text)
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-1.md"))
+	wantRecorded(t, wantStopRecord(t, r), gungnir.SeenGateFile, "gates/build-1.md")
 	for _, want := range []string{"Reason: implementer-blocked", "The task names a contract I was not given.", "    ## Brief",
 		"The implementer answered that it could not do the work",
 		"ygg run reject " + r.State.ID + ` build --reason "..." | --decisions <file>`,
 		"ygg run approve " + r.State.ID + ` build [--note "..." | --decisions <file>]`} {
-		if !strings.Contains(string(gate), want) {
+		if !strings.Contains(unseen(string(gate)), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gate)
 		}
 	}
-	if strings.Contains(string(gate), "\n## Brief") {
+	if strings.Contains(unseen(string(gate)), "\n## Brief") {
 		t.Errorf("the implementer's reason starts a heading of the gate file:\n%s", gate)
 	}
 	if !Approvable(r) || !Rejectable(r) {

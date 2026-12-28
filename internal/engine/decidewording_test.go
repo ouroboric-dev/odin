@@ -95,7 +95,7 @@ func gateFileOf(t *testing.T, r *run.Run, gate string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	return unseen(string(b))
 }
 
 func TestTheGateFileSaysWhatApprovingDoesBeforeThePersonDecides(t *testing.T) {
