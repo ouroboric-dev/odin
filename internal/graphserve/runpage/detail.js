@@ -691,6 +691,7 @@
       saidEarlier = false;
       copied = '';
     } else {
+      if (before.seen !== doc.waiting.seen) saidEarlier = false; // the words are of this stop now
       var does = YggRun.waitOf(doc);
       if (did && does && did.button !== does.button) held = { waiting: doc.waiting, until: Date.now() + NEW_STOP };
     }

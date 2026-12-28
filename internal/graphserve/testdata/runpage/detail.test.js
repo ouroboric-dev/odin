@@ -88,7 +88,7 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, seen: 
 
 (async () => {
   // The dialog answers the stop for which it was opened, whatever a poll brought since, and says that the run left it.
-  for (const next of [second, { ...first, gate: "guardrail-change" }, null]) {
+  for (const next of [second, { ...first, gate: "guardrail-change" }, { ...first, seen: "89ab0123" }, null]) {
     const page = boot();
     page.waiting = first;
     await page.detail.open("r1");
@@ -364,6 +364,17 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, seen: 
   await settle();
   assert.deepStrictEqual(between.posts[looks].body, names(between.waiting));
 
+  // That an answer was for an earlier stop is said until the next stop, also when only the code changed meanwhile.
+  between.waiting = { ...between.waiting, seen: "9ab01234" };
+  between.answer = { status: 409, json: { error: "Load the page again", earlier_stop: true } };
+  between.later(1000);
+  between.press("Look again and go on");
+  await settle();
+  assert.ok(between.has("Your answer did not count: it was for an earlier stop."));
+  between.waiting = { ...between.waiting, since: "2026-11-30T12:00:00Z", seen: "ab012345" };
+  await between.detail.refresh();
+  assert.ok(!between.has("Your answer did not count: it was for an earlier stop."), "it is not of this stop");
+
   // A reason that was sent and then refused by the command is in the dialog again, also after a resume renewed the code.
   const renewed = boot();
   renewed.waiting = first;
@@ -379,6 +390,19 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, seen: 
   renewed.confirm();
   await settle();
   assert.deepStrictEqual(renewed.posts[1].body, names(renewed.waiting, { reason: "the contract is wrong" }));
+
+  // At every other stop a new code is a new stop: something that it showed changed, and a press on its way must not land on it.
+  const changed = boot();
+  changed.waiting = first;
+  await changed.detail.open("r1");
+  changed.button("Approve").focus();
+  changed.waiting = { ...first, seen: "89ab0123" };
+  await changed.detail.refresh();
+  assert.ok(changed.has("The run stopped again: this is a new stop."));
+  assert.ok(/new stop/.test(changed.active().textContent));
+  changed.press("Approve");
+  await settle();
+  assert.deepStrictEqual(changed.posts, []);
 
   // A run that goes on has its parts, and no box.
   between.waiting = null;
