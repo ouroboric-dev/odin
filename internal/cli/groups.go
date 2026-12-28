@@ -16,7 +16,11 @@ var groupNotes = map[string]string{
 	"dashboard": "ygg dashboard workspace: a workspace is the operator's own slice of projects for the dashboard; it is not the work folder.",
 	"run":       "With no --project, a new run takes the nearest folder at or above the current one that holds umbrella.yaml.\nWith no --config, it reads factory.yaml in the current folder, else the one in the work folder of ygg init, and prints both paths.\nA factory.yaml found so inside a project is used only when it is committed and unchanged, and not on a run's branch; --config names any other.\n" + findNote,
 	"view":      findNote + "\nygg view status prints the project of the run and the folder of its records.",
-	"models":    "preset, server, sources, image and build are advanced.",
+	"layers": "Both work on the repository that holds the current folder. They read no factory.yaml, change no file of the repository, and fetch the layers above it with your git settings.\n" +
+		"check: a line for each rule that is broken, each limit that is loosened and each link that is missing; --children checks every repository below too, and --parent names the one that must be the parent.\n" +
+		"It exits with 0 when there is no problem, 1 when there is one, and 2 when it could not check all.\n" +
+		"show: the chain, the rules, the merged data and the exceptions in force, each with the layer that it comes from.",
+	"models": "preset, server, sources, image and build are advanced.",
 }
 
 const treeOnly = "acts on the tree that --project names (or the project the current folder is in) and on nothing outside it."

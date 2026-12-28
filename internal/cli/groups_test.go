@@ -28,7 +28,7 @@ func TestHelpShowsTheTenGroups(t *testing.T) {
 				seen = append(seen, m[1])
 			}
 		}
-		want := "init doctor project library run view backlog graph dashboard models sandbox"
+		want := "init doctor project library layers run view backlog graph dashboard models sandbox"
 		if got := strings.Join(seen, " "); got != want {
 			t.Errorf("ygg %s: groups %q, want %q", a, got, want)
 		}
@@ -48,6 +48,7 @@ func TestGroupHelpListsSubcommands(t *testing.T) {
 		"run":       {"start", "resume", "rm", "clean", "report"},
 		"view":      {"status", "metrics", "board"},
 		"library":   {"pin"},
+		"layers":    {"check [--children] [--parent <owner>/<repository>]", "show", "current folder"},
 		"dashboard": {"serve", "url", "rotate-key", "workspace", "not the work folder"},
 		"models":    {"preset", "(advanced)", "advanced"},
 	}
@@ -66,7 +67,7 @@ func TestGroupHelpListsSubcommands(t *testing.T) {
 
 func TestGroupUnknownSubcommandIsRefused(t *testing.T) {
 	t.Parallel()
-	for _, g := range []string{"run", "view", "project", "library", "dashboard"} {
+	for _, g := range []string{"run", "view", "project", "library", "layers", "dashboard"} {
 		code, out, errs := runYgg(g, "nope")
 		if code != 2 || out != "" || !strings.Contains(errs, "ygg "+g+`: unknown subcommand "nope"`) || !strings.Contains(errs, "  ygg "+g) {
 			t.Errorf("ygg %s nope: exit %d, stderr %q", g, code, errs)

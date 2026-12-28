@@ -1,0 +1,29 @@
+chain
+  top   https://github.com/org/top.git   1111111111111111111111111111111111111111
+  mid   https://github.com/org/mid.git   1111111111111111111111111111111111111111
+  leaf  https://github.com/org/leaf.git  working tree
+
+rules
+  top
+    TO-AA-01 (MUST) Names say what a thing is
+    TO-AA-02 (MAY) A `title` with <marks>
+  mid
+    MI-AA-01 (SHOULD) Second
+
+data
+  standards/hvergelmir/baseline.yaml
+    images.min_age_days: 14  (mid)
+    images.pinned:
+      - go  (top)
+      - node  (top)
+      - python  (mid)
+      - {"from":2026-12-25,"name":"rust"}  (leaf)
+    owner.name: a team  (mid)
+    owner.since: 2026-12-25  (mid)
+  standards/notes/list.yaml
+    - one  (leaf)
+    - two  (leaf)
+
+exceptions in force
+  EX-2026-001  TO-AA-01  (top)  last day 2026-12-25
+  EX-2026-002  TO-AA-01  (top)  last day 2027-06-12

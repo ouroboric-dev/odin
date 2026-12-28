@@ -179,6 +179,7 @@ var writers = map[string]bool{
 	"tracker.WriteAllNames": true, "tracker.WriteBoardNames": true,
 	"cmp.WriteText": true, "runs[0].WriteText": true, "runs[0].WriteTextWithCap": true, "metrics.WriteRepairPath": true,
 	"metrics.WriteRange": true, "metrics.WriteCost": true, "metrics.WriteCapLine": true,
+	"layers.Print": true, // of Gungnir: each line is its own, and what does not print is escaped
 }
 
 // commands are the names of a *command, by which the test knows its outputs: it refuses another name.
