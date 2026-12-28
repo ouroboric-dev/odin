@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -148,10 +149,8 @@ func (h *Holder) Add(f *schema.Factory) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, t := range f.Trackers {
-		if h.started && t.TokenEnv != "" && !h.secret[t.TokenEnv] && h.set(t.TokenEnv) {
-			return fmt.Errorf("trackers.%s.token_env names %s: %w", t.Project, t.TokenEnv, ErrAddedLate)
-		}
+	if err := h.late(f); err != nil {
+		return err
 	}
 	h.configs = append(h.configs, f)
 	var unsetErr error
@@ -174,6 +173,20 @@ func (h *Holder) Add(f *schema.Factory) error {
 	return unsetErr
 }
 
+// late is the refusal of a config that comes too late: it names, for a token, a variable that is set and that a
+// command which has started was given. Add refuses such a config and CanGive says no to it. h.mu is held.
+func (h *Holder) late(f *schema.Factory) error {
+	if !h.started {
+		return nil
+	}
+	for _, t := range f.Trackers {
+		if t.TokenEnv != "" && !h.secret[t.TokenEnv] && h.set(t.TokenEnv) {
+			return fmt.Errorf("trackers.%s.token_env names %s: %w", t.Project, t.TokenEnv, ErrAddedLate)
+		}
+	}
+	return nil
+}
+
 // set says whether the environment the holder was given has the variable name.
 func (h *Holder) set(name string) bool {
 	return slices.ContainsFunc(h.environ, func(kv string) bool {
@@ -191,13 +204,15 @@ func (h *Holder) Seal() {
 	h.sealed = true
 }
 
-// CanGive says whether everything that the roles of f and the tracker entries need can be given with no command run:
-// each source is the one of the config the holder was made from, and its command has answered or its variable is set.
-// A token_env variable that is set and empty passes, as for Need. It runs no command and waits for none.
+// CanGive says whether the holder can take f and give everything that its roles and the tracker entries need with no
+// command run. It says no when Add would refuse f with ErrAddedLate, so that a caller has this one question to ask.
+// A role's source is the one of the config the holder was made from, and a tracker entry is wholly an entry of that
+// config; its command has answered or its variable is set. A token_env variable that is set and empty passes, as for
+// Need. It runs no command and waits for none.
 func (h *Holder) CanGive(f *schema.Factory, roles []string, trackers ...schema.FactoryTracker) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed {
+	if h.closed || h.late(f) != nil {
 		return false
 	}
 	answered := func(key string, command []string) bool {
@@ -222,12 +237,15 @@ func (h *Holder) CanGive(f *schema.Factory, roles []string, trackers ...schema.F
 		}
 	}
 	for _, t := range trackers {
-		command := tokenCommand(t)
+		var command []string
+		if t.Token != nil {
+			command = t.Token.Command
+		}
 		if len(command) == 0 && t.TokenEnv == "" {
 			continue
 		}
 		if !slices.ContainsFunc(h.configs[0].Trackers, func(made schema.FactoryTracker) bool {
-			return made.Project == t.Project && made.TokenEnv == t.TokenEnv && slices.Equal(tokenCommand(made), command)
+			return reflect.DeepEqual(made, t)
 		}) {
 			return false
 		}
@@ -240,14 +258,6 @@ func (h *Holder) CanGive(f *schema.Factory, roles []string, trackers ...schema.F
 		}
 	}
 	return true
-}
-
-// tokenCommand is the command that gives the token of t, or none.
-func tokenCommand(t schema.FactoryTracker) []string {
-	if t.Token == nil {
-		return nil
-	}
-	return t.Token.Command
 }
 
 // Close stops every command that still runs, and returns when they have ended: no command outlives the holder. A

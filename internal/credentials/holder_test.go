@@ -862,6 +862,7 @@ func TestCanGive(t *testing.T) {
 		"a tracker's other command":         {f: made, trackers: []schema.FactoryTracker{byCommand("acme/shop", other)}},
 		"a tracker's variable for command":  {f: made, trackers: []schema.FactoryTracker{byVariable("acme/shop", "BLOG_PAT")}},
 		"a tracker's other variable":        {f: made, trackers: []schema.FactoryTracker{byVariable("acme/docs", "BLOG_PAT")}},
+		"an added tracker by a given name":  {f: made, trackers: []schema.FactoryTracker{byVariable("acme/blog", "DOCS_PAT")}},
 	} {
 		if got := h.CanGive(c.f, c.roles, c.trackers...); got != c.want {
 			t.Errorf("%s: CanGive() = %t, want %t", name, got, c.want)
@@ -890,5 +891,138 @@ func TestCanGive(t *testing.T) {
 	h.Close()
 	if h.CanGive(made, writer) {
 		t.Error("CanGive() of a closed holder, want no")
+	}
+}
+
+// The whole of a tracker's entry is what the holder was made from: its token is handed to what the entry says.
+func TestCanGiveComparesTheWholeEntry(t *testing.T) {
+	t.Parallel()
+	entry := func() schema.FactoryTracker {
+		return schema.FactoryTracker{Project: "acme/docs", Kind: "command", Command: "made-up-adapter", Scope: "acme/docs",
+			URL: "https://tracker.invalid", TokenEnv: "DOCS_PAT", Settings: map[string]string{"run": "made-up"}}
+	}
+	h := New(&schema.Factory{Trackers: []schema.FactoryTracker{entry()}}, environ("DOCS_PAT=made-up-docs"), nil, true)
+	defer h.Close()
+	if !h.CanGive(&schema.Factory{}, nil, entry()) {
+		t.Error("CanGive() of the same entry read anew = false, want true")
+	}
+	for name, change := range map[string]func(*schema.FactoryTracker){
+		"another kind":    func(e *schema.FactoryTracker) { e.Kind = "other" },
+		"another command": func(e *schema.FactoryTracker) { e.Command = "made-up-other" },
+		"another scope":   func(e *schema.FactoryTracker) { e.Scope = "acme/all" },
+		"another url":     func(e *schema.FactoryTracker) { e.URL = "https://other.invalid" },
+		"other settings":  func(e *schema.FactoryTracker) { e.Settings["run"] = "container" },
+		"no settings":     func(e *schema.FactoryTracker) { e.Settings = nil },
+	} {
+		changed := entry()
+		change(&changed)
+		if h.CanGive(&schema.Factory{}, nil, changed) {
+			t.Errorf("%s: CanGive() = true, want false", name)
+		}
+	}
+}
+
+// CanGive says no to a config that Add would refuse as too late.
+func TestCanGiveRefusesWhatAddRefuses(t *testing.T) {
+	t.Parallel()
+	first := claudeBy(script(t, `echo made-up-claude`))
+	first.Roles = map[string]schema.Role{"writer": {Agent: "claude-code"}}
+	with := func(variable string) *schema.Factory {
+		f := *first
+		f.Trackers = []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: variable}}
+		return &f
+	}
+	h := New(first, environ("LATE_PAT=made-up-late"), nil, true)
+	defer h.Close()
+	// Before a command has started, the variable can still be kept from every command.
+	if !h.CanGive(with("LATE_PAT"), nil) {
+		t.Error("CanGive() before a command started = false, want true")
+	}
+	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	for variable, want := range map[string]bool{"LATE_PAT": false, "UNSET_PAT": true} {
+		f := with(variable)
+		if got := h.CanGive(f, []string{"writer"}); got != want {
+			t.Errorf("%s: CanGive() = %t, want %t", variable, got, want)
+		}
+		if err := h.Add(f); errors.Is(err, ErrAddedLate) == want {
+			t.Errorf("%s: Add() = %v, CanGive() said %t", variable, err, want)
+		}
+	}
+}
+
+// A command that still runs has given nothing yet; a holder sealed while it runs still waits for its answer.
+func TestACommandThatStillRuns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	f := claudeBy(script(t, `echo run >> "$1"; while [ ! -e "$2" ]; do sleep 0.01; done; echo made-up-claude`, started, release))
+	f.Roles = map[string]schema.Role{"writer": {Agent: "claude-code"}}
+	h := New(f, environ(), nil, true)
+	defer h.Close()
+	type got struct {
+		value string
+		err   error
+	}
+	first := make(chan got, 1)
+	go func() {
+		value, err := h.Get(context.Background(), schema.CredentialClaude)
+		first <- got{value, err}
+	}()
+	for deadline := time.Now().Add(time.Minute); lines(t, started) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the command did not start")
+		}
+	}
+	if h.CanGive(f, []string{"writer"}) {
+		t.Error("CanGive() while the command runs = true, want false")
+	}
+	h.Seal()
+	// A caller that has ended is told that it did not wait, and not that the command may not run.
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := h.Get(ended, schema.CredentialClaude); !errors.Is(err, context.Canceled) || errors.Is(err, ErrSealed) {
+		t.Errorf("Get() of an ended caller while the command runs = %v, want context.Canceled", err)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if g := <-first; g.err != nil || g.value != "made-up-claude" {
+		t.Errorf("Get() of the caller that waited through Seal = %q, %v", g.value, g.err)
+	}
+	if value, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || value != "made-up-claude" {
+		t.Errorf("Get() afterwards = %q, %v", value, err)
+	}
+	if !h.CanGive(f, []string{"writer"}) {
+		t.Error("CanGive() once the command has answered = false, want true")
+	}
+}
+
+// What is compared is the config the holder was made from: not a role's variable in place of its command, and not a
+// config that was taken later.
+func TestCanGiveComparesWithTheConfigItWasMadeFrom(t *testing.T) {
+	t.Parallel()
+	roles := map[string]schema.Role{"writer": {Agent: "claude-code"}}
+	f := claudeBy(script(t, `echo made-up-claude`))
+	f.Roles = roles
+	docs := schema.FactoryTracker{Project: "acme/docs", TokenEnv: "DOCS_PAT"}
+	h := New(f, environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-variable", "DOCS_PAT=made-up-docs"), nil, true)
+	defer h.Close()
+	// Taken before any command, as a process of several configs does.
+	if err := h.Add(&schema.Factory{Trackers: []schema.FactoryTracker{docs}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	if !h.CanGive(f, []string{"writer"}) {
+		t.Error("CanGive() of what the holder was made from = false, want true")
+	}
+	if h.CanGive(&schema.Factory{Roles: roles}, []string{"writer"}) {
+		t.Error("CanGive() of a role with no command now = true, want false")
+	}
+	if h.CanGive(&schema.Factory{}, nil, docs) {
+		t.Error("CanGive() of a tracker of a config taken later = true, want false")
 	}
 }
