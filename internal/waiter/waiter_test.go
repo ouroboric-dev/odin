@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,12 +33,15 @@ type fake struct {
 	length time.Duration
 	ran    []Answer
 	do     func(Answer, io.Writer, io.Writer) Outcome
-	before func() // Waiter.beforeTake
+	before func()        // Waiter.beforeTake
+	up     time.Duration // what the clock that is never set says, over the start
 }
 
 func newFake(t *testing.T) *fake {
 	t.Helper()
-	return &fake{dir: t.TempDir(), now: time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC), code: "0123abcd", waits: true, length: time.Hour}
+	f := &fake{dir: t.TempDir(), now: time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC), code: "0123abcd", waits: true, length: time.Hour}
+	put(t, filepath.Join(f.dir, "run.json"), "{}")
+	return f
 }
 
 func (f *fake) set(change func()) {
@@ -59,11 +65,18 @@ func (f *fake) runs() []Answer {
 }
 
 func (f *fake) waiter() *Waiter {
+	start := time.Now()
 	return &Waiter{Dir: f.dir, Poll: poll, Now: f.clock, beforeTake: f.before,
+		up: func() time.Time {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return start.Add(f.up)
+		},
 		Stop: func() (Stop, bool) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			return Stop{Code: f.code, For: f.length}, f.waits
+			_, err := os.Stat(filepath.Join(f.dir, "run.json"))
+			return Stop{Code: f.code, For: f.length}, f.waits && err == nil
 		},
 		Do: func(_ context.Context, a Answer, out, errw io.Writer) Outcome {
 			f.mu.Lock()
@@ -152,7 +165,7 @@ func pretend(t *testing.T, dir string) (end func()) {
 	return release
 }
 
-const standing = "mailbox.lock waiter.json waiter.lock work.lock" // what a waiting process has in the run's folder
+const standing = "mailbox.lock run.json waiter.json waiter.lock work.lock" // what a waiting process has in the run's folder
 
 func TestTheMailbox(t *testing.T) {
 	t.Parallel()
@@ -398,27 +411,45 @@ func TestTakeover(t *testing.T) {
 	})
 }
 
+// Both sides begin at a time of their own: the answer is taken, or not taken, or finds no process, and never otherwise
+// than its sender is told. Each of these has to have happened often enough for the turns to mean something.
 func TestAnAnswerAndTheEnd(t *testing.T) {
 	t.Parallel()
-	taken := 0
-	for i := range 1000 {
+	const turns = 900
+	var taken, notTaken, noWaiter, tookOver, busy int
+	after := func(d time.Duration) { time.Sleep(rand.N(d)) }
+	for i := range turns {
 		f := newFake(t)
+		f.before = func() { after(2 * time.Millisecond) }
 		ended := f.start(t)
-		late := make(chan struct{})
+		done := make(chan error, 1)
 		go func() {
-			defer close(late)
-			f.pass(2 * time.Hour)
+			after(4 * time.Millisecond)
+			if i%3 != 0 {
+				f.pass(2 * time.Hour)
+				done <- nil
+				return
+			}
+			done <- Takeover(context.Background(), f.dir, func() error { after(2 * time.Millisecond); return nil }, poll)
 		}()
-		if i%2 == 0 {
-			<-late
-		}
+		after(4 * time.Millisecond)
 		s := send(f.dir, Answer{Verb: "approve"})
-		<-late
+		switch err := <-done; {
+		case err == nil && i%3 == 0:
+			tookOver++
+		case errors.Is(err, ErrBusy):
+			busy++
+		case err != nil:
+			t.Fatalf("turn %d: Takeover() = %v", i, err)
+		}
 		ran := len(f.runs())
 		switch {
 		case s.err == nil && ran == 1:
 			taken++
-		case (errors.Is(s.err, ErrNoWaiter) || errors.Is(s.err, ErrNotTaken)) && ran == 0:
+		case errors.Is(s.err, ErrNotTaken) && ran == 0:
+			notTaken++
+		case errors.Is(s.err, ErrNoWaiter) && ran == 0:
+			noWaiter++
 		default:
 			t.Fatalf("turn %d: Send() = %v, and the answer was run %d time(s)", i, s.err, ran)
 		}
@@ -428,7 +459,321 @@ func TestAnAnswerAndTheEnd(t *testing.T) {
 			t.Fatalf("turn %d: the answer was run after its sender returned", i)
 		}
 	}
-	t.Logf("%d of 1000 were taken", taken)
+	t.Logf("%d taken, %d not taken, %d no waiter; %d takeovers, %d busy", taken, notTaken, noWaiter, tookOver, busy)
+	for name, n := range map[string]int{"taken": taken, "not taken": notTaken, "no waiter": noWaiter, "a takeover": tookOver} {
+		if n < 10 {
+			t.Errorf("%s happened %d time(s) in %d turns", name, n, turns)
+		}
+	}
+}
+
+// A takeover and a wait that begin at once both come to an end.
+func TestATakeoverAsAWaitBegins(t *testing.T) {
+	t.Parallel()
+	for i := range 30 {
+		f := newFake(t)
+		unlock, err := lock.Take(filepath.Join(f.dir, "mailbox.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		ended, taken := make(chan error, 1), make(chan error, 1)
+		go func() { ended <- f.waiter().Wait(ctx) }()
+		go func() { taken <- Takeover(context.Background(), f.dir, func() error { return nil }, poll) }()
+		time.Sleep(3 * poll)
+		unlock()
+		select {
+		case err := <-taken:
+			if err != nil {
+				t.Fatalf("turn %d: Takeover() = %v", i, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("turn %d: the takeover and the wait hold each other", i)
+		}
+		cancel()
+		<-ended
+	}
+}
+
+func TestASenderThatIsCancelled(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		taken bool
+		want  error
+	}{"with its answer pending": {false, ErrNotTaken}, "after the answer was taken": {true, ErrMaybeTaken}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			defer pretend(t, f.dir)()
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() {
+				_, err := Send(ctx, f.dir, Answer{Verb: "approve"}, io.Discard, io.Discard, poll)
+				done <- err
+			}()
+			path := filepath.Join(f.dir, "answer.json")
+			waitForFile(t, path)
+			if c.taken { // and is worked on
+				work, err := lock.Take(filepath.Join(f.dir, "work.lock"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer work()
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cancel()
+			if err := <-done; !errors.Is(err, c.want) || !errors.Is(err, context.Canceled) {
+				t.Errorf("Send() = %v, want %v and context.Canceled", err, c.want)
+			}
+			if _, err := os.Lstat(path); err == nil {
+				t.Error("the answer is still there")
+			}
+		})
+	}
+}
+
+func TestNoPendingAnswerIsTakenAfterTheEnd(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	f.before = cancel // the end is asked for between the look at the answer and its taking
+	ready := make(chan struct{})
+	w := f.waiter()
+	w.Ready = func() { close(ready) }
+	ended := make(chan error, 1)
+	go func() { ended <- w.Wait(ctx) }()
+	<-ready
+	answered := sending(f.dir, Answer{Verb: "approve"})
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Errorf("Wait() = %v", err)
+	}
+	if s := <-answered; !errors.Is(s.err, ErrNotTaken) && !errors.Is(s.err, ErrNoWaiter) {
+		t.Errorf("Send() = %v", s.err)
+	}
+	if len(f.runs()) != 0 {
+		t.Errorf("it was run: %+v", f.runs())
+	}
+}
+
+// The run's folder is removed while the process waits, as by ygg run rm: the removal works, and nothing is made again.
+func TestTheRunIsRemoved(t *testing.T) {
+	t.Parallel()
+	for i := range 200 {
+		f := newFake(t)
+		ended := f.start(t)
+		if err := os.RemoveAll(f.dir); err != nil {
+			t.Fatalf("turn %d: the removal: %v", i, err)
+		}
+		mustEnd(t, ended)
+		if _, err := os.Lstat(f.dir); err == nil {
+			t.Fatalf("turn %d: the folder is there again, with %v", i, names(t, f.dir))
+		}
+	}
+	t.Run("with no stop and no answer it ends without the mailbox", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		ended := f.start(t)
+		unlock, err := lock.Take(filepath.Join(f.dir, "mailbox.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		f.set(func() { f.waits = false })
+		mustEnd(t, ended)
+	})
+	t.Run("a sender whose run goes says that the answer may have been taken", func(t *testing.T) {
+		t.Parallel()
+		for _, what := range []string{"run.json", ""} {
+			f := newFake(t)
+			end := pretend(t, f.dir)
+			answered := sending(f.dir, Answer{Verb: "approve"})
+			waitForFile(t, filepath.Join(f.dir, "answer.json"))
+			if err := os.RemoveAll(filepath.Join(f.dir, what)); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case s := <-answered:
+				if !errors.Is(s.err, ErrMaybeTaken) {
+					t.Errorf("without %q: Send() = %v", what, s.err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("without %q: the sender still waits", what)
+			}
+			end()
+		}
+	})
+	t.Run("nothing is made for a run that is gone", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		defer pretend(t, f.dir)()
+		if err := os.Remove(filepath.Join(f.dir, "run.json")); err != nil {
+			t.Fatal(err)
+		}
+		if s := send(f.dir, Answer{Verb: "approve"}); !errors.Is(s.err, ErrNoWaiter) {
+			t.Errorf("Send() = %v", s.err)
+		}
+		if err := Takeover(context.Background(), f.dir, func() error { return nil }, poll); err == nil {
+			t.Error("Takeover() took it")
+		}
+		if got := strings.Join(names(t, f.dir), " "); got != "waiter.lock" {
+			t.Errorf("the folder holds %s", got)
+		}
+	})
+}
+
+func TestWhatIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	good := `{"id":"` + someID + `","verb":"approve","gate":"g"}`
+	outside := filepath.Join(t.TempDir(), "answer.json")
+	put(t, outside, good)
+	for name, place := range map[string]func(string) error{
+		"a link":   func(path string) error { return os.Symlink(outside, path) },
+		"a folder": func(path string) error { return os.Mkdir(path, 0o700) },
+		"a pipe":   func(path string) error { return syscall.Mkfifo(path, 0o600) },
+		"one that others can write": func(path string) error {
+			return errors.Join(os.WriteFile(path, []byte(good), 0o600), os.Chmod(path, 0o622))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			for _, file := range []string{"answer.json", "waiter.json", "result-" + someID + ".json"} {
+				path := filepath.Join(f.dir, file)
+				if err := place(path); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := read(path); ok {
+					t.Errorf("read() took %s", file)
+				}
+			}
+			defer pretend(t, f.dir)()
+			returns(t, "Until", func() {
+				if until, ok := Until(f.dir); ok {
+					t.Errorf("Until() = %v", until)
+				}
+			})
+			returns(t, "resultIn", func() {
+				if reply, ok := resultIn(filepath.Join(f.dir, "result-"+someID+".json")); ok {
+					t.Errorf("resultIn() = %+v", reply)
+				}
+			})
+			// The sender is told what is in the way, and nothing of it is removed.
+			returns(t, "Send", func() {
+				s := send(f.dir, Answer{Verb: "approve"})
+				if s.err == nil || errors.Is(s.err, ErrPending) || !strings.Contains(s.err.Error(), filepath.Join(f.dir, "answer.json")) {
+					t.Errorf("Send() = %v, want an error that names answer.json", s.err)
+				}
+			})
+			if _, err := os.Lstat(filepath.Join(f.dir, "answer.json")); err != nil {
+				t.Errorf("it was removed: %v", err)
+			}
+		})
+	}
+	t.Run("a file of another user", func(t *testing.T) {
+		t.Parallel()
+		info, err := os.Lstat(outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ownedAndSmall(info) || ownedAndSmall(others{info}) {
+			t.Error("the owner is not looked at")
+		}
+	})
+	t.Run("what a wait begins with removes no link and no pipe", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		path := filepath.Join(f.dir, "answer.json")
+		if err := os.Symlink(outside, path); err != nil {
+			t.Fatal(err)
+		}
+		f.start(t)
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("the link was removed: %v", err)
+		}
+	})
+}
+
+// others is a file's info as another user's.
+type others struct{ fs.FileInfo }
+
+func (o others) Sys() any {
+	st := *o.FileInfo.Sys().(*syscall.Stat_t)
+	st.Uid++
+	return &st
+}
+
+func returns(t *testing.T, what string, do func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); do() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s() does not return", what)
+	}
+}
+
+// What cannot be written, as on a full disk, ends no wait. A folder that takes no new file stands in for it.
+func TestWhatCannotBeWritten(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root writes into any folder")
+	}
+	shut := func(t *testing.T, dir string) (open func()) {
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Error(err)
+		}
+		open = func() {
+			if err := os.Chmod(dir, 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+		t.Cleanup(open)
+		return open
+	}
+	t.Run("the files for what an answer prints", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		shutNow := make(chan func(), 1)
+		var once sync.Once
+		f.before = func() { once.Do(func() { shutNow <- shut(t, f.dir) }) }
+		ended := f.start(t)
+		answered := sending(f.dir, Answer{Verb: "approve"})
+		open := <-shutNow
+		stillWaits(t, f, ended)
+		if _, err := os.Lstat(filepath.Join(f.dir, "answer.json")); err != nil || len(f.runs()) != 0 {
+			t.Errorf("the answer is not pending: %v, %d run", err, len(f.runs()))
+		}
+		open()
+		if s := <-answered; s.err != nil || len(f.runs()) != 1 {
+			t.Errorf("Send() = %v once it can be written, %d run", s.err, len(f.runs()))
+		}
+	})
+	for name, code := range map[string]string{"the result": "0123abcd", "the time of a new stop": "4567cdef"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			opened := make(chan func(), 1)
+			f.do = func(Answer, io.Writer, io.Writer) Outcome {
+				f.set(func() { f.code = code })
+				opened <- shut(t, f.dir)
+				return Outcome{}
+			}
+			ended := f.start(t)
+			answered := sending(f.dir, Answer{Verb: "approve"})
+			open := <-opened
+			stillWaits(t, f, ended)
+			if s := <-answered; !errors.Is(s.err, ErrMaybeTaken) {
+				t.Errorf("Send() = %v, want ErrMaybeTaken", s.err)
+			}
+			if until, ok := Until(f.dir); code != "0123abcd" && ok {
+				t.Errorf("Until() = %v, the time of the stop before", until)
+			}
+			open()
+		})
+	}
 }
 
 func TestItEnds(t *testing.T) {
@@ -517,6 +862,34 @@ func TestItEnds(t *testing.T) {
 		}
 		mustEnd(t, ended)
 	})
+	t.Run("at the time, also when the clock is set back", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		ended := f.start(t)
+		f.set(func() { f.now, f.up = f.now.Add(-24*time.Hour), 59*time.Minute })
+		stillWaits(t, f, ended)
+		f.set(func() { f.up = time.Hour })
+		mustEnd(t, ended)
+	})
+	t.Run("by the wall clock the time has no monotonic reading", func(t *testing.T) {
+		t.Parallel()
+		if now := (&Waiter{}).now().String(); strings.Contains(now, "m=") {
+			t.Errorf("now() = %s", now)
+		}
+	})
+	t.Run("when an answer is given back after the run stopped again", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		f.do = func(Answer, io.Writer, io.Writer) Outcome {
+			f.set(func() { f.code = "4567cdef" })
+			return Outcome{GiveBack: true}
+		}
+		ended := f.start(t)
+		if s := send(f.dir, Answer{Verb: "approve"}); s.err != nil || !s.reply.GiveBack {
+			t.Fatalf("Send() = %+v", s)
+		}
+		mustEnd(t, ended)
+	})
 	t.Run("a wait of 0 begins none", func(t *testing.T) {
 		t.Parallel()
 		f := newFake(t)
@@ -524,7 +897,7 @@ func TestItEnds(t *testing.T) {
 		if err := f.waiter().Wait(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if got := names(t, f.dir); len(got) != 0 {
+		if got := names(t, f.dir); len(got) != 1 {
 			t.Errorf("left: %v", got)
 		}
 	})

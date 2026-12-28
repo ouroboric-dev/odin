@@ -1572,18 +1572,26 @@ How an answer will reach a process that stays at a run's stop (change a-run-that
 a process yet. `internal/waiter` holds the loop and the mailbox.
 
 - **One waiting process for a run.** It holds `waiter.lock` in the run's folder, and writes until when it waits into
-  `waiter.json`, which counts only while the lock is held. The time is the wall clock's, and begins anew at each stop
-  that its own work reaches. A time of 0 begins no wait.
+  `waiter.json`, which counts only while the lock is held. The time is over by the wall clock,
+  which counts the time a machine slept, or by the clock that is never set, whichever says it first. It begins anew at
+  each stop that its own work reaches. A time of 0 begins no wait.
 - **An answer** is `answer.json`, mode 0600: the verb, the gate, the code, the texts and flags, the sender's build. It
   holds no credential. The sender posts it under `mailbox.lock`, and a second one is refused while one is pending. The
   waiting process takes only a regular file of its user that no other can write, at most 512 KiB, through no link,
-  under the same lock, and removes it. It holds `work.lock` until it wrote the result.
+  under the same lock; it makes the two files for what the answer prints, and only then removes it. It holds `work.lock`
+  until it wrote the result. What else stands at `answer.json` is named to the sender and stays. `waiter.json` and a
+  result are read by the same rules.
 - **The sender** copies what the answer prints (`answer-<id>.out` and `.err`) and reads `result-<id>.json`: an exit
   code, or that it has to take the run over. When no result can come it says that the answer was not taken, and
-  withdraws it, or that it may have been taken. It never sends again by itself.
-- **It ends** at the time, when the stop or the run's folder is gone, or when a takeover asks. A takeover holds
+  withdraws it, or that it may have been taken. A sender that is cancelled withdraws a pending answer. It never sends
+  again by itself.
+- **It ends** at the time, when the stop or the run is gone (`run.json`), or when a takeover asks. A takeover holds
   `mailbox.lock` from its check of the run until the process is gone, and asks with `end.json`, which the process sees
-  without that lock. It is refused while an answer is worked on. A pending answer stays untaken.
+  without that lock. It is refused while an answer is worked on. A pending answer stays untaken. A wait takes
+  `mailbox.lock` before `waiter.lock`, so that the two never wait for each other. With no stop and no answer pending it
+  ends without the mailbox, since taking a lock makes its file again in a folder that `ygg run rm` removes.
+- **What cannot be written**, as on a full disk, ends no wait: an answer whose files can't be made stays pending, and a
+  sender whose result can't be written is told that the answer may have been taken.
 - **The mailbox is no proof** of who answers: any program of the user can write it.
 - **Credentials.** `Holder.Seal` and `Holder.Settle` leave no credential's command running or able to start, and
   `Holder.CanGive` says whether a config can be served without one.
