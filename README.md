@@ -23,6 +23,8 @@ ygg project    sync [--project <dir>] [--depth <n>] [--dry-run]
 ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
 ygg project    guardrails [--project <dir>]
 ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
+ygg layers     check [--children] [--parent <owner>/<repository>]
+ygg layers     show
 ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone]
 ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
 ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
@@ -174,6 +176,14 @@ library was read from its folder as it is (`local`), and the parts and parameter
 `ygg library pin <library> [<commit>]` moves the project's pin of a library, one of factory.yaml's `libraries`, to a commit its folder holds
 (40 hex digits; default its `HEAD`), in a commit of `umbrella.yaml` alone, and prints the old commit and the new one (the old one is `none` for a
 library never pinned). It refuses an `umbrella.yaml` with changes that are not committed. A run in flight does not read the pin again: it resumes on its process pack.
+
+`ygg layers check` checks the repository that holds the current folder against the layers above it: their rules, and the limits in their data
+files, which a lower layer may only tighten. It prints a line for each problem and each warning, and last the chain, such as
+`ygg layers: ok (0 warnings); chain: ouroboric > yggdrasil > odin`. The exit code is 0 with no problem, 1 with one, and 2 when it could not check
+all. With `--children` it checks every repository below too, and `--parent <owner>/<repository>` names the one that must be the parent.
+`ygg layers show` prints what binds the repository: the chain from the top, the rules of each layer, the merged data with the layer that set each
+value, and the exceptions in force with their last day. It judges nothing: with a broken rule its exit code is 0, and its last line then names `ygg layers check`.
+Both read no `factory.yaml` and change no file of the repository. They fetch the layers above with your git settings.
 
 `ygg project init [<umbrella>]` writes a product's starter files: the runtime realm's `compose.yaml`, `Makefile`,
 `.env.example`, `.gitignore` and `.devcontainer/devcontainer.json` at the umbrella's root (default the current

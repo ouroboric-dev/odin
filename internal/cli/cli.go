@@ -17,6 +17,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/layers"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/budget"
 	"github.com/ouroboric-dev/odin/internal/credentials"
@@ -47,6 +48,8 @@ const usage = `usage:
   ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
   ygg project    guardrails [--project <dir>]
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
+  ygg layers     check [--children] [--parent <owner>/<repository>]
+  ygg layers     show
   ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone]
   ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
@@ -109,7 +112,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 	cmds := map[string]func([]string) int{
 		"run": c.runGroup, "graph": c.graph,
-		"doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "bridge": c.bridge, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "view": c.viewGroup, "backlog": c.backlogGroup, "runs": c.runs, "init": c.init, "project": c.project,
+		"doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "bridge": c.bridge, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "layers": c.layersGroup, "view": c.viewGroup, "backlog": c.backlogGroup, "runs": c.runs, "init": c.init, "project": c.project,
 	}
 	switch args[0] {
 	case "--help", "-h", "help":
@@ -157,6 +160,8 @@ type command struct {
 	beforeLock, beforeDelivery func()    // tests only: called by resumeDelivery between its two looks, and with the lock held
 	ownProject                 bool      // ygg bridge: runStart's project was made for the run, which works in it as in a disposable clone
 	hooks                      run.Hooks // tests only: parts of a run that is started, resumed, approved or rejected
+
+	layers layers.Options // tests only: the source and the day of ygg layers; the zero value is git and now
 }
 
 // flags holds every flag; each command reads the ones it defines.

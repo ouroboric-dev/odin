@@ -1491,7 +1491,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   tracker's adapter and the sandbox's engine calls get only the variables each names for itself.
 - The accepted limit: a command that reads no config cannot know a tracker's `token_env` name, so its children keep
   that variable; the three fixed names are always removed. Such are `ygg init`, `ygg project sync`,
-  `ygg library pin`, `ygg run rm --no-containers`, and `ygg dashboard serve` until it has loaded a run's config.
+  `ygg library pin`, `ygg layers check` and `ygg layers show`, whose git reads a layer with it, `ygg run rm --no-containers`, and
+  `ygg dashboard serve` until it has loaded a run's config.
 - A `token_env` must look like the name of a secret, since `ygg` takes it out of its own environment: its name holds
   `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`, or ends in `_PAT`, in any letter case (the rule by which a
   report takes a variable for a secret). Any other, such as `PATH`, `HOME` or `XDG_STATE_HOME`, is never taken out,
@@ -1955,9 +1956,41 @@ that is neither a folder nor a symbolic link, with `no run ID in DIR`; the serve
 prints then ends with `#run=<id>`. With no argument and no `graphs` section, the command needs `.factory/runs` in the
 project, a folder or a symbolic link.
 
+## Layers
+
+`ygg layers` (`internal/cli/layers.go`) says what the layers above a repository ask of it. The repository is the one that holds the current
+folder. The rules of the check, and what it reads, are in Gungnir's `docs/architecture.md`, "Layers".
+
+- `ygg layers check [--children] [--parent <owner>/<repository>]` is the check of Gungnir's command `layers`, from the same package: the same
+  lines with `ygg layers` as the first word, and the same exit codes. It has no `--repo`, so a message about an address that is not known asks
+  for `GITHUB_REPOSITORY` or the remote `origin`. The names of the options stand in one place, `layersFlags`.
+- `ygg layers show` takes no option and prints four parts. A part with nothing in it says `none`.
+  1. The chain from the top: each layer with its address and the commit that was read. The last one is the `working tree`.
+  2. The rules, each under the layer that owns it: ID, word and title.
+  3. The merged data files, with the layer that set each value and each entry of a list.
+  4. The exceptions in force, with ID, rule, layer and last day: those of the chain whose `date` is today or earlier, in UTC, that have not
+     expired, and whose scope covers the repository. When the address of the repository is not known, the scope does not count, and it is shown.
+     A record that the check reports is left out, such as one for the rule of another layer, or one that does not say who approved it. When
+     one file holds an ID twice, both records are left out.
+- `show` does not judge. Its exit code is 0 when the check would find a problem, and its last line then says how many and names
+  `ygg layers check`. When the scope of an exception could not be checked, since a repository below its layer could not be read, the last line
+  says that not all could be checked, and the exit code stays 0. When a layer of the chain cannot be read it prints the reason on standard
+  error and nothing on standard output, with exit code 2.
+- `show` prints two values that differ for the check in two ways. A text that could be read as another value stands in quotes, as in JSON:
+  one that looks like a number, a day, `true`, `false` or `null`, one that starts with a quote, `[` or `{`, an empty one, one with a space at
+  an end or two in a row, as before the name of a layer, and one that holds a backslash. A day that was written without quotes
+  is printed as the day, `2026-12-25`, and has none, also inside an entry that is a list or a mapping, which is printed as JSON. A key with
+  another character than a letter, a digit, `_`, `/` or `-` stands in quotes too, so that `a.b` is always a key in a mapping.
+- A character that does not print, such as one that controls a terminal or turns the direction of the text, is printed as `\u....`.
+- Neither command reads a `factory.yaml` or `YGG_HOME`, and neither changes a file of the repository. Git reads the layers with the operator's
+  own settings, without the three fixed credential variables. A variable that a tracker's `token_env` names, and that is set in the shell,
+  reaches git in this one fetch, since no config says its name ([Credentials](#credentials)).
+- Ctrl-C, SIGTERM and SIGHUP stop both commands with exit code 2. They end the git that runs and remove the temporary folders first.
+- The source of the layers and the day are a field of `command` that only tests set. No option, variable or setting reaches it.
+
 ## Depends on
 
-- Gungnir's interfaces, Gleipnir (adapters, the sandbox, the check runner, the gateway) and Jormungandr (the loop).
+- Gungnir's interfaces and its check of the layers, Gleipnir (adapters, the sandbox, the check runner, the gateway) and Jormungandr (the loop).
 
 ## Source
 

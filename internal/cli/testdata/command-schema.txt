@@ -11,6 +11,8 @@ project sync
 project deps bump
 project guardrails
 library pin
+layers check
+layers show
 run start
 run resume
 run approve
