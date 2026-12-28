@@ -181,7 +181,7 @@ func (c *command) showExceptions(r *layers.Result, now time.Time) {
 	fmt.Fprint(c.out, "\nexceptions in force\n")
 	in := exceptionsInForce(r, now)
 	for _, e := range in {
-		shell.Tell(c.out, "  %s  %s  (%s)  last day %s", layerText(e.id), e.rule, layerName(e.layer), e.last)
+		shell.Tell(c.out, "  %s  %s  (%s)  last day %s", layerText(e.id), layerText(e.rule), layerName(e.layer), e.last)
 		if r.Chain[len(r.Chain)-1].Addr == (schema.Address{}) { // nobody can say whether the scope covers it
 			names := make([]string, len(e.scope))
 			for n, name := range e.scope {
@@ -323,15 +323,15 @@ type exceptionInForce struct {
 }
 
 // exceptionsInForce are the exceptions of the chain that cover its last repository on the day of now, in UTC. They are all those of
-// that day when its address is not known. A layer makes exceptions from its own rules alone, for repositories below it, and each says
-// what it is, why, and who approved it. The check reports a record that is none of this, and it is left out here.
+// that day when its address is not known. What makes a record a good one is the check's to say: one that it reports is left out, by the
+// form of its messages, "<ID>: ...", at the file of the layer. Two layers of a chain never have one name. A record with no ID is
+// always reported, by its place in the list. TestLayersShowNoFaultyException fails when a pin of Gungnir words this in another way.
 func exceptionsInForce(r *layers.Result, now time.Time) []exceptionInForce {
 	const path = "standards/urd/exceptions.yaml"
 	today := now.UTC().Format(time.DateOnly)
-	last := len(r.Chain) - 1
-	checked := r.Chain[last].Addr
+	checked := r.Chain[len(r.Chain)-1].Addr
 	var in []exceptionInForce
-	for n, l := range r.Chain {
+	for _, l := range r.Chain {
 		data, err := schema.DecodeStrictYAML(path, l.Files[path])
 		if err != nil {
 			continue
@@ -340,32 +340,24 @@ func exceptionsInForce(r *layers.Result, now time.Time) []exceptionInForce {
 		for _, record := range records {
 			fields, _ := record.(map[string]any)
 			text := func(field string) string { s, _ := fields[field].(string); return s }
-			start, isDay := layerDayOf(text("date"))
-			end, isEnd := layerDayOf(text("expires"))
-			e := exceptionInForce{id: text("id"), rule: text("rule"), layer: l.Name, last: end}
+			first, _ := layerDayOf(text("date"))
+			last, _ := layerDayOf(text("expires"))
+			e := exceptionInForce{id: text("id"), rule: text("rule"), layer: l.Name, last: last}
 			scope, _ := fields["scope"].([]any)
 			for _, s := range scope {
-				if name, ok := s.(string); ok {
-					e.scope = append(e.scope, name)
-				}
+				name, _ := s.(string)
+				e.scope = append(e.scope, name)
 			}
-			all := slices.Equal(e.scope, []string{"*"})
-			own := slices.ContainsFunc(r.Rules, func(rule layers.Rule) bool { return rule.ID == e.rule && rule.Level == l.Name })
+			reported := slices.ContainsFunc(r.Problems, func(p layers.Problem) bool { // a warning too, which an entry in joining makes of a fault
+				return p.Level == l.Name && p.Where == path && strings.HasPrefix(p.Message, e.id+": ")
+			})
 			switch {
-			case !own || e.id == "" || !saysSomething(text("what")) || !saysSomething(text("why")) || !saysSomething(text("approved_by")):
-			case len(e.scope) == 0 || len(e.scope) != len(scope) || !all && slices.Contains(e.scope, "*"):
-			case !isDay || !isEnd || start > today || end < today: // days in this form stand in the order of their text
-			case all || checked == (schema.Address{}) || n < last && slices.Contains(e.scope, checked.Name()):
+			case e.id == "" || reported:
+			case first > today || last < today: // days in this form stand in the order of their text
+			case checked == (schema.Address{}) || slices.Contains(e.scope, "*") || slices.Contains(e.scope, checked.Name()):
 				in = append(in, e)
 			}
 		}
 	}
 	return in
-}
-
-// saysSomething reports whether a reader sees a character of the text: no space, and none that takes no room of its own.
-func saysSomething(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool {
-		return unicode.IsPrint(r) && r != ' ' && !unicode.In(r, unicode.Mn, unicode.Other_Default_Ignorable_Code_Point)
-	})
 }

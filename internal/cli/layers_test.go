@@ -282,56 +282,112 @@ func TestLayersShow(t *testing.T) {
 	})
 }
 
-// An exception is in force only when its layer may make it, and it says what it is and who approved it.
+// show leaves out each exception that the check reports, and no other. It knows them by the form of Gungnir's messages, "<ID>: ...", at
+// the file of the layer. So this compares it with the exit code of the check, which does not hang on that form, for each kind of
+// fault: a pin of Gungnir that words them in another way fails here.
 //
 // serial: sets HOME and git's variables, and t.Chdir changes the process's folder.
 func TestLayersShowNoFaultyException(t *testing.T) {
 	layersAlone(t)
-	record := func(id, rule, scope, rest string) string {
-		return "- {" + id + "rule: " + rule + ", scope: " + scope + ", date: 2026-01-01, expires: 2027-01-01" + rest + "}\n"
+	const start = "- {id: EX-2026-010, rule: RULE, scope: "
+	const texts, days = ", what: a, why: b, approved_by: c", ", date: 2026-01-01, expires: 2027-01-01}\n"
+	const all = `["*"]` + texts + days
+	kinds := []struct {
+		name, record string
+		faulty       bool
+	}{
+		{"no fault", start + all, false},
+		{"days in quotes", start + `["*"]` + texts + `, date: "2026-01-01", expires: "2027-01-01"}` + "\n", false},
+		{"no mapping", "- EX-2026-010\n", true},
+		{"no ID", "- {rule: RULE, scope: " + all, true},
+		{"an empty ID", `- {id: "", rule: RULE, scope: ` + all, true},
+		{"an ID that is a number", "- {id: 14, rule: RULE, scope: " + all, true},
+		{"a short ID", "- {id: EX-1, rule: RULE, scope: " + all, true},
+		{"an ID in small letters", "- {id: ex-2026-010, rule: RULE, scope: " + all, true},
+		{"an ID with more digits", "- {id: EX-2026-0010, rule: RULE, scope: " + all, true},
+		{"an ID with a line break", `- {id: "EX-2026-010\n", rule: RULE, scope: ` + all, true},
+		{"an ID that does not show", `- {id: "EX-2026-010\u202e", rule: RULE, scope: ` + all, true},
+		{"the same ID twice", start + all + start + all, true},
+		{"no rule", "- {id: EX-2026-010, scope: " + all, true},
+		{"an empty rule", `- {id: EX-2026-010, rule: "", scope: ` + all, true},
+		{"a rule of another layer", "- {id: EX-2026-010, rule: OTHER, scope: " + all, true},
+		{"a rule of no layer", "- {id: EX-2026-010, rule: NO-AA-01, scope: " + all, true},
+		{"a rule that only looks the same", `- {id: EX-2026-010, rule: "RULE\u202e", scope: ` + all, true},
+		{"a rule that is a list", "- {id: EX-2026-010, rule: [RULE], scope: " + all, true},
+		{"no scope", "- {id: EX-2026-010, rule: RULE" + texts + days, true},
+		{"an empty scope", start + "[]" + texts + days, true},
+		{"a scope that is a text", start + `"*"` + texts + days, true},
+		{"a scope that mixes * with a name", start + `["*", leaf]` + texts + days, true},
+		{"a scope with a number", start + `["*", 14]` + texts + days, true},
+		{"a scope with a name that is not below", start + "[leaf, nowhere]" + texts + days, true},
+		{"nobody approved it", start + `["*"], what: a, why: b` + days, true},
+		{"an empty text approved it", start + `["*"], what: a, why: b, approved_by: ""` + days, true},
+		{"a space approved it", start + `["*"], what: a, why: b, approved_by: " "` + days, true},
+		{"a name that does not show approved it", start + `["*"], what: a, why: b, approved_by: "\u200b\u3164"` + days, true},
+		{"a list approved it", start + `["*"], what: a, why: b, approved_by: [c]` + days, true},
+		{"it does not say what", start + `["*"], why: b, approved_by: c` + days, true},
+		{"it does not say why", start + `["*"], what: a, approved_by: c` + days, true},
+		{"a field that there is not", start + `["*"], owner: d` + texts + days, true},
+		{"no first day", start + `["*"]` + texts + ", expires: 2027-01-01}\n", true},
+		{"no last day", start + `["*"]` + texts + ", date: 2026-01-01}\n", true},
+		{"a last day that is none", start + `["*"]` + texts + ", date: 2026-01-01, expires: never}\n", true},
+		{"a first day in another form", start + `["*"]` + texts + ", date: 2026-01-01T00:00:00Z, expires: 2027-01-01}\n", true},
+		{"a last day in another form", start + `["*"]` + texts + `, date: 2026-01-01, expires: "2027-01-01T00:00:00Z"}` + "\n", true},
+		{"a last day before the first", start + `["*"]` + texts + ", date: 2026-01-01, expires: 2025-12-31}\n", true},
 	}
-	const all, id, texts = `["*"]`, "id: EX-2026-010, ", ", what: a, why: b, approved_by: c"
-	good := record("id: EX-2026-001, ", "LE-AA-01", all, texts)
-	const shown = "\nexceptions in force\n  EX-2026-001  LE-AA-01  (leaf)  last day 2027-01-01\n"
-	s := layerTree{layersHub + "top": {layersUp: layerPlace("", "leaf"), "standards/names.md": "## TO-AA-01 (MUST) One\n"}}
-	for name, faulty := range map[string]string{
-		"a rule of a layer above":          record(id, "TO-AA-01", all, texts),
-		"a rule of no layer":               record(id, "LE-AA-02", all, texts),
-		"a rule that only looks the same":  record(id, `"LE-AA-01\u202e"`, all, texts),
-		"no rule":                          record(id, `""`, all, texts),
-		"nobody approved it":               record(id, "LE-AA-01", all, ", what: a, why: b"),
-		"an empty name approved it":        record(id, "LE-AA-01", all, `, what: a, why: b, approved_by: ""`),
-		"a space approved it":              record(id, "LE-AA-01", all, `, what: a, why: b, approved_by: " "`),
-		"a name that does not show":        record(id, "LE-AA-01", all, `, what: a, why: b, approved_by: "\u200b\u3164"`),
-		"a list approved it":               record(id, "LE-AA-01", all, ", what: a, why: b, approved_by: [c]"),
-		"it does not say what":             record(id, "LE-AA-01", all, ", why: b, approved_by: c"),
-		"it does not say why":              record(id, "LE-AA-01", all, ", what: a, approved_by: c"),
-		"no ID":                            record("", "LE-AA-01", all, texts),
-		"an empty ID":                      record(`id: "", `, "LE-AA-01", all, texts),
-		"an empty scope":                   record(id, "LE-AA-01", "[]", texts),
-		"a scope that is a text":           record(id, "LE-AA-01", `"*"`, texts),
-		"a scope that mixes * with a name": record(id, "LE-AA-01", `["*", leaf]`, texts),
-		"a scope with a number":            record(id, "LE-AA-01", `["*", 14]`, texts),
-		"a scope that names its holder":    record(id, "LE-AA-01", "[leaf]", texts),
-		"no last day":                      strings.Replace(record(id, "LE-AA-01", all, texts), ", expires: 2027-01-01", "", 1),
-		"a last day that is none":          strings.Replace(record(id, "LE-AA-01", all, texts), "expires: 2027-01-01", "expires: never", 1),
-		"no first day":                     strings.Replace(record(id, "LE-AA-01", all, texts), ", date: 2026-01-01", "", 1),
-	} {
-		t.Run(name, func(t *testing.T) {
-			layerCheckout(t, "leaf", true, layerFiles{layersUp: layerPlace("top"), "standards/own.md": "## LE-AA-01 (MUST) Two\n", layersExc: good + faulty})
-			code, out, errOut := layersWith(t, s, "show")
-			if code != ExitDone || errOut != "" || !strings.Contains(out, shown+"\n") || !strings.HasSuffix(out, ": ygg layers check says which\n") {
-				t.Errorf("exit %d, %q:\n%s", code, errOut, out)
-			}
-		})
-	}
-	t.Run("the address is not known", func(t *testing.T) { // an empty scope is no scope to show
-		files := layerFiles{"standards/own.md": "## LE-AA-01 (MUST) Two\n", layersExc: good + record(id, "LE-AA-01", "[]", texts) + record(id, "LE-AA-01", `["*", leaf]`, texts)}
-		layerCheckout(t, "leaf", false, files)
-		if code, out, _ := layersWith(t, s, "show"); code != ExitDone || !strings.Contains(out, strings.TrimSuffix(shown, "\n")+"  scope *\n\n") {
-			t.Errorf("exit %d:\n%s", code, out)
+	rules := map[string]string{"top": "TO-AA-01", "mid": "MI-AA-01", "leaf": "LE-AA-01"}
+	places := map[string]string{"top": layerPlace("", "mid"), "mid": layerPlace("top", "leaf"), "leaf": layerPlace("mid")}
+	for _, at := range []struct {
+		holder, other string
+		noAddress     bool
+	}{{holder: "top", other: "mid"}, {holder: "mid", other: "top"}, {holder: "leaf", other: "mid"}, {holder: "leaf", other: "mid", noAddress: true}} {
+		s := layerTree{}
+		for name, rule := range rules {
+			s[layersHub+name] = layerFiles{layersUp: places[name], "standards/own.md": "## " + rule + " (MUST) One\n"}
 		}
-	})
+		own := s[layersHub+"leaf"]
+		end := "  last day 2027-01-01\n"
+		if at.noAddress { // then it has no parent
+			own = layerFiles{"standards/own.md": own["standards/own.md"]}
+			end = "  last day 2027-01-01  scope *\n"
+		}
+		dir := layerCheckout(t, "leaf", !at.noAddress, own)
+		in := func(id string) string { return "  " + id + "  " + rules[at.holder] + "  (" + at.holder + ")" + end }
+		for _, kind := range kinds {
+			name := fmt.Sprintf("%s, in %s, no address %t", kind.name, at.holder, at.noAddress)
+			good := strings.Replace(start, "010", "001", 1) + all
+			file := layerFiles{layersExc: strings.NewReplacer("RULE", rules[at.holder], "OTHER", rules[at.other]).Replace(good + kind.record)}
+			want, wantCode := in("EX-2026-001"), 1
+			if !kind.faulty {
+				want, wantCode = want+in("EX-2026-010"), 0
+			}
+			if at.holder == "leaf" {
+				writeLayer(t, dir, file)
+			} else {
+				s[layersHub+at.holder][layersExc] = file[layersExc]
+			}
+			if code, out, errOut := layersWith(t, s, "check"); code != wantCode || errOut != "" {
+				t.Errorf("%s: the check gives exit %d, want %d:\n%s%s", name, code, wantCode, out, errOut)
+			}
+			code, out, _ := layersWith(t, s, "show")
+			if _, part, _ := strings.Cut(out, "\nexceptions in force\n"); code != ExitDone || !strings.HasPrefix(part+"\n", want+"\n") {
+				t.Errorf("%s: exit %d, and these are in force:\n%swant\n%s", name, code, part, want)
+			}
+		}
+	}
+
+	// Two layers with one name are told apart: the ID of the upper one is good, and that of the lower one is there twice.
+	const other = "https://github.com/other/top"
+	record := strings.Replace(start, "RULE", "TO-AA-01", 1) + all
+	s := layerTree{
+		layersHub + "top": {layersUp: "version: 1\nchildren: [" + other + "]\n", "standards/own.md": "## TO-AA-01 (MUST) One\n", layersExc: record},
+		other:             {layersUp: layerPlace("top", "leaf"), "standards/own.md": "## MI-AA-01 (MUST) Two\n", layersExc: strings.Replace(record, "TO-AA", "MI-AA", 1)},
+	}
+	layerCheckout(t, "leaf", true, layerFiles{layersUp: "version: 1\nparent: " + other + "\n"})
+	code, out, _ := layersWith(t, s, "show")
+	if want := "\nexceptions in force\n  EX-2026-010  TO-AA-01  (github.com/org/top)  last day 2027-01-01\n\n1 problem: "; code != ExitDone || !strings.Contains(out, want) {
+		t.Errorf("two layers with one name: exit %d:\n%s", code, out)
+	}
 }
 
 // serial: sets HOME and git's variables, and t.Chdir changes the process's folder.
@@ -387,7 +443,7 @@ func TestLayersShowEscapes(t *testing.T) {
 		layersExc: layerException(`"EX\e\u202e"`, `["*"]`, "2026-01-01", "2027-01-01")}
 	wants := []string{"    TO-AA-01 (MUST) A \\u001b[2K and \\u202e\n", "    TO-AA-02 (MUST) \"A \\\\u202e\"\n", "  standards/scalar.yaml: a: 1  (leaf)\n",
 		"\n  standards/a\\u001b[2K\\u000ab.yaml\n    one: 1  (leaf)\n", "\n  \"standards/a\\\\u001bb.yaml\"\n    two: 2  (leaf)\n",
-		"  EX\\u001b\\u202e  TO-AA-01  (leaf)  last day 2027-01-01\n"}
+		"\nexceptions in force\n  none\n\n1 problem: "}
 	list, seen := "", map[string]string{}
 	for n, v := range values {
 		files["standards/keys.yaml"] += fmt.Sprintf("k%d: %s\n", n, v.yaml)
@@ -421,6 +477,24 @@ func TestLayersShowEscapes(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Log(out)
+	}
+
+	// The check reports a record with such an ID or such a rule, and one that has expired. What is printed does not lean on that. A
+	// problem that begins with an ID and is of another file or layer, such as one of a key in a data file, is not of the exception. One
+	// that is a warning is.
+	var said bytes.Buffer
+	c := newCommand(t.Context(), nil, &said, &said)
+	records := strings.Replace(layerException(`"EX\e\n\u202e"`, `["a\n b"]`, "2026-01-01", "2027-01-01"), "TO-AA-01", `"TO\e\n\u202e"`, 1) + layerException("EX-2026-001", "[b]", "2026-12-25", "2026-12-25") +
+		layerException("EX-2026-002", "[b]", "2026-01-01", "2026-12-24") + layerException("EX-2026-003", "[b]", "2026-12-26", "2027-01-01") +
+		layerException("EX-2026-004", "[b]", "2026-01-01", "2027-01-01")
+	c.showExceptions(&layers.Result{Chain: []layers.Level{{Name: "leaf", Files: layers.Files{layersExc: []byte(records)}}}, Problems: []layers.Problem{
+		{Level: "leaf", Where: layersBase, Message: "EX-2026-001: 1 differs from 2 (top)"}, {Level: "top", Where: layersExc, Message: "EX-2026-001: missing field what"},
+		{Level: "leaf", Where: layersExc, Message: "EX-2026-004: missing field what", Warning: true},
+	}}, layerDay)
+	c.flush()
+	if want := "\nexceptions in force\n  EX\\u001b\\u000a\\u202e  TO\\u001b\\u000a\\u202e  (leaf)  last day 2027-01-01  scope \"a\\u000a b\"\n" +
+		"  EX-2026-001  TO-AA-01  (leaf)  last day 2026-12-25  scope b\n"; said.String() != want {
+		t.Errorf("records that the check did not report:\n%q\nwant\n%q", said.String(), want)
 	}
 
 	// The names of the layers: that of a folder, and one of an address, which may hold a backslash but no character that does not print.

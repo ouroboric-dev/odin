@@ -1970,8 +1970,8 @@ folder. The rules of the check, and what it reads, are in Gungnir's `docs/archit
   3. The merged data files, with the layer that set each value and each entry of a list.
   4. The exceptions in force, with ID, rule, layer and last day: those of the chain whose `date` is today or earlier, in UTC, that have not
      expired, and whose scope covers the repository. When the address of the repository is not known, the scope does not count, and it is shown.
-     A layer makes exceptions from its own rules alone, for the repositories below it or for `*`. So a record for the rule of another layer is
-     left out, and so is one that does not say what it is, why, or who approved it.
+     A record that the check reports is left out, such as one for the rule of another layer, or one that does not say who approved it. When
+     one file holds an ID twice, both records are left out.
 - `show` does not judge. Its exit code is 0 when the check would find a problem, and its last line then says how many and names
   `ygg layers check`. When the scope of an exception could not be checked, since a repository below its layer could not be read, the last line
   says that not all could be checked, and the exit code stays 0. When a layer of the chain cannot be read it prints the reason on standard
