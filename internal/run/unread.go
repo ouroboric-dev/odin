@@ -25,10 +25,13 @@ func (t taken) differing(now taken) []string {
 // name or that a file in the folders leads to.
 type used struct{ folders, more []string }
 
+// ownLayer names the layer above a realm. The checks of the realm's repository read it.
+const ownLayer = ".ygg/guardrails/hierarchy.yaml"
+
 // notRead says whether p is a realm's own file, which no run reads (TestARunTakesNothingFromARealmsOwnFiles): one at its top, in docs/
-// or in .github/, that is not used in some way. .gitattributes is none: by it git writes the files that an image is made from. A pack that has something at its top has no such file, nor has a folder that nobody listed.
+// or in .github/, or ownLayer, that is not used in some way. .gitattributes is none: by it git writes the files that an image is made from. A pack that has something at its top has no such file, nor has a folder that nobody listed.
 func (u used) notRead(p string) bool {
-	if top, _, deep := strings.Cut(p, "/"); p == "pack.yaml" || p == ".gitattributes" || deep && top != "docs" && top != ".github" {
+	if top, _, deep := strings.Cut(p, "/"); p == "pack.yaml" || p == ".gitattributes" || deep && top != "docs" && top != ".github" && p != ownLayer {
 		return false
 	}
 	in := func(at string) bool { return at == "." || p == at || strings.HasPrefix(p, at+"/") }
