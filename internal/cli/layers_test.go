@@ -388,6 +388,18 @@ func TestLayersShowNoFaultyException(t *testing.T) {
 	if want := "\nexceptions in force\n  EX-2026-010  TO-AA-01  (github.com/org/top)  last day 2027-01-01\n\n1 problem: "; code != ExitDone || !strings.Contains(out, want) {
 		t.Errorf("two layers with one name: exit %d:\n%s", code, out)
 	}
+
+	// A repository below a layer may have the layer's own name under another owner: the scope means that one, not the layer.
+	const below = "https://github.com/other/leaf"
+	layerCheckout(t, "leaf", true, layerFiles{layersUp: "version: 1\nchildren: [" + below + "]\n", "standards/own.md": "## TO-AA-01 (MUST) One\n",
+		layersExc: strings.Replace(start, "RULE", "TO-AA-01", 1) + `["leaf"]` + texts + days})
+	s = layerTree{below: {layersUp: "version: 1\nparent: https://github.com/org/leaf\n"}}
+	if code, out, errOut := layersWith(t, s, "check"); code != ExitDone {
+		t.Errorf("the check of a scope that names one below with the layer's own name: exit %d:\n%s%s", code, out, errOut)
+	}
+	if code, out, _ := layersWith(t, s, "show"); code != ExitDone || !strings.HasSuffix(out, "\nexceptions in force\n  none\n") {
+		t.Errorf("a scope that names one below with the layer's own name: exit %d:\n%s", code, out)
+	}
 }
 
 // serial: sets HOME and git's variables, and t.Chdir changes the process's folder.

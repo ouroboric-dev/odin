@@ -329,9 +329,10 @@ type exceptionInForce struct {
 func exceptionsInForce(r *layers.Result, now time.Time) []exceptionInForce {
 	const path = "standards/urd/exceptions.yaml"
 	today := now.UTC().Format(time.DateOnly)
-	checked := r.Chain[len(r.Chain)-1].Addr
+	bottom := len(r.Chain) - 1
+	checked := r.Chain[bottom].Addr
 	var in []exceptionInForce
-	for _, l := range r.Chain {
+	for n, l := range r.Chain {
 		data, err := schema.DecodeStrictYAML(path, l.Files[path])
 		if err != nil {
 			continue
@@ -354,7 +355,8 @@ func exceptionsInForce(r *layers.Result, now time.Time) []exceptionInForce {
 			switch {
 			case e.id == "" || reported:
 			case first > today || last < today: // days in this form stand in the order of their text
-			case checked == (schema.Address{}) || slices.Contains(e.scope, "*") || slices.Contains(e.scope, checked.Name()):
+			// A name in a scope is that of a repository below the layer, which may have the layer's own under another owner.
+			case checked == (schema.Address{}) || slices.Contains(e.scope, "*") || n < bottom && slices.Contains(e.scope, checked.Name()):
 				in = append(in, e)
 			}
 		}
