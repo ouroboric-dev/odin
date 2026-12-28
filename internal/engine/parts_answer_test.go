@@ -186,6 +186,7 @@ func refusedAt(t *testing.T, r *run.Run, a PartAnswer, words ...string) {
 	if partsOf(t, r) != before || ledgerText(t, r) != ledger || r.State.PendingGate != gungnir.GatePartDone {
 		t.Errorf("%+v was refused, and something was recorded: %s", a, partsOf(t, r))
 	}
+	wantAnswerable(t, r) // also when the refusal wrote the part file again
 }
 
 // partsOf is what the run holds of its parts, with no time in it.
@@ -793,6 +794,7 @@ func TestAResumeSavesWhatItSaw(t *testing.T) {
 		if !slices.Equal(waits, out.Waits) || len(waits) != 1 || !strings.Contains(waits[0].Do, want) || !strings.Contains(partFile(t, r, "part-done-2.md"), waits[0].Line()) {
 			t.Errorf("run.json has the lines %+v, the resume said %+v, want %q in both and in the gate file", waits, out.Waits, want)
 		}
+		wantAnswerable(t, r)
 	}
 	saved("its merge is there, as " + merged[:12])
 	partRecord(r, report).Waits = old // as after a kill once the gate file was written
@@ -1047,6 +1049,7 @@ func TestARefusedAnswerWritesTheGateFileAgain(t *testing.T) {
 	if text := partFile(t, r, "part-done-2.md"); strings.Contains(text, "its work is not on the branch") || !strings.Contains(text, "open a pull request for the branch ") {
 		t.Errorf("the gate file is\n%s", text)
 	}
+	wantAnswerable(t, r)
 }
 
 // Each line that an answer writes holds what was seen, the same on each, also when the run stays at the stop and no
@@ -1068,6 +1071,9 @@ func TestEveryLineOfAPartsAnswerHoldsWhatWasSeen(t *testing.T) {
 		if e.Seen == nil || e.Seen.Code != code || len(e.Seen.Shown) == 0 || !reflect.DeepEqual(e.Seen, lines[0].Seen) {
 			t.Errorf("the line %s of %s holds %+v; want what was seen at the stop %s, as on the others", e.Name, e.Repository, e.Seen, code)
 		}
+	}
+	if want := givenHash(t, []string{api, lib}); lines[0].Seen.Given != want {
+		t.Errorf("given is %s, want the hash of what was said to be live, %s", lines[0].Seen.Given, want)
 	}
 	if len(eventsNamed(t, r, gungnir.EventGateApproved)) != 0 {
 		t.Error("the answer that stays at the stop approved the gate")

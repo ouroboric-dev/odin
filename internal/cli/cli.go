@@ -51,8 +51,8 @@ const usage = `usage:
   ygg layers     show
   ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone]
   ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-  ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-  ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+  ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+  ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
   ygg run        grade   <run-id> [--task <id>] [--project <dir>] [--config <factory.yaml>]
@@ -676,18 +676,12 @@ func (c *command) decide(name string, args []string) int {
 	return c.advance(r)
 }
 
-// checkSeen is engine.CheckSeen of the run id as its files are now, with no lock. A run that another ygg works on is
-// left to the open of the run, which says so.
+// checkSeen is engine.CheckSeen of the run id as its files are now, with no lock.
 func (c *command) checkSeen(f *flags, id, gate string) error {
 	dir := run.Dir(f.project, id)
 	s, err := run.LoadStateToRead(dir)
 	if err != nil {
 		return err
-	}
-	if s.Status == run.StatusRunning {
-		if held, known := runLocked(dir); held || !known {
-			return nil
-		}
 	}
 	s.CommandProject = f.named()
 	return engine.CheckSeen(c.ctx, f.project, dir, s, gate, f.seen)
@@ -819,6 +813,10 @@ func (c *command) advance(r *run.Run) int {
 	out, err := engine.Advance(c.ctx, r)
 	if err != nil {
 		c.sayWarnings(out.Warn)
+		var refused *engine.Refusal
+		if errors.As(err, &refused) {
+			return c.refuse(refused)
+		}
 		place, _ := placeOfRun(r)
 		shell.Tell(c.err, "ygg: run %s: %v\n%s", r.State.ID, err, shell.Own(inItsCopy(place)))
 		return ExitFailed

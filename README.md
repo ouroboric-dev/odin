@@ -27,8 +27,8 @@ ygg layers     check [--children] [--parent <owner>/<repository>]
 ygg layers     show
 ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone]
 ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
 ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
 ygg run        review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
 ygg run        grade   <run-id> [--task <id>] [--project <dir>] [--config <factory.yaml>]
@@ -62,7 +62,7 @@ Exit codes: 0 done, 1 a node failed, or a branch could not be delivered, 2 refus
 provider takes no more requests for now), 5 done with tasks given up (unattended). A run that gave up tasks and could not deliver a
 branch gives 1, and the list of the tasks is printed all the same.
 
-`ygg run reject <run-id> <gate> --reason <text> --overrule <finding>[,<finding>]` sends the work back and overrules the
+`ygg run reject <run-id> <gate> --seen <code> --reason <text> --overrule <finding>[,<finding>]` sends the work back and overrules the
 named findings with the reason. Each is an open finding of a reviewer in the loop the work goes back to: the loop
 that gave up, or the loop that a gate inside a task runs again. The finding closes as `overruled`, with the reason as
 its proof; the implementer is not given it, and the reviewer's repeat of it at the same location does not open it
@@ -95,8 +95,8 @@ not count against `usd`. `ygg view status` and `ygg view metrics` show both.
 At the `ui` approval point a person reviews the prototypes of the UI design. `ygg run review <run-id> <gate>` serves the
 review page on `127.0.0.1` only and prints its address, which holds the key that saves choices; it runs until
 interrupted (Ctrl-C). The page shows every screen in light and dark at 390, 820 and 1280 pixels. Saving writes a
-decisions file into the run's gate folder and approves nothing: then run `ygg run approve <run-id> <gate>` or
-`ygg run reject <run-id> <gate>`, which read that file when given no `--decisions`, `--note` or `--reason`. A note or a
+decisions file into the run's gate folder and approves nothing: then run `ygg run approve <run-id> <gate> --seen <code>` or
+`ygg run reject <run-id> <gate> --seen <code>`, which read that file when given no `--decisions`, `--note` or `--reason`. A note or a
 reason that says the opposite of the saved choices is refused; only a decisions file named with `--decisions`
 overrides them. For an owner
 on another device, `--export <file>` writes the page as one file; she downloads her decisions file from it, and the

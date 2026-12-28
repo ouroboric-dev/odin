@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -106,5 +107,22 @@ func TestAResumeInTheMiddleOfARoundAsksOnlyTheReviewersThatHaveNotAnswered(t *te
 	}
 	if l := r.State.Loops["build"].State.Looked; l["quality"] != 1 {
 		t.Errorf("after the resume the state says quality last looked at attempt %d, want 1", l["quality"])
+	}
+}
+
+// The answers of a loop's reviewers are outputs that the next stop shows.
+func TestAStopRecordsTheReviewersAnswers(t *testing.T) {
+	t.Parallel()
+	script := works(1) + "  build-spec:\n    - result: { status: ok, report: [] }\n  build-simple:\n    - result: { status: ok, report: [] }\n" +
+		"  build-quality:\n    - result: { status: ok, report: [] }\n"
+	r := startWith(t, setup{mode: "step-by-step", pack: unitCheck, nodes: threeReviewers + "  - { id: after, kind: gate, gate: feature }\n", script: script})
+	advanceTo(t, r, "after")
+	stop := wantStopRecord(t, r)
+	for _, key := range []string{"build", "build-spec", "build-simple", "build-quality"} {
+		out, kept := r.State.Outputs[key]
+		if !kept {
+			t.Fatalf("the run keeps no output of %s: %v", key, r.State.Outputs)
+		}
+		wantRecorded(t, stop, gungnir.SeenOutput, out.Path)
 	}
 }

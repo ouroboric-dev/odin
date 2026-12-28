@@ -200,7 +200,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`State.WaitsAt`). The gate file, `gates/part-done-<n>.md` for the n-th part, and the output have a line for each part
   that is waited for. It says where the work is and gives the whole command: push the branch (a line of its own, with `ygg run push`), open a pull request and merge it, or
   merge the branch into the default one where there is no `origin`; then `git fetch` in each repository where
-  something was merged, then `ygg run approve <run-id> part-done`. The fetch is left out where there is no `origin`. A line of
+  something was merged, then `ygg run approve <run-id> part-done --seen <code>`. The fetch is left out where there is no `origin`. A line of
   its own comes first for a repository that is not checked out any more (`git submodule update --init`, since git would take the
   folder for a part of the project) and for a branch that was deleted (`delivery.BranchGone`; the command puts it back at the landed
   commit). What the plan and a failed delivery say is between quote marks. A given-up task names `ygg run retry`, which ends this wait and no other. A direct requirement in the
@@ -1094,7 +1094,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   accepts the implementer's side. `ygg view status` lists every overruled finding with the reviewer's claim, the
   implementer's evidence and the check run.
 - Lets a person overrule a reviewer's finding with a rejection (change review-loop, spec §4.6,
-  `RejectOverruling` in `internal/engine/gates.go`). `ygg run reject RUN GATE --reason TEXT --overrule ID[,ID]` names
+  `RejectOverruling` in `internal/engine/gates.go`). `ygg run reject RUN GATE --seen CODE --reason TEXT --overrule ID[,ID]` names
   open findings of the loop the rejection sends the work back to: the loop that gave up, whatever its reason, or
   the loop a gate runs again. Every id is checked before anything is written. An id that is not an open finding
   of that loop, a finding of a check (its id starts `check-`, or its source is a check of the loop), an id given
@@ -1194,7 +1194,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     major, kept as minor (a later look, outside what changed since the last): ". The loop's record keeps what the
     reviewer gave (`given` in `run.json`).
 - Takes a person's gate decisions as data (spec §7.2, change typed-boundaries, `internal/engine/decisions.go`).
-  `ygg run approve RUN GATE --decisions FILE` and `ygg run reject RUN GATE --decisions FILE` read a `ygg.decisions/v1` file
+  `ygg run approve RUN GATE --seen CODE --decisions FILE` and `ygg run reject RUN GATE --seen CODE --decisions FILE` read a `ygg.decisions/v1` file
   (a regular file, never a symbolic link, at most 64 KiB, no key twice in one object): decisions under ids the operator chooses and keeps across
   runs, answers to this run's design's open questions by their ids, and for a rejection the reason, which it needs
   and an approval may not hold. `--note TEXT` is shorthand for a file with one decision under the next free id, `note-<gate>`, then

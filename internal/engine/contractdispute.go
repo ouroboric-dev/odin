@@ -462,7 +462,7 @@ func disputeDecideText(r *run.Run, n schema.Node) string {
 		where = "at the scenarios gate"
 	}
 	return "The implementer answered that the binding contract is wrong, for the reason above. It may not change the contract, and no check or reviewer judged the attempt.\n\n" +
-		"    " + r.State.Command("run reject", n.ID) + " --reason \"...\" | --decisions <file>\n\n" +
+		"    " + r.State.Answer("run reject", n.ID) + " --reason \"...\" | --decisions <file>\n\n" +
 		mdsafe.Text("The reason is your ruling. It runs "+steps+" again, each with your ruling and the implementer's words above as its rejection, "+
 			"and the run stops "+where+" with the contract before and after. Approving there writes the contract into "+
 			"both leaves (the API leaf's contract and the web leaf's copy) and starts this task again from its start, with your ruling. "+

@@ -156,7 +156,7 @@ func TestADisputedContractStopsForARulingThatWritesTheContractAgain(t *testing.T
 				t.Errorf("the ledger lacks the escalation contract-disputed with the implementer's words:\n%s", text)
 			}
 			stop := readFile(t, filepath.Join(r.Dir, "gates", "p-t001-implement-1.md"))
-			for _, want := range []string{"- Reason: contract-disputed", disputedReason, "ygg run reject " + r.State.ID + " p-t001-implement --reason",
+			for _, want := range []string{"- Reason: contract-disputed", disputedReason, "ygg run reject " + r.State.ID + " p-t001-implement --seen " + wantStopRecord(t, r).Code + " --reason",
 				"api-contract", "write-scenarios"} {
 				if !strings.Contains(stop, want) {
 					t.Errorf("the stop's page lacks %q:\n%s", want, stop)
@@ -175,6 +175,7 @@ func TestADisputedContractStopsForARulingThatWritesTheContractAgain(t *testing.T
 			if err := Reject(bg, r, "p-t001-implement", Reason(theRuling)); err != nil {
 				t.Fatal(err)
 			}
+			wantGiven(t, r, gungnir.EventGateRejected, Reason(theRuling))
 			out, err := Advance(bg, r)
 			if err != nil || out.Status != run.StatusStopped || out.Gate != "scenarios-gate" {
 				t.Fatalf("Advance() = %+v, %v; want a stop at the scenarios gate after the ruling\n%s", out, err, ledgerText(t, r))
@@ -606,9 +607,11 @@ func TestARulingWithNoScenariosGateStopsAtTheLoopAgain(t *testing.T) {
 			if !Approvable(r) || !Rejectable(r) {
 				t.Errorf("approvable %v, rejectable %v; want both", Approvable(r), Rejectable(r))
 			}
-			if err := Approve(bg, r, "p-t001-implement", schema.Decisions{}); err != nil {
+			agreed := Note(r, "p-t001-implement", "The contract reads well.")
+			if err := Approve(bg, r, "p-t001-implement", agreed); err != nil {
 				t.Fatal(err)
 			}
+			wantGiven(t, r, gungnir.EventGateApproved, agreed)
 			if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 				t.Fatalf("Advance() = %+v, %v; want done\n%s", out, err, ledgerText(t, r))
 			}

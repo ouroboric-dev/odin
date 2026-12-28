@@ -51,6 +51,8 @@ func TestALoopThatRunsOutOfAttemptsStopsTheRunForAPersonInEveryMode(t *testing.T
 		if !strings.Contains(text, `"event":"escalation"`) || !strings.Contains(text, want) || !strings.Contains(text, "attempts-exhausted") || !strings.Contains(text, `"event":"gate_pending"`) {
 			t.Errorf("%s: the ledger lacks an escalation that is %s:\n%s", mode, want, text)
 		}
+		// The node that the run stands at is no node since the last gate: its output is shown too.
+		wantRecorded(t, wantStopRecord(t, r), gungnir.SeenOutput, r.State.Outputs["build"].Path)
 		gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-3.md"))
 		for _, want := range []string{"Escalation at loop build", "3 attempts ended with 1 blocking finding(s) open", "- check-unit-result (blocker, from unit)",
 			"ygg run reject " + r.State.ID + ` build --reason "..." | --decisions <file>`, "ygg run approve " + r.State.ID + ` build [--note "..." | --decisions <file>]`} {

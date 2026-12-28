@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -54,14 +55,23 @@ func (s *State) Answer(verb, gate string, args ...string) string {
 	return s.Command(verb, append(words, args...)...)
 }
 
+// ownArgs is what Command can put behind the command of an answer between two parts, to the end of a line.
+var ownArgs = regexp.MustCompile(`^(?: --(?:live|part|merged|project) (?:[^ '\\]|'[^']*'|\\.)+)*$`)
+
 // WithCode is line, a saved line that names a command for an answer between two parts, with the code of the stop that
-// the run waits at in that command.
+// the run waits at in that command. Only the command that ends the line is Odin's: what a plan says comes before it,
+// may quote a command, and stays as it is.
 func (s *State) WithCode(line string) string {
 	if s.Stop == nil {
 		return line
 	}
 	command := Command("", "run approve", s.ID, string(gungnir.GatePartDone))
-	return strings.ReplaceAll(line, command, command+" "+SeenArgs(s.Stop.Code))
+	at := strings.LastIndex(line, command)
+	if at < 0 || !ownArgs.MatchString(line[at+len(command):]) {
+		return line
+	}
+	at += len(command)
+	return line[:at] + " " + SeenArgs(s.Stop.Code) + line[at:]
 }
 
 // SeenArgs is the two words that give the code of a stop to an answer, as a printed command has them.

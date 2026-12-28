@@ -174,6 +174,9 @@
     document.body.append(rejectDialog, fileDialog);
   }
 
+  // butForCode is sameStop without the code, which a resume and a look between two parts renew at the stop.
+  function butForCode(a, b) { return !!a && !!b && YggRun.sameStop(Object.assign({}, a, { seen: b.seen }), b); }
+
   // checkStop says in the open reject dialog what became of the stop that it was opened for. The person's text stays.
   function checkStop() {
     if (!rejectFor || !rejectDialog.open) return;
@@ -682,7 +685,7 @@
     problem = '';
     var before = doc && doc.waiting, did = doc && YggRun.waitOf(doc);
     doc = run.json;
-    if (!YggRun.sameStop(before, doc.waiting)) {
+    if (!(doc.waiting && doc.waiting.gate === 'part-done' ? butForCode : YggRun.sameStop)(before, doc.waiting)) {
       anew = before && doc.waiting ? { waiting: doc.waiting, until: Date.now() + NEW_STOP } : null;
       if (before && !saidEarlier) said = ''; // it was said of the stop before
       saidEarlier = false;
@@ -691,7 +694,7 @@
       var does = YggRun.waitOf(doc);
       if (did && does && did.button !== does.button) held = { waiting: doc.waiting, until: Date.now() + NEW_STOP };
     }
-    if (lastSent && lastSent.run === id && !YggRun.sameStop(lastSent.waiting, doc.waiting)) lastSent = null;
+    if (lastSent && lastSent.run === id && !butForCode(lastSent.waiting, doc.waiting)) lastSent = null;
     // The stages come from the graph the run pinned; when it does not come, the table has no stages.
     view = pack && pack.status === 200 && pack.json ? pack.json : null;
     if (!doc.waiting) said = '';

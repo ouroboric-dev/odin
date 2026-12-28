@@ -352,6 +352,34 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, seen: 
     assert.strictEqual(between.posts.length, before + 1, "pressed anew: " + JSON.stringify(key));
   }
 
+  // A look between two parts renews the code alone, at the stop that the box is of: no words of a new stop, the focus stays, and
+  // the button sends the code that the box is drawn with now.
+  between.button("Look again and go on").focus();
+  between.waiting = { ...between.waiting, seen: "89ab0123" };
+  await between.detail.refresh();
+  assert.ok(!between.has("this is a new stop"));
+  assert.strictEqual(between.active(), between.button("Look again and go on"));
+  const looks = between.posts.length;
+  between.press("Look again and go on");
+  await settle();
+  assert.deepStrictEqual(between.posts[looks].body, names(between.waiting));
+
+  // A reason that was sent and then refused by the command is in the dialog again, also after a resume renewed the code.
+  const renewed = boot();
+  renewed.waiting = first;
+  await renewed.detail.open("r1");
+  renewed.press("Reject");
+  renewed.reason().enter("the contract is wrong");
+  renewed.confirm();
+  await settle();
+  renewed.waiting = { ...first, seen: "89ab0123" };
+  await renewed.detail.refresh();
+  renewed.press("Reject");
+  assert.strictEqual(renewed.reason().value, "the contract is wrong");
+  renewed.confirm();
+  await settle();
+  assert.deepStrictEqual(renewed.posts[1].body, names(renewed.waiting, { reason: "the contract is wrong" }));
+
   // A run that goes on has its parts, and no box.
   between.waiting = null;
   between.parts = [{ repository: "repos/api", state: "merged" }, { repository: "repos/web", state: "building" }];

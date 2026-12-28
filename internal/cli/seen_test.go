@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/lock"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -54,6 +56,8 @@ func atTheDesignGate(t *testing.T) (dir, id, runDir, seen string) {
 	return dir, id, run.Dir(dir, id), codeIn(t, out)
 }
 
+var commandAt = regexp.MustCompile(`ygg (?:run|view) `)
+
 func wantSeenRefusal(t *testing.T, runDir, words string, args ...string) string {
 	t.Helper()
 	before := runFiles(t, runDir)
@@ -63,6 +67,11 @@ func wantSeenRefusal(t *testing.T, runDir, words string, args ...string) string 
 	}
 	if after := runFiles(t, runDir); after != before {
 		t.Errorf("%q: the refusal changed run.json or the ledger", args[1:])
+	}
+	for _, line := range strings.Split(errOut, "\n") {
+		if at := commandAt.FindStringIndex(line); at != nil && (strings.HasSuffix(line, ".") || strings.Contains(line[at[0]:], ". ")) {
+			t.Errorf("a full stop follows a command, and reads as part of it: %q", line)
+		}
 	}
 	return errOut
 }
@@ -153,40 +162,62 @@ func TestAnAnswerSentTwiceBetweenTwoParts(t *testing.T) {
 
 func TestAChangedDocument(t *testing.T) {
 	t.Parallel()
-	for name, change := range map[string]func(t *testing.T, dir, id, runDir string) string{
-		"the gate file": func(t *testing.T, _, _, runDir string) string {
-			path := filepath.Join(runDir, "gates", "design-gate-1.md")
-			put(t, path, read(t, path)+"\nmore\n")
-			return "gates/design-gate-1.md"
-		},
-		"an output": func(t *testing.T, _, _, runDir string) string {
-			path := filepath.Join(runDir, "outputs", "design.json")
-			put(t, path, read(t, path)+"\n")
-			return "outputs/design.json"
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			dir, id, runDir, seen := atTheDesignGate(t)
-			changed := change(t, dir, id, runDir)
-			approve := []string{"run", "approve", id, "design-gate", "--seen", seen, "--project", dir}
-			errOut := wantSeenRefusal(t, runDir, changed, approve...)
-			if !strings.Contains(errOut, "ygg run resume "+id) {
-				t.Errorf("the refusal does not say how to record what is there now:\n%s", errOut)
-			}
-			code, out, errOut := asGiven(t, "run", "resume", id, "--project", dir)
-			if code != ExitStopped || !strings.Contains(out+errOut, changed) {
-				t.Fatalf("resume: exit %d, want %d naming %s:\n%s%s", code, ExitStopped, changed, out, errOut)
-			}
-			next := codeIn(t, out)
-			if next == seen {
-				t.Fatal("resume recorded a change and kept the code")
-			}
-			wantSeenRefusal(t, runDir, "is not the code", approve...)
-			if code, out, errOut := asGiven(t, "run", "approve", id, "design-gate", "--seen", next, "--project", dir); code != ExitDone {
-				t.Errorf("approve after resume: exit %d:\n%s%s", code, out, errOut)
-			}
-		})
+	dir, id, runDir, seen := atTheDesignGate(t)
+	path := filepath.Join(runDir, "gates", "design-gate-1.md")
+	put(t, path, read(t, path)+"\nmore\n")
+	approve := []string{"run", "approve", id, "design-gate", "--seen", seen, "--project", dir}
+	errOut := wantSeenRefusal(t, runDir, "gates/design-gate-1.md", approve...)
+	if !strings.Contains(errOut, "ygg run resume "+id) {
+		t.Errorf("the refusal does not say how to record what is there now:\n%s", errOut)
+	}
+	code, out, errOut := asGiven(t, "run", "resume", id, "--project", dir)
+	if code != ExitStopped || !strings.Contains(out+errOut, "gates/design-gate-1.md") {
+		t.Fatalf("resume: exit %d:\n%s%s", code, out, errOut)
+	}
+	next := codeIn(t, out)
+	if next == seen {
+		t.Fatal("resume recorded a change and kept the code")
+	}
+	if got := codeIn(t, read(t, path)); got != next || strings.Contains(read(t, path), seen) {
+		t.Errorf("the gate file has the code %s after the resume, want %s alone:\n%s", got, next, read(t, path))
+	}
+	wantSeenRefusal(t, runDir, "is not the code", approve...)
+	if code, out, errOut := asGiven(t, "run", "approve", id, "design-gate", "--seen", next, "--project", dir); code != ExitDone {
+		t.Errorf("approve after resume: exit %d:\n%s%s", code, out, errOut)
+	}
+}
+
+// wantPutBack wants errOut to say that only putting it back helps: a resume records no other one.
+func wantPutBack(t *testing.T, errOut string) {
+	t.Helper()
+	if !strings.Contains(errOut, "put it back") || strings.Contains(errOut, "records what is there now") {
+		t.Errorf("the refusal does not say to put it back, or says that a resume records it:\n%s", errOut)
+	}
+}
+
+// Every later node reads an output as Odin kept it, so a resume records no other one.
+func TestAChangedOutputIsNotRecorded(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, seen := atTheDesignGate(t)
+	path := filepath.Join(runDir, "outputs", "design.json")
+	was := read(t, path)
+	put(t, path, was+"\n")
+	approve := []string{"run", "approve", id, "design-gate", "--seen", seen, "--project", dir}
+	wantPutBack(t, wantSeenRefusal(t, runDir, "outputs/design.json", approve...))
+	saved := regexp.MustCompile(`"updated": "[^"]*"`) // a resume saves the run, which is all
+	stop := func() string { return strings.TrimSpace(saved.ReplaceAllString(runFiles(t, runDir), "")) }
+	before := stop()
+	code, out, errOut := asGiven(t, "run", "resume", id, "--project", dir)
+	if code != ExitRefused || !strings.Contains(errOut, "outputs/design.json") {
+		t.Errorf("resume: exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
+	}
+	wantPutBack(t, errOut)
+	if stop() != before {
+		t.Error("the refused resume changed the record of the stop or the ledger")
+	}
+	put(t, path, was)
+	if code, out, errOut := asGiven(t, approve...); code != ExitDone {
+		t.Errorf("approve once the output is back: exit %d:\n%s%s", code, out, errOut)
 	}
 }
 
@@ -204,7 +235,7 @@ func TestACommitInALeafRefusesTheAnswer(t *testing.T) {
 	}
 	in("-c", "user.name=Reviewer", "-c", "user.email=reviewer@example.com", "commit", "-q", "--allow-empty", "-m", "Other work.")
 	approve := []string{"run", "approve", id, "design-gate", "--seen", seen, "--project", dir}
-	wantSeenRefusal(t, runDir, "repos/app", approve...)
+	wantPutBack(t, wantSeenRefusal(t, runDir, "changed since: repos/app", approve...))
 	if code, _, errOut := asGiven(t, "run", "resume", id, "--project", dir); code != ExitRefused {
 		t.Errorf("resume: exit %d, %s", code, errOut)
 	}
@@ -225,14 +256,21 @@ func TestResumeKeepsTheCodeAndRecordsAnOlderStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Stop = nil // as an older ygg left it
+	s.Stop = nil // as an older ygg left it, with commands that have no code
 	if err := s.Save(runDir); err != nil {
 		t.Fatal(err)
 	}
+	gate := filepath.Join(runDir, "gates", "design-gate-1.md")
+	put(t, gate, unseen(read(t, gate)))
 	wantSeenRefusal(t, runDir, "ygg run resume "+id, "run", "approve", id, "design-gate", "--seen", seen, "--project", dir)
 	code, out, errOut = asGiven(t, "run", "resume", id, "--project", dir)
 	if code != ExitStopped {
 		t.Fatalf("resume: exit %d:\n%s%s", code, out, errOut)
+	}
+	for _, verb := range []string{"approve", "reject"} {
+		if want := "ygg run " + verb + " " + id + " design-gate --seen " + codeIn(t, out); !strings.Contains(read(t, gate), want) {
+			t.Errorf("the gate file of the older stop lacks %q:\n%s", want, read(t, gate))
+		}
 	}
 	if code, out, errOut = asGiven(t, "run", "approve", id, "design-gate", "--seen", codeIn(t, out), "--project", dir); code != ExitDone {
 		t.Errorf("approve: exit %d:\n%s%s", code, out, errOut)
@@ -282,10 +320,10 @@ func TestResumeRefusesAStopWhoseGateFileIsGone(t *testing.T) {
 	if err := os.Remove(files[0]); err != nil {
 		t.Fatal(err)
 	}
-	wantSeenRefusal(t, runDir, "design-gate", "run", "approve", id, "design-gate", "--seen", seen, "--project", dir)
+	wantPutBack(t, wantSeenRefusal(t, runDir, "gates/design-gate-1.md", "run", "approve", id, "design-gate", "--seen", seen, "--project", dir))
 	code, _, errOut := asGiven(t, "run", "resume", id, "--project", dir)
-	if code == ExitDone || code == ExitStopped || !strings.Contains(errOut, "is gone") {
-		t.Errorf("resume: exit %d, %s; want a refusal that says the gate file is gone", code, errOut)
+	if code != ExitRefused || !strings.Contains(errOut, "put it back") {
+		t.Errorf("resume: exit %d, %s; want a refusal that says to put the gate file back", code, errOut)
 	}
 }
 
@@ -344,5 +382,97 @@ func TestStatusGivesTheCode(t *testing.T) {
 	// The flag of the run page's earlier answers is gone.
 	if code, _, errOut := asGiven(t, "run", "approve", id, "design-gate", "--expect-stop", "design@x", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "expect-stop") {
 		t.Errorf("--expect-stop: exit %d, %s", code, errOut)
+	}
+}
+
+// A run that says it is running, with its lock held, gets the refusal too, before a kept update is sent.
+func TestARefusalRunsNoSourceWhileTheRunIsHeld(t *testing.T) {
+	t.Parallel()
+	dir, adir, id, file, back := heldItem(t)
+	back()
+	gate := pendingGate(t, dir, id)
+	runDir := run.Dir(dir, id)
+	s, err := run.LoadState(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Status = run.StatusRunning
+	if err := s.Save(runDir); err != nil {
+		t.Fatal(err)
+	}
+	release, err := lock.Take(filepath.Join(runDir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	before := len(requests(t, adir))
+	if code, out := tokenCommand(t, "approve", id, gate, "--project", dir, "--config", file); code != ExitRefused {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if after := len(requests(t, adir)); after != before {
+		t.Errorf("a refusal started the tracker's adapter %d time(s)", after-before)
+	}
+}
+
+// What changes between the first check and the run's lock is refused under the lock: here the tracker's adapter, which
+// sends the kept update in between, writes into the gate file.
+func TestTheStopIsCheckedAgainUnderTheLock(t *testing.T) {
+	t.Parallel()
+	dir, adir, id, file, back := heldItem(t)
+	back()
+	runDir := run.Dir(dir, id)
+	s, err := run.LoadState(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := pendingGate(t, dir, id)
+	page := filepath.Join(runDir, "gates", gate+"-1.md")
+	adapter := filepath.Join(adir, "adapter")
+	script := read(t, adapter)
+	at := strings.Index(script, "case $op in")
+	programtest.Write(t, adapter, script[:at]+"[ \"$op\" = update ] && echo more >>'"+page+"'\n"+script[at:])
+	before := read(t, filepath.Join(runDir, "ledger.jsonl"))
+	code, out := tokenCommand(t, "approve", id, gate, "--seen", s.Stop.Code, "--project", dir, "--config", file)
+	if code != ExitRefused || !strings.Contains(out, "changed since: gates/") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if strings.Count(read(t, filepath.Join(runDir, "ledger.jsonl")), "gate_approved") != strings.Count(before, "gate_approved") {
+		t.Error("the answer was taken")
+	}
+}
+
+// tokenCommand is one command of ygg run, given as it is, with the tracker's made-up token there.
+func tokenCommand(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	var out bytes.Buffer
+	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &out, err: &out,
+		environ: func() []string { return []string{"PATH=" + os.Getenv("PATH"), "MY_TOKEN=fake-token-123"} }}
+	defer c.closeCredentials()
+	code := c.runGroup(args)
+	return code, out.String()
+}
+
+// A part file that is gone is written again by a resume, under a new code that takes an answer.
+func TestResumeWritesAMissingPartFileAgain(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, _ := waitsBeforeAPart(t, "The page is up.")
+	s, err := run.LoadState(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := filepath.Join(runDir, "gates", "part-done-2.md")
+	if err := os.Remove(part); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := asGiven(t, "run", "resume", id, "--project", dir)
+	if code != ExitStopped {
+		t.Fatalf("resume: exit %d:\n%s%s", code, out, errOut)
+	}
+	next := codeIn(t, read(t, part))
+	if next == s.Stop.Code {
+		t.Error("the part file that was written again has the old code")
+	}
+	if code, out, errOut := asGiven(t, "run", "approve", id, "part-done", "--seen", next, "--note", "Asked.", "--project", dir); code != ExitStopped {
+		t.Errorf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
 }

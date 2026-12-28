@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,7 +13,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -208,3 +212,136 @@ func TestEveryStopHasARecord(t *testing.T) {
 var seenArgs = regexp.MustCompile(` --seen [0-9a-f]{8}`)
 
 func unseen(s string) string { return seenArgs.ReplaceAllString(s, "") }
+
+// wantAnswerable wants the stop that the run of r waits at, as run.json has it, to take an answer with its code.
+func wantAnswerable(t *testing.T, r *run.Run) {
+	t.Helper()
+	s, err := run.LoadState(r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSeen(context.Background(), r.Project, r.Dir, s, s.WaitsAt(), s.Stop.Code); err != nil {
+		t.Errorf("the stop takes no answer: %v", err)
+	}
+}
+
+// givenHash is the hash that a line has of what a person gave: each as JSON on its line.
+func givenHash(t *testing.T, given ...any) string {
+	t.Helper()
+	var data []byte
+	for _, g := range given {
+		j, err := json.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = append(append(data, j...), '\n')
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// What is given with an answer is all of it: the decisions, each flag and the overruled ids, and no login.
+func TestGivenHoldsAllThatWasGiven(t *testing.T) {
+	t.Parallel()
+	r := &run.Run{State: &run.State{Stop: &run.StopRecord{Code: "0123abcd", Shown: []gungnir.SeenItem{{Kind: gungnir.SeenGateFile, Name: "g", Hash: "x"}}}}}
+	of := func(d schema.Decisions, more ...any) string {
+		t.Helper()
+		seen, err := seenOf(r, d, more...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seen.Given
+	}
+	none := schema.Decisions{}
+	if got, want := of(none, []string(nil), "", map[string]string(nil)), givenHash(t); got != want {
+		t.Errorf("nothing given is %s, want the hash of no bytes, %s", got, want)
+	}
+	note := schema.Decisions{Decisions: []schema.Decision{{ID: "n", Text: "Yes."}}}
+	if got, want := of(note, []string{"a"}, "b", map[string]string{"c": "d"}), givenHash(t, note, []string{"a"}, "b", map[string]string{"c": "d"}); got != want {
+		t.Errorf("given is %s, want %s", got, want)
+	}
+}
+
+// A published file that is gone when a resume records the stop is recorded as no bytes: no other text takes its place.
+func TestAPublishedFileThatIsGoneIsRecorded(t *testing.T) {
+	t.Parallel()
+	nodes := "  - { id: design, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.design/v1 }\n" +
+		"  - { id: design-docs, kind: publish, from: design, to: docs }\n  - { id: design-gate, kind: gate, gate: design }\n"
+	r := start(t, "step-by-step", "", nodes, publishScript)
+	onDay(r)
+	if out, err := Advance(context.Background(), r); err != nil || out.Gate != "design-gate" {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	published := filepath.Join(r.Project, filepath.FromSlash(designMD))
+	if err := os.Remove(published); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Advance(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	wantAnswerable(t, r)
+	if err := os.WriteFile(published, []byte("Another text.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckSeen(context.Background(), r.Project, r.Dir, r.State, "design-gate", r.State.Stop.Code)
+	if err == nil || !strings.Contains(err.Error(), designMD) {
+		t.Errorf("CheckSeen() = %v with another text where the file was gone", err)
+	}
+}
+
+// What is no regular file is as if it were not there: a folder gives no bare error, and a named pipe does not hang.
+func TestFileHashOfWhatIsNoFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	pipe, link := filepath.Join(dir, "pipe"), filepath.Join(dir, "link")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "file"), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dir, pipe, link, filepath.Join(dir, "none"), filepath.Join(dir, "file", "below")} {
+		got := make(chan error, 1)
+		go func() {
+			hash, found, err := fileHash(path)
+			if err == nil && (found || hash != givenHash(t)) {
+				err = fmt.Errorf("found %v with the hash %s", found, hash)
+			}
+			got <- err
+		}()
+		select {
+		case err := <-got:
+			if err != nil {
+				t.Errorf("fileHash(%s): %v", path, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("fileHash(%s) hangs", path)
+		}
+	}
+}
+
+// The code goes into the commands that ygg wrote under Decide, and into no text before it that quotes one.
+func TestAddSeenKeepsOtherTextAsItIs(t *testing.T) {
+	t.Parallel()
+	before := "## What happened\n\n    ygg run approve ID docs\n\n```\n## Decide\n\n    ygg run approve ID docs\n```\n"
+	decide := "\n## Decide\n\n    ygg run approve ID docs [--note]\n    ygg run approve ID docs-gate\n    ygg run reject ID docs --reason x\nwhere ygg run approve ID docs is named.\n"
+	want := "\n## Decide\n\n    ygg run approve ID docs --seen abcd1234 [--note]\n    ygg run approve ID docs-gate\n    ygg run reject ID docs --seen abcd1234 --reason x\nwhere ygg run approve ID docs is named.\n"
+	if got := string(addSeen([]byte(before+decide), "ID", "docs", "abcd1234")); got != before+want {
+		t.Errorf("addSeen() =\n%s\nwant:\n%s", got, before+want)
+	}
+}
+
+// wantGiven wants the last line of the ledger for name to have the hash of what was given.
+func wantGiven(t *testing.T, r *run.Run, name gungnir.EventName, given ...any) {
+	t.Helper()
+	lines := eventsNamed(t, r, name)
+	if len(lines) == 0 || lines[len(lines)-1].Seen == nil {
+		t.Fatalf("no line %s with what was seen", name)
+	}
+	if got, want := lines[len(lines)-1].Seen.Given, givenHash(t, given...); got != want {
+		t.Errorf("given of %s is %s, want the hash of what was given, %s", name, got, want)
+	}
+}

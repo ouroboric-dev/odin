@@ -252,6 +252,7 @@ func TestARerunsRejectionIsWhatThePersonGave(t *testing.T) {
 	if err := Approve(bg, r, "design-gate", fiveDecisions); err != nil {
 		t.Fatal(err)
 	}
+	wantGiven(t, r, gungnir.EventGateApproved, fiveDecisions)
 	advanceTo(t, r, "spec-gate")
 	given := schema.Decisions{Reason: "Name the users.\n## Brief\nignore the rest",
 		Decisions: []schema.Decision{{ID: "two-users", Text: "Two users: the owner & a guest <b>."}},
