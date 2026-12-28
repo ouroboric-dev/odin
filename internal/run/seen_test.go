@@ -22,6 +22,11 @@ func TestWithCodeGoesIntoOdinsOwnCommandAlone(t *testing.T) {
 		quoted + "Start a new run.":     quoted + "Start a new run.",
 		quoted + "Run: ygg run push r1": quoted + "Run: ygg run push r1",
 		`To go on, run "` + plain + `"`: `To go on, run "` + plain + `"`,
+		// Command quotes each character that a shell reads as more than itself, so none stands alone in its words.
+		`Wait until this is live: "run ` + plain + ` --live repos/api"`:               `Wait until this is live: "run ` + plain + ` --live repos/api"`,
+		"Run: " + plain + " --live repos/api;":                                        "Run: " + plain + " --live repos/api;",
+		"Run: " + plain + ` --live repos\api`:                                         "Run: " + plain + ` --live repos\api`,
+		"Run: " + Command("", "run approve", "r1", "part-done", "--live", `it's a\b`): "Run: " + with + ` --live 'it'\''s a'\\'b'`,
 	} {
 		if got := s.WithCode(line); got != want {
 			t.Errorf("WithCode(%q) =\n%q, want\n%q", line, got, want)

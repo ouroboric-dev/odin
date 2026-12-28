@@ -157,8 +157,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   code and what was recorded before a source is asked or anything is sent, and again under the run's lock; a refusal changes
   nothing, names what changed and `ygg view status`, and does not print the code. An answer that leaves the run at the stop
   raises the revision, so the same answer is not taken twice. `ygg run resume` says what changed at a stop, records it anew
-  under a new code, and records a stop that an older `ygg` made, which takes no answer before that. A commit in a leaf is
-  refused by the resume, as before. `gate_approved` and `gate_rejected`, and each `part_merged` and
+  under a new code, and records a stop that an older `ygg` made, which takes no answer before that. It refuses a typed output
+  that is not as Odin kept it, a commit in a leaf, and a gate file that is gone, and says to put it back: no later step could
+  use the first two, and an answer is bound to the third. The file of `part-done` is written again from `run.json` instead. A
+  refused resume switches neither the mode nor the config. `gate_approved` and `gate_rejected`, and each `part_merged` and
   `part_live` line that an answer between two parts writes, hold `seen`: the code, the recorded hashes and the hash of
   what the person gave. `ygg view status` gives the code of a stopped run on a line of its own, `seen:`; for a stop with no record it says instead that it takes no answer yet, and how to record it.
 - Delivers a finished run of a copy (`internal/delivery`; the command that ends a run calls it, and `ygg run resume` for a run that is done and not delivered): `Deliver` puts what landed into the

@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -55,24 +56,10 @@ func recordShown(ctx context.Context, r *run.Run, gate string) error {
 	if err := add(gungnir.SeenGateFile, r.Dir, filepath.ToSlash(gate)); err != nil {
 		return err
 	}
-	nodes := sinceLastGate(r)
-	if s.Position < len(r.Nodes()) {
-		nodes = append(slices.Clone(nodes), r.Nodes()[s.Position])
-	}
-	for _, n := range nodes {
-		ids := []string{n.ID}
-		for _, b := range n.Body {
-			ids = append(ids, b.ID)
-		}
-		for _, rv := range n.Reviewers {
-			ids = append(ids, n.SessionKey(rv))
-		}
-		for _, key := range slices.Sorted(maps.Keys(s.Outputs)) {
-			// A fanout keeps the answer of each item under its body's id and the item's.
-			if slices.ContainsFunc(ids, func(id string) bool { return key == id || len(n.Body) > 0 && strings.HasPrefix(key, id+"-") }) {
-				if err := add(gungnir.SeenOutput, r.Dir, s.Outputs[key].Path); err != nil {
-					return err
-				}
+	for _, n := range shownNodes(r) {
+		for _, ref := range outputsOf(s, n) {
+			if err := add(gungnir.SeenOutput, r.Dir, ref.Path); err != nil {
+				return err
 			}
 		}
 		for _, f := range s.Published[n.ID] {
@@ -92,6 +79,51 @@ func recordShown(ctx context.Context, r *run.Run, gate string) error {
 	}
 	s.Stop.Shown = shown
 	return nil
+}
+
+// shownNodes is the nodes whose work a stop shows: those since the last gate, and the one that the run stands at.
+func shownNodes(r *run.Run) []schema.Node {
+	nodes := sinceLastGate(r)
+	if at := r.State.Position; at < len(r.Nodes()) {
+		nodes = append(slices.Clone(nodes), r.Nodes()[at])
+	}
+	return nodes
+}
+
+// outputsOf is the typed outputs that Odin kept of the sessions of node n: its own, its body's and its reviewers'.
+func outputsOf(s *run.State, n schema.Node) (refs []run.OutputRef) {
+	ids := []string{n.ID}
+	for _, b := range n.Body {
+		ids = append(ids, b.ID)
+	}
+	for _, rv := range n.Reviewers {
+		ids = append(ids, n.SessionKey(rv))
+	}
+	for _, key := range slices.Sorted(maps.Keys(s.Outputs)) {
+		// A fanout keeps the answer of each item under its body's id and the item's.
+		if slices.ContainsFunc(ids, func(id string) bool { return key == id || len(n.Body) > 0 && strings.HasPrefix(key, id+"-") }) {
+			refs = append(refs, s.Outputs[key])
+		}
+	}
+	return refs
+}
+
+// notAsKept is the outputs that the stop shows and that are not as Odin kept them: changed, or gone. Every later step
+// refuses such an output.
+func notAsKept(r *run.Run) (changed []gungnir.SeenItem, err error) {
+	for _, n := range shownNodes(r) {
+		for _, ref := range outputsOf(r.State, n) {
+			hash, there, err := fileHash(filepath.Join(r.Dir, filepath.FromSlash(ref.Path)))
+			if err != nil {
+				return nil, err
+			}
+			item := gungnir.SeenItem{Kind: gungnir.SeenOutput, Name: ref.Path, Hash: ref.SHA256}
+			if (!there || hash != ref.SHA256) && !slices.Contains(changed, item) {
+				changed = append(changed, item)
+			}
+		}
+	}
+	return changed, nil
 }
 
 // fileHash is the hex SHA-256 of the regular file at path, and whether it is there: of no bytes when it is not. A
@@ -196,6 +228,11 @@ func (r *Refusal) Error() string { return r.Why }
 
 func refuseStop(format string, a ...any) error { return &Refusal{fmt.Sprintf(format, a...)} }
 
+// refuseChanged is the refusal of a stop with changed, of which a resume records no other one.
+func refuseChanged(s *run.State, changed []gungnir.SeenItem) error {
+	return refuseStop("what run %s showed at this stop changed since: %s. A resume records no other one: put it back, or start a new run", s.ID, namesOf(changed))
+}
+
 // CheckSeen refuses an answer at the approval point gate with the code seen, for the run of s in dir of project,
 // unless seen is the code of the stop that the run waits at and what that stop showed is unchanged. It reads, and
 // writes nothing. A command makes it before it asks a source or sends anything, and again with the run's lock held.
@@ -247,7 +284,7 @@ func recordAgain(ctx context.Context, r *run.Run) (said string, err error) {
 		return "", err
 	}
 	if back {
-		return "", refuseStop("what run %s showed at this stop changed since: %s. A resume records no other one: put it back, or start a new run", s.ID, namesOf(changed))
+		return "", refuseChanged(s, changed)
 	}
 	i := slices.IndexFunc(s.Stop.Shown, func(i gungnir.SeenItem) bool { return i.Kind == gungnir.SeenGateFile })
 	if i < 0 {
@@ -278,7 +315,8 @@ func recordAgain(ctx context.Context, r *run.Run) (said string, err error) {
 }
 
 // recordOlder records the stop of an older ygg as its files are now, and writes its code into the commands that the
-// gate file has for an answer, which a person copies.
+// gate file has for an answer, which a person copies. It refuses, with nothing written, a stop with an output that is
+// not as Odin kept it, or whose gate file is gone.
 func recordOlder(ctx context.Context, r *run.Run) error {
 	s := r.State
 	gate, err := stopGateFile(r)
@@ -293,14 +331,22 @@ func recordOlder(ctx context.Context, r *run.Run) error {
 	if err != nil {
 		return err
 	}
-	if !there && s.PendingGate != gungnir.GatePartDone {
+	at := partToStart(s, r.Nodes())
+	// The file of part-done is written again from the lines in run.json, which a ygg older still did not keep.
+	again := s.PendingGate == gungnir.GatePartDone && at >= 0 && len(s.Parts[at].Waits) > 0
+	if !there && !again {
 		return refuseStop("the gate file of this stop, %s in the run folder, is gone, so what it showed can't be recorded: put it back, or start a new run", gate)
 	}
+	if changed, err := notAsKept(r); err != nil {
+		return err
+	} else if len(changed) > 0 {
+		return refuseChanged(s, changed)
+	}
 	newStop(r, schema.Node{ID: s.Pending}, s.PendingGate)
-	switch at := partToStart(s, r.Nodes()); {
+	switch {
 	case s.PendingGate != gungnir.GatePartDone:
 		err = rewrite(path, func(data []byte) []byte { return addSeen(data, s.ID, s.WaitsAt(), s.Stop.Code) })
-	case at >= 0 && len(s.Parts[at].Waits) > 0: // without lines on record, the look that follows writes the file
+	case again: // without lines on record, the look that follows writes the file
 		_, err = writePartFile(r, r.Nodes(), s.Parts[at].Waits)
 	}
 	if err != nil {
@@ -321,9 +367,12 @@ func rewrite(path string, change func([]byte) []byte) error {
 	return os.WriteFile(path, change(data), 0o644) //nolint:gosec // as readable as run.json
 }
 
-// addSeen is data, a gate file with no code, with code in the commands of run id that answer at gate. Only the lines
-// that ygg wrote for that are changed: the indented ones of the last Decide section. What a session wrote comes before
-// it, and may quote a command.
+// halfDone is the codes behind a command that earlier resumes left there, when they ended before they saved the run.
+var halfDone = regexp.MustCompile(`^(?: --seen [0-9a-f]{8})+( |$)`)
+
+// addSeen is data, the gate file of a stop with no record, with code in the commands of run id that answer at gate, in
+// the place of any code that is there. Only the lines that ygg wrote for that are changed: the indented ones of the last
+// Decide section. What a session wrote comes before it, and may quote a command.
 func addSeen(data []byte, id, gate, code string) []byte {
 	at := bytes.LastIndex(data, []byte("\n## Decide\n"))
 	if at < 0 {
@@ -334,7 +383,7 @@ func addSeen(data []byte, id, gate, code string) []byte {
 		for _, verb := range []string{"run approve", "run reject"} {
 			command := "    " + run.Command("", verb, id, gate)
 			if rest, ok := strings.CutPrefix(line, command); ok && (rest == "" || rest[0] == ' ') {
-				lines[i] = command + " " + run.SeenArgs(code) + rest
+				lines[i] = command + " " + run.SeenArgs(code) + halfDone.ReplaceAllString(rest, "$1")
 			}
 		}
 	}

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir"
+
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // StopRecord is what the stop that a run waits at showed, and the code that an answer to it carries (change
@@ -55,8 +57,9 @@ func (s *State) Answer(verb, gate string, args ...string) string {
 	return s.Command(verb, append(words, args...)...)
 }
 
-// ownArgs is what Command can put behind the command of an answer between two parts, to the end of a line.
-var ownArgs = regexp.MustCompile(`^(?: --(?:live|part|merged|project) (?:[^ '\\]|'[^']*'|\\.)+)*$`)
+// ownArgs is what Command can put behind the command of an answer between two parts, to the end of a line: each word as
+// package shell writes it.
+var ownArgs = regexp.MustCompile(`^(?: --(?:live|part|merged|project) (?:[` + shell.Unquoted + `]|'[^']*'|\\['\\])+)*$`)
 
 // WithCode is line, a saved line that names a command for an answer between two parts, with the code of the stop that
 // the run waits at in that command. Only the command that ends the line is Odin's: what a plan says comes before it,

@@ -11,8 +11,11 @@ import (
 	"unicode/utf8"
 )
 
-// plain matches a word that every shell reads as it is, with no quotes.
-var plain = regexp.MustCompile(`^[A-Za-z0-9_@+:,./-][A-Za-z0-9_@%+=:,./-]*$`)
+// Unquoted is the characters that stand in a word with no quotes, as a pattern has them between brackets.
+const Unquoted = `A-Za-z0-9_@%+=:,./-`
+
+// plain matches a word that every shell reads as it is, with no quotes: % and = do not begin one.
+var plain = regexp.MustCompile(`^[A-Za-z0-9_@+:,./-][` + Unquoted + `]*$`)
 
 // Copyable reports whether s can stand in a command that a person copies from a terminal or a page: each character of it
 // is one that shows.

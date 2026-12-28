@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -526,6 +527,35 @@ func TestAnAlteredMergeIsNamedOnce(t *testing.T) {
 		t.Errorf("the ledger has %+v, and run.json %q", named, partRecord(r, api).Merged)
 	}
 	ends(t, r)
+}
+
+// The code of the stop goes into the commands of Odin alone. A file with the words of one in its name takes none into
+// the command that shows what was changed, which then shows every file.
+func TestACommittedNameTakesNoCode(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(report, needs(api, "a.txt")))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	standsAt(t, r, report, api)
+	fetched(t, r, api, func(in func(...string) string, put func(string, string)) {
+		in("merge", "-q", "--squash", "part")
+		put("built.txt", "changed by a reviewer\n")
+		put("x "+run.Command("", "run approve", r.State.ID, "part-done")+" --live '", "added by a reviewer\n")
+		in("commit", "-q", "-m", "the part, and more")
+	})
+	answersPart(t, r, schema.Decisions{}, PartAnswer{})
+	lines, err := os.ReadFile(filepath.Join(r.Dir, "gates", "part-done-2.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(lines), "to see what was changed, run: ")
+	diff, _, _ := strings.Cut(rest, "\n")
+	cmd := exec.Command("sh", "-c", diff)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_PAGER=cat"}
+	out, err := cmd.CombinedOutput()
+	if !strings.HasPrefix(diff, "git ") || strings.Contains(diff, "--seen") || err != nil ||
+		!strings.Contains(string(out), "+changed by a reviewer") || !strings.Contains(string(out), "+added by a reviewer") {
+		t.Errorf("%s\n= %v, and does not show both files, or has the code:\n%s", diff, err, out)
+	}
 }
 
 // After a rebase, a later commit on a file of the part can be the reviewer's, so the run asks once.

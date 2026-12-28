@@ -529,10 +529,8 @@ func (c *command) resume(args []string) int {
 	case run.StatusDone:
 		return c.refuse(nothingToResume(r.State.ID))
 	case run.StatusStopped:
-		// Save keeps a --mode switch made at this pause; advance then reports the gate it waits at.
-		if err := r.Save(); err != nil {
-			return c.refuse(err)
-		}
+		// advance reports the gate it waits at, and saves the run with a --mode or --config switch made at this pause. A
+		// stop that it refuses writes nothing, so it switches nothing.
 		return c.advance(r)
 	}
 	if err := r.Resumed(strings.Join(r.Saved, "; ")); err != nil {

@@ -368,8 +368,9 @@ func TestAnAlteredChangeIsNoMerge(t *testing.T) {
 // A name of a file is text that anyone chose: none reads as a commit, and none breaks the command that is printed.
 func TestOddNamesOfFiles(t *testing.T) {
 	t.Parallel()
-	names := []string{"it's $(touch ran).go", ":(exclude)a.go", "commit x y z", "[id].tsx", "é \\n.go"}
-	hostile := append(slices.Clone(names), "\nfirst.go", "tab\t.go", "\x1b[31m.go", "\xff.go")
+	names := []string{"its $(touch ran).go", ":(exclude)a.go", "commit x y z", "[id].tsx", "é \\n.go"}
+	// A quote mark in a name could end the command that is printed with the words of another one.
+	hostile := append(slices.Clone(names), "\nfirst.go", "tab\t.go", "\x1b[31m.go", "\xff.go", "it's.go", "x ygg run approve r1 part-done --live '")
 	part := func(f *forge) {
 		for _, name := range hostile {
 			f.put(name, "one\n")
@@ -428,6 +429,11 @@ func TestOddNamesOfFiles(t *testing.T) {
 		f.want(m, Merge{Altered: []string{altered}})
 		f.shows(m.Diff, "+two")
 		f.shows(m.Diff, "+three")
+		for _, name := range names {
+			if !strings.Contains(m.Diff, "':(top,literal)"+strings.ReplaceAll(name, `\`, `'\\'`)+"'") {
+				t.Errorf("the command does not name %q: %s", name, m.Diff)
+			}
+		}
 	})
 	t.Run("many files, and the command names none", func(t *testing.T) {
 		t.Parallel()

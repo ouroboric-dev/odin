@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -204,20 +205,52 @@ func TestAChangedOutputIsNotRecorded(t *testing.T) {
 	put(t, path, was+"\n")
 	approve := []string{"run", "approve", id, "design-gate", "--seen", seen, "--project", dir}
 	wantPutBack(t, wantSeenRefusal(t, runDir, "outputs/design.json", approve...))
-	saved := regexp.MustCompile(`"updated": "[^"]*"`) // a resume saves the run, which is all
-	stop := func() string { return strings.TrimSpace(saved.ReplaceAllString(runFiles(t, runDir), "")) }
-	before := stop()
-	code, out, errOut := asGiven(t, "run", "resume", id, "--project", dir)
-	if code != ExitRefused || !strings.Contains(errOut, "outputs/design.json") {
-		t.Errorf("resume: exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
-	}
-	wantPutBack(t, errOut)
-	if stop() != before {
-		t.Error("the refused resume changed the record of the stop or the ledger")
-	}
+	wantPutBack(t, wantSeenRefusal(t, runDir, "outputs/design.json", "run", "resume", id, "--project", dir))
 	put(t, path, was)
 	if code, out, errOut := asGiven(t, approve...); code != ExitDone {
 		t.Errorf("approve once the output is back: exit %d:\n%s%s", code, out, errOut)
+	}
+}
+
+// A resume that is refused at a stop switches neither the mode nor the config, and one that is taken switches both.
+func TestARefusedResumeSwitchesNothing(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, _ := atTheDesignGate(t)
+	s, err := run.LoadState(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "factory.yaml")
+	put(t, config, read(t, s.ConfigPath)+"privacy: strict\n")
+	path := filepath.Join(runDir, "outputs", "design.json")
+	was := read(t, path)
+	put(t, path, was+"\n")
+	resume := []string{"run", "resume", id, "--project", dir}
+	mode, other := []string{"--mode", "unattended"}, []string{"--config", config}
+	for _, more := range [][]string{mode, other} {
+		wantSeenRefusal(t, runDir, "outputs/design.json", slices.Concat(resume, more)...)
+	}
+	put(t, path, was)
+	switched := func() (string, string, int, int) {
+		t.Helper()
+		s, err := run.LoadState(runDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ledger := read(t, filepath.Join(runDir, "ledger.jsonl"))
+		return string(s.Mode), s.ConfigPath, strings.Count(ledger, `"event":"mode_changed"`), strings.Count(ledger, `"event":"config_changed"`)
+	}
+	if code, out, errOut := asGiven(t, resume...); code != ExitStopped {
+		t.Fatalf("resume once the output is back: exit %d:\n%s%s", code, out, errOut)
+	}
+	if mode, path, modes, configs := switched(); mode != string(s.Mode) || path != s.ConfigPath || modes+configs != 0 {
+		t.Errorf("after the refusals the run has the mode %s and the config %s, with %d and %d lines of a switch", mode, path, modes, configs)
+	}
+	if code, out, errOut := asGiven(t, slices.Concat(resume, mode, other)...); code != ExitStopped {
+		t.Fatalf("resume with both: exit %d:\n%s%s", code, out, errOut)
+	}
+	if mode, path, modes, configs := switched(); mode != "unattended" || path != config || modes != 1 || configs != 1 {
+		t.Errorf("the run has the mode %s and the config %s, with %d and %d lines of a switch; want both switched, and a line for each", mode, path, modes, configs)
 	}
 }
 
@@ -252,16 +285,8 @@ func TestResumeKeepsTheCodeAndRecordsAnOlderStop(t *testing.T) {
 	if code != ExitStopped || codeIn(t, out) != seen {
 		t.Fatalf("resume: exit %d, want the code %s:\n%s%s", code, seen, out, errOut)
 	}
-	s, err := run.LoadState(runDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Stop = nil // as an older ygg left it, with commands that have no code
-	if err := s.Save(runDir); err != nil {
-		t.Fatal(err)
-	}
 	gate := filepath.Join(runDir, "gates", "design-gate-1.md")
-	put(t, gate, unseen(read(t, gate)))
+	asAnOlderYggLeftIt(t, runDir, gate)
 	wantSeenRefusal(t, runDir, "ygg run resume "+id, "run", "approve", id, "design-gate", "--seen", seen, "--project", dir)
 	code, out, errOut = asGiven(t, "run", "resume", id, "--project", dir)
 	if code != ExitStopped {
@@ -275,6 +300,135 @@ func TestResumeKeepsTheCodeAndRecordsAnOlderStop(t *testing.T) {
 	if code, out, errOut = asGiven(t, "run", "approve", id, "design-gate", "--seen", codeIn(t, out), "--project", dir); code != ExitDone {
 		t.Errorf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
+}
+
+// asAnOlderYggLeftIt takes the record of the stop out of run.json, and the code out of the commands of its gate file.
+func asAnOlderYggLeftIt(t *testing.T, runDir, gate string) {
+	t.Helper()
+	s, err := run.LoadState(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Stop = nil
+	if err := s.Save(runDir); err != nil {
+		t.Fatal(err)
+	}
+	put(t, gate, unseen(read(t, gate)))
+}
+
+// The run reads an output only as Odin kept it, so a resume gives no code to an older stop whose output is another one
+// now, or is gone: the answer would end in a failed run. It writes nothing, the gate file included.
+func TestResumeRefusesAnOlderStopWithAChangedOutput(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, _ := atTheDesignGate(t)
+	gate, output := filepath.Join(runDir, "gates", "design-gate-1.md"), filepath.Join(runDir, "outputs", "design.json")
+	asAnOlderYggLeftIt(t, runDir, gate)
+	document, was := read(t, gate), read(t, output)
+	resume := []string{"run", "resume", id, "--project", dir}
+	for name, change := range map[string]func(){
+		"changed": func() { put(t, output, was+"\n") },
+		"gone": func() {
+			if err := os.Remove(output); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		change()
+		wantPutBack(t, wantSeenRefusal(t, runDir, "outputs/design.json", resume...))
+		if read(t, gate) != document {
+			t.Errorf("%s: the refused resume wrote into the gate file:\n%s", name, read(t, gate))
+		}
+		put(t, output, was)
+	}
+	code, out, errOut := asGiven(t, resume...)
+	if code != ExitStopped {
+		t.Fatalf("resume once the output is back: exit %d:\n%s%s", code, out, errOut)
+	}
+	if code, out, errOut := asGiven(t, "run", "approve", id, "design-gate", "--seen", codeIn(t, out), "--project", dir); code != ExitDone {
+		t.Errorf("approve: exit %d:\n%s%s", code, out, errOut)
+	}
+}
+
+// A resume of an older stop that ended before it saved the run left its code in the gate file. The next one puts its own
+// in the place of that.
+func TestResumeAfterAHalfDoneOneLeavesOneCode(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, half := atTheDesignGate(t)
+	gate := filepath.Join(runDir, "gates", "design-gate-1.md")
+	document := read(t, gate)
+	asAnOlderYggLeftIt(t, runDir, gate)
+	put(t, gate, document) // with the code of the resume that ended
+	code, out, errOut := asGiven(t, "run", "resume", id, "--project", dir)
+	if code != ExitStopped {
+		t.Fatalf("resume: exit %d:\n%s%s", code, out, errOut)
+	}
+	if got, want := read(t, gate), strings.ReplaceAll(document, half, codeIn(t, out)); got != want {
+		t.Errorf("the gate file is\n%s\nwant\n%s", got, want)
+	}
+}
+
+// The part file of an older stop gets the code too: what a person copies from it is taken.
+func TestResumeGivesAnOlderPartFileItsCode(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, _ := waitsBeforeAPart(t, "The page is up.")
+	part := filepath.Join(runDir, "gates", "part-done-2.md")
+	// The lines that the wait has now are those of the file: only the code is missing.
+	if code, out, errOut := asGiven(t, "run", "resume", id, "--project", dir); code != ExitStopped {
+		t.Fatalf("resume: exit %d:\n%s%s", code, out, errOut)
+	}
+	asAnOlderYggLeftIt(t, runDir, part)
+	code, out, errOut := asGiven(t, "run", "resume", id, "--project", dir)
+	if code != ExitStopped {
+		t.Fatalf("resume of the older stop: exit %d:\n%s%s", code, out, errOut)
+	}
+	seen := codeIn(t, read(t, part))
+	if printed := codeIn(t, out); seen != printed {
+		t.Errorf("the part file has the code %s, the terminal %s", seen, printed)
+	}
+	if code, out, errOut := asGiven(t, "run", "approve", id, "part-done", "--seen", seen, "--note", "Asked.", "--project", dir); code != ExitStopped {
+		t.Errorf("approve with the code of the part file: exit %d:\n%s%s", code, out, errOut)
+	}
+}
+
+// An older stop whose gate file is gone is refused in the words of the other refusals. A part file is written again from
+// the lines in run.json, and a stop of a ygg that kept no lines there is refused too.
+func TestResumeRefusesAnOlderStopWhoseGateFileIsGone(t *testing.T) {
+	t.Parallel()
+	gone := func(t *testing.T, dir, id, runDir, name string) {
+		t.Helper()
+		gate := filepath.Join(runDir, "gates", name)
+		document := read(t, gate)
+		if err := os.Remove(gate); err != nil {
+			t.Fatal(err)
+		}
+		wantPutBack(t, wantSeenRefusal(t, runDir, "gates/"+name, "run", "resume", id, "--project", dir))
+		put(t, gate, document)
+		if code, out, errOut := asGiven(t, "run", "resume", id, "--project", dir); code != ExitStopped {
+			t.Errorf("resume once the gate file is back: exit %d:\n%s%s", code, out, errOut)
+		} else if got := codeIn(t, read(t, gate)); got != codeIn(t, out) {
+			t.Errorf("the gate file has the code %s, the terminal %s", got, codeIn(t, out))
+		}
+	}
+	t.Run("a gate", func(t *testing.T) {
+		t.Parallel()
+		dir, id, runDir, _ := atTheDesignGate(t)
+		asAnOlderYggLeftIt(t, runDir, filepath.Join(runDir, "gates", "design-gate-1.md"))
+		gone(t, dir, id, runDir, "design-gate-1.md")
+	})
+	t.Run("part-done with no lines kept", func(t *testing.T) {
+		t.Parallel()
+		dir, id, runDir, _ := waitsBeforeAPart(t, "The page is up.")
+		asAnOlderYggLeftIt(t, runDir, filepath.Join(runDir, "gates", "part-done-2.md"))
+		s, err := run.LoadState(runDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Parts[1].Waits = nil
+		if err := s.Save(runDir); err != nil {
+			t.Fatal(err)
+		}
+		gone(t, dir, id, runDir, "part-done-2.md")
+	})
 }
 
 // A refusal comes before a source runs and before a kept update is sent.

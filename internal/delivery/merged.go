@@ -540,7 +540,9 @@ func ids(commits []commit) []string {
 	return out
 }
 
-// diff is the command of Merge.Diff for commits.
+// diff is the command of Merge.Diff for commits. It names no file, and shows each, when there are many, when a name can't
+// be printed, and when one has a quote mark: behind that, the rest of the name could read as the words of a command of Odin,
+// which takes the code of the stop when the line is printed (run.State.WithCode).
 func (f *finder) diff(commits []commit) string {
 	if len(commits) == 0 || !printable(f.gitDir) {
 		return ""
@@ -552,7 +554,7 @@ func (f *finder) diff(commits []commit) string {
 	slices.Sort(files)
 	files = slices.Compact(files)
 	command := []string{"git", "--git-dir=" + f.gitDir, "diff", f.landed, commits[len(commits)-1].id}
-	if len(files) > maxDiffFiles || slices.ContainsFunc(files, func(file string) bool { return !printable(file) }) {
+	if len(files) > maxDiffFiles || slices.ContainsFunc(files, func(file string) bool { return !printable(file) || strings.Contains(file, "'") }) {
 		return shell.Line(command...)
 	}
 	command = append(command, "--")

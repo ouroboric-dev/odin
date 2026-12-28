@@ -332,6 +332,16 @@ func TestAddSeenKeepsOtherTextAsItIs(t *testing.T) {
 	if got := string(addSeen([]byte(before+decide), "ID", "docs", "abcd1234")); got != before+want {
 		t.Errorf("addSeen() =\n%s\nwant:\n%s", got, before+want)
 	}
+	// A code that an earlier resume left in a command goes, since the last one of a command would count. What is no code stays.
+	half := strings.ReplaceAll(want, "abcd1234", "11111111 --seen 2222222f")
+	half = strings.Replace(half, "docs --seen 11111111 --seen 2222222f [--note]", "docs --seen 11111111", 1)
+	if got, want := string(addSeen([]byte(before+half), "ID", "docs", "abcd1234")), before+strings.Replace(want, " [--note]", "", 1); got != want {
+		t.Errorf("addSeen() with a code there =\n%s\nwant:\n%s", got, want)
+	}
+	const other = "\n## Decide\n\n    ygg run approve ID docs --seen 111111112\n"
+	if got, want := string(addSeen([]byte(other), "ID", "docs", "abcd1234")), "\n## Decide\n\n    ygg run approve ID docs --seen abcd1234 --seen 111111112\n"; got != want {
+		t.Errorf("addSeen() with what is no code =\n%s\nwant:\n%s", got, want)
+	}
 }
 
 // wantGiven wants the last line of the ledger for name to have the hash of what was given.
