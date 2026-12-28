@@ -16,11 +16,11 @@ import (
 	"github.com/ouroboric-dev/odin/internal/starter/startertest"
 )
 
-// ownFiles are files as a realm has them for itself: at its top, in docs/ and in .github/. Most have the name of a file that a run does read
+// ownFiles are files as a realm has them for itself: at its top, in docs/ and in .github/, and the one that names the layer above. Most have the name of a file that a run does read
 // elsewhere, in a template or in a repository.
 var ownFiles = []string{"README.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "REUSE.toml", "guardrails.yaml", "umbrella.yaml", "factory.yaml", "compose.yaml", "Containerfile",
 	"Makefile", "go.mod", "pack_test.go", ".gitignore", ".gitmodules", ".dockerignore", ".gitleaks.toml", ".golangci.yml", ".pre-commit-config.yaml", ".env.example", "implementer.md", "steps.txt",
-	"docs/architecture.md", "docs/CODEOWNERS", "docs/leaves.yaml", ".github/CODEOWNERS", ".github/workflows/ci.yml"}
+	"docs/architecture.md", "docs/CODEOWNERS", "docs/leaves.yaml", ".github/CODEOWNERS", ".github/workflows/ci.yml", ".ygg/guardrails/hierarchy.yaml"}
 
 // ownRealms are the starter fixtures' realms, and what they lack of a real one: an image with its own acceptance stage, step patterns, the
 // lists and the rules of a leaf. No name in a pack.yaml is one of ownFiles.
