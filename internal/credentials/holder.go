@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -30,6 +31,9 @@ var ErrClosed = errors.New("the credentials are closed: ygg is ending")
 // ErrAddedLate is wrapped by the refusal of a config that names a further variable for a token once a command has
 // started: that command was given the variable.
 var ErrAddedLate = errors.New("a credential's command has already been given that variable")
+
+// ErrSealed is wrapped by the error for a credential whose command a sealed holder was not allowed to start.
+var ErrSealed = errors.New("the credentials are sealed: ygg runs no command for them any more")
 
 // Timeout is how long a credential's command may take: a person may have to unlock the tool. Tests shorten it.
 var Timeout = 5 * time.Minute
@@ -82,6 +86,7 @@ type Holder struct {
 	child   []string          // environ less those: the environment of a command; replaced, never written to
 	answers map[string]*answer
 	started bool // a command has started
+	sealed  bool // Seal was called: no further command starts
 	closed  bool
 }
 
@@ -144,10 +149,8 @@ func (h *Holder) Add(f *schema.Factory) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, t := range f.Trackers {
-		if h.started && t.TokenEnv != "" && !h.secret[t.TokenEnv] && h.set(t.TokenEnv) {
-			return fmt.Errorf("trackers.%s.token_env names %s: %w", t.Project, t.TokenEnv, ErrAddedLate)
-		}
+	if err := h.late(f); err != nil {
+		return err
 	}
 	h.configs = append(h.configs, f)
 	var unsetErr error
@@ -170,12 +173,91 @@ func (h *Holder) Add(f *schema.Factory) error {
 	return unsetErr
 }
 
+// late is the refusal of a config that comes too late: it names, for a token, a variable that is set and that a
+// command which has started was given. Add refuses such a config and CanGive says no to it. h.mu is held.
+func (h *Holder) late(f *schema.Factory) error {
+	if f == nil || !h.started {
+		return nil
+	}
+	for _, t := range f.Trackers {
+		if t.TokenEnv != "" && !h.secret[t.TokenEnv] && h.set(t.TokenEnv) {
+			return fmt.Errorf("trackers.%s.token_env names %s: %w", t.Project, t.TokenEnv, ErrAddedLate)
+		}
+	}
+	return nil
+}
+
 // set says whether the environment the holder was given has the variable name.
 func (h *Holder) set(name string) bool {
 	return slices.ContainsFunc(h.environ, func(kv string) bool {
 		k, _, _ := strings.Cut(kv, "=")
 		return k == name
 	})
+}
+
+// Seal has the holder start no command from now on, for a process that stays after it left its terminal. A command
+// that has started is waited for as before, and its answer is given. A credential whose command never started is
+// refused with ErrSealed. A variable is read as before.
+func (h *Holder) Seal() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sealed = true
+}
+
+// CanGive says whether the holder can take f and give everything that its roles and the tracker entries need with no
+// command run. It says no when Add would refuse f with ErrAddedLate, so that a caller has this one question to ask.
+// A role's source is the one of the config the holder was made from, and a tracker entry is wholly an entry of that
+// config; its command has answered or its variable is set. A token_env variable that is set and empty passes, as for
+// Need. A nil f is no config, as for Add. It runs no command and waits for none.
+func (h *Holder) CanGive(f *schema.Factory, roles []string, trackers ...schema.FactoryTracker) bool {
+	if f == nil {
+		f = &schema.Factory{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed || h.late(f) != nil {
+		return false
+	}
+	answered := func(key string, command []string) bool {
+		a := h.answers[answerID(key, command)]
+		return a != nil && a.ready() && a.err == nil
+	}
+	for _, role := range roles {
+		name := For(f.Roles[role])
+		if name == "" {
+			continue
+		}
+		command := f.Credentials[name].Command
+		if !slices.Equal(command, h.sources[name].Command) {
+			return false
+		}
+		if len(command) > 0 {
+			if !answered("credentials."+name, command) {
+				return false
+			}
+		} else if _, err := h.variable(EnvVar(name)); err != nil {
+			return false
+		}
+	}
+	for _, t := range trackers {
+		var command []string
+		if t.Token != nil {
+			command = t.Token.Command
+		}
+		if !slices.ContainsFunc(h.configs[0].Trackers, func(made schema.FactoryTracker) bool {
+			return reflect.DeepEqual(made, t)
+		}) {
+			return false
+		}
+		if len(command) > 0 {
+			if !answered("trackers."+t.Project+".token", command) {
+				return false
+			}
+		} else if t.TokenEnv != "" && !h.set(t.TokenEnv) {
+			return false
+		}
+	}
+	return true
 }
 
 // Close stops every command that still runs, and returns when they have ended: no command outlives the holder. A
@@ -196,7 +278,8 @@ func (h *Holder) isClosed() bool {
 
 // Get returns the credential name: schema.CredentialClaude or schema.CredentialOpenRouter. An answer the command has
 // given is returned whatever ctx says. When ctx ends before the command has answered, Get returns the error of ctx;
-// the command runs on, and its answer serves the others. After Close, the error wraps ErrClosed.
+// the command runs on, and its answer serves the others. After Close, the error wraps ErrClosed; after Seal, a
+// command that never started gives an error that wraps ErrSealed.
 func (h *Holder) Get(ctx context.Context, name string) (string, error) {
 	variable := EnvVar(name)
 	if variable == "" {
@@ -304,6 +387,10 @@ func (h *Holder) once(ctx context.Context, key string, command []string) (string
 	if a == nil && h.closed { // Close came since the caller looked
 		h.mu.Unlock()
 		return "", fmt.Errorf("%s: %w", key, ErrClosed)
+	}
+	if a == nil && h.sealed {
+		h.mu.Unlock()
+		return "", fmt.Errorf("%s: the command %s was not run: %w", key, command[0], ErrSealed)
 	}
 	// A caller that has already ended starts nothing: no person is asked to unlock a tool for it.
 	if a == nil && ctx.Err() == nil {
