@@ -814,9 +814,11 @@ func TestCanGive(t *testing.T) {
 	unset := byVariable("acme/unset", "UNSET_PAT")
 	broken := byCommand("acme/broken", fails)
 	idle := byCommand("acme/idle", other) // made from, and never asked
-	none := schema.FactoryTracker{Project: "acme/none"}
+	none := schema.FactoryTracker{Project: "acme/none", Command: "made-up-adapter"}
+	otherNone := schema.FactoryTracker{Project: "acme/none", Command: "made-up-other"}
+	addedNone := schema.FactoryTracker{Project: "acme/added", Command: "made-up-adapter"}
 
-	made := config(claude, nil, shop, docs, empty, unset, broken, idle)
+	made := config(claude, nil, shop, docs, empty, unset, broken, idle, none)
 	h := New(made, environ("DOCS_PAT=made-up-docs", "EMPTY_PAT=", "BLOG_PAT=made-up-blog",
 		"OPENROUTER_API_KEY=made-up-router"), nil, true)
 	defer h.Close()
@@ -849,6 +851,8 @@ func TestCanGive(t *testing.T) {
 		"a token variable set and empty":    {f: made, trackers: []schema.FactoryTracker{empty}, want: true},
 		"a role of a local model":           {f: made, roles: []string{"local"}, want: true},
 		"an entry with no token":            {f: made, trackers: []schema.FactoryTracker{none}, want: true},
+		"no token, another command":         {f: made, trackers: []schema.FactoryTracker{otherNone}},
+		"an added tracker with no token":    {f: made, trackers: []schema.FactoryTracker{addedNone}},
 		"another role of a given source":    {f: made, roles: []string{"writer", "second"}, want: true},
 		"a config read anew":                {f: config(slices.Clone(claude), nil, shop), roles: writer, trackers: []schema.FactoryTracker{shop}, want: true},
 		"a token variable that is not set":  {f: made, trackers: []schema.FactoryTracker{unset}},
@@ -1024,5 +1028,23 @@ func TestCanGiveComparesWithTheConfigItWasMadeFrom(t *testing.T) {
 	}
 	if h.CanGive(&schema.Factory{}, nil, docs) {
 		t.Error("CanGive() of a tracker of a config taken later = true, want false")
+	}
+}
+
+// No config is none, as for Add: it needs nothing for a role, before a command has started and after.
+func TestCanGiveOfNoConfig(t *testing.T) {
+	t.Parallel()
+	h := New(claudeBy(script(t, `echo made-up-claude`)), environ("LATE_PAT=made-up-late"), nil, true)
+	defer h.Close()
+	for _, when := range []string{"before", "after"} {
+		if !h.CanGive(nil, []string{"writer"}) {
+			t.Errorf("%s a command: CanGive(nil) = false, want true", when)
+		}
+		if h.CanGive(nil, nil, schema.FactoryTracker{Project: "acme/docs", TokenEnv: "LATE_PAT"}) {
+			t.Errorf("%s a command: CanGive(nil) of an added tracker = true, want false", when)
+		}
+		if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

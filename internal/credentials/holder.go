@@ -176,7 +176,7 @@ func (h *Holder) Add(f *schema.Factory) error {
 // late is the refusal of a config that comes too late: it names, for a token, a variable that is set and that a
 // command which has started was given. Add refuses such a config and CanGive says no to it. h.mu is held.
 func (h *Holder) late(f *schema.Factory) error {
-	if !h.started {
+	if f == nil || !h.started {
 		return nil
 	}
 	for _, t := range f.Trackers {
@@ -208,8 +208,11 @@ func (h *Holder) Seal() {
 // command run. It says no when Add would refuse f with ErrAddedLate, so that a caller has this one question to ask.
 // A role's source is the one of the config the holder was made from, and a tracker entry is wholly an entry of that
 // config; its command has answered or its variable is set. A token_env variable that is set and empty passes, as for
-// Need. It runs no command and waits for none.
+// Need. A nil f is no config, as for Add. It runs no command and waits for none.
 func (h *Holder) CanGive(f *schema.Factory, roles []string, trackers ...schema.FactoryTracker) bool {
+	if f == nil {
+		f = &schema.Factory{}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed || h.late(f) != nil {
@@ -241,9 +244,6 @@ func (h *Holder) CanGive(f *schema.Factory, roles []string, trackers ...schema.F
 		if t.Token != nil {
 			command = t.Token.Command
 		}
-		if len(command) == 0 && t.TokenEnv == "" {
-			continue
-		}
 		if !slices.ContainsFunc(h.configs[0].Trackers, func(made schema.FactoryTracker) bool {
 			return reflect.DeepEqual(made, t)
 		}) {
@@ -253,7 +253,7 @@ func (h *Holder) CanGive(f *schema.Factory, roles []string, trackers ...schema.F
 			if !answered("trackers."+t.Project+".token", command) {
 				return false
 			}
-		} else if !h.set(t.TokenEnv) {
+		} else if t.TokenEnv != "" && !h.set(t.TokenEnv) {
 			return false
 		}
 	}
