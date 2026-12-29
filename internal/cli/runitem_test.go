@@ -180,6 +180,74 @@ func TestRunStartItemRefused(t *testing.T) {
 	}
 }
 
+// TestRunStartItemRefusesBlockedAndEpic: readItem refuses a blocked item, an
+// epic, and an adapter whose describe cannot tell either, after the stage
+// check and before the run is made.
+func TestRunStartItemRefusesBlockedAndEpic(t *testing.T) {
+	t.Parallel()
+	getItem := func(extra string) string {
+		return `{"version":1,"op":"get","item":{"ref":"r-B-7","key":"B-7","title":"Add login","body":"the body","state":"todo"` + extra + `}}`
+	}
+	telling := describeWith(canAll + `,"fields":["blocked_by","type"]`)
+	cases := []struct {
+		name     string
+		describe string
+		get      string
+		want     []string
+	}{
+		{"blocked by open blockers", telling, getItem(`,"blocked_by":["B-1","B-2"]`),
+			[]string{"item B-7 is blocked by B-1, B-2"}},
+		{"an epic", telling, getItem(`,"type":"epic"`),
+			[]string{"item B-7 is an epic"}},
+		{"no blocked_by in fields", describeWith(canAll + `,"fields":["type"]`), getItem(``),
+			[]string{"item B-7", "cannot tell whether it is blocked or an epic", "blocked_by"}},
+		{"blocked_by but no type", describeWith(canAll + `,"fields":["blocked_by"]`), getItem(``),
+			[]string{"item B-7", "cannot tell whether it is blocked or an epic", "type"}},
+		{"neither field in fields", describeWith(canAll + `,"fields":[]`), getItem(``),
+			[]string{"item B-7", "cannot tell whether it is blocked or an epic"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, config := itemProject(t, map[string]string{"describe": tc.describe, "get": tc.get})
+			code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+			if code != ExitRefused {
+				t.Fatalf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(errOut, w) {
+					t.Errorf("standard error %q lacks %q", errOut, w)
+				}
+			}
+			if entries, _ := os.ReadDir(filepath.Join(dir, ".factory", "runs")); len(entries) != 0 {
+				t.Errorf("a refusal left %d run folders", len(entries))
+			}
+		})
+	}
+	// The stage check still comes first: a non-ready item is refused as
+	// non-ready even when the adapter cannot tell blocked from epic.
+	t.Run("non-ready beats cannot tell", func(t *testing.T) {
+		t.Parallel()
+		dir, config := itemProject(t, map[string]string{
+			"describe": describeWith(canAll + `,"fields":[]`),
+			"get":      `{"version":1,"op":"get","item":` + item("B-7", "doing", "Add login") + `}`,
+		})
+		code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+		if code != ExitRefused || !strings.Contains(errOut, "item B-7 is in stage active, not ready") {
+			t.Fatalf("exit %d, standard error %q:\n%s", code, errOut, out)
+		}
+	})
+	// A clean ready item from an adapter that names both fields proceeds.
+	t.Run("clean ready item proceeds", func(t *testing.T) {
+		t.Parallel()
+		dir, config := itemProject(t, map[string]string{"describe": telling, "get": getItem(`,"type":"task"`), "update": updateAns})
+		code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+		if code != ExitStopped {
+			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+		}
+	})
+}
+
 // TestRunStartItemBrief: a run started with --item writes brief.md, the item fenced as data, then the operator's notes.
 func TestRunStartItemBrief(t *testing.T) {
 	t.Parallel()

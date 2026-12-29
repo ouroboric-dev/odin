@@ -37,8 +37,9 @@ budget:
   per_day: { tokens: 200000, turns: 200 }
 `
 
-// describeGithub is a whole describe answer of an adapter that says it can change nothing.
-const describeGithub = `{"version":1,"op":"describe","tracker":"github","versions":[1],"fields":[],"can":{"comment":false,"edit":false,"state":false,"add":false,"delete":false},"public":"unknown"}`
+// describeGithub is a whole describe answer of an adapter that says it can change nothing. Its fields name
+// blocked_by and type, so a start with --item can tell whether the item is blocked or an epic.
+const describeGithub = `{"version":1,"op":"describe","tracker":"github","versions":[1],"fields":["blocked_by","type"],"can":{"comment":false,"edit":false,"state":false,"add":false,"delete":false},"public":"unknown"}`
 
 func item(key, state, title string) string {
 	return `{"ref":"r-` + key + `","key":"` + key + `","title":"` + title + `","body":"the body","state":"` + state + `","url":"https://tracker.example/` + key + `"}`
@@ -392,7 +393,7 @@ func TestBacklogGet(t *testing.T) {
 	})
 }
 
-const describeCan = `{"version":1,"op":"describe","tracker":"github","versions":[1],"fields":[],"can":{"comment":true,"edit":true,"state":true,"add":true,"delete":true},"public":"unknown"}`
+const describeCan = `{"version":1,"op":"describe","tracker":"github","versions":[1],"fields":["blocked_by","type"],"can":{"comment":true,"edit":true,"state":true,"add":true,"delete":true},"public":"unknown"}`
 
 func addAnswers() map[string]string {
 	return map[string]string{"describe": describeCan, "add": `{"version":1,"op":"add","item":` + item("A-9", "open", "new") + `}`,
@@ -861,7 +862,7 @@ func TestBacklogListTakesTheTokenFromACommand(t *testing.T) {
 	}
 }
 
-const describeBoth = `{"version":1,"op":"describe","tracker":"github","versions":[1,2],"fields":[],"can":{"comment":true,"edit":true,"state":true,"add":true,"delete":true},"public":"no"}`
+const describeBoth = `{"version":1,"op":"describe","tracker":"github","versions":[1,2],"fields":["blocked_by","type"],"can":{"comment":true,"edit":true,"state":true,"add":true,"delete":true},"public":"no"}`
 
 // withSettings gives the tracker entry of config settings.
 func withSettings(t *testing.T, config, settings string) {
