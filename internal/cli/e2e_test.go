@@ -26,8 +26,15 @@ func TestMain(m *testing.M) {
 	if value := os.Getenv(secondMarker); value != "" { // the second process of a ygg that stays
 		os.Exit(secondOfATest(value))
 	}
-	if os.Getenv("YGG_E2E_MAIN") == "waits" { // a ygg that stays for its run, as a terminal or --wait will have it
-		Detach, waitsFor, markerValue = true, func(*flags) bool { return true }, os.Getenv("YGG_E2E_SECOND")
+	// "waits" is a ygg that stays for its run as with a terminal; "detach" is the ygg program as it is.
+	if mode := os.Getenv("YGG_E2E_MAIN"); mode == "waits" || mode == "detach" {
+		Detach, markerValue = true, os.Getenv("YGG_E2E_SECOND")
+		if mode == "detach" { // and it takes the credentials out of its environment, as cmd/ygg does
+			Unsetenv = os.Unsetenv
+		}
+		if mode == "waits" {
+			terminalIn = func(*command) bool { return true }
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP) // as cmd/ygg
 		defer stop()
 		os.Exit(Main(ctx, os.Args[1:], os.Stdout, os.Stderr))

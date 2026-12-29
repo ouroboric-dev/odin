@@ -1570,8 +1570,20 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 
 How an answer reaches a process that stays at a run's stop (change a-run-that-waits, part B). `internal/waiter` holds the
 loop and the mailbox, `internal/cli/waiting.go` what a command does with them, and `internal/cli/detach.go` how the
-process comes to stay. No command begins such a wait yet: no flag and no terminal asks for one, so no user can reach
-what follows.
+process comes to stay.
+
+- **Who waits.** `ygg run`, `resume`, `approve`, `reject` and `retry` leave a process that stays when their standard input
+  is a terminal or they have `--wait`. With `--no-wait`, or a config whose `wait` is 0, they leave none. `ygg bridge` and
+  the dashboard give their commands no terminal, so they start none. Once a process waits, it waits at each later stop,
+  until its time, `ygg run stop` or an answer with `--no-wait`, also when that answer comes from a command with no
+  terminal. A refused answer ends nothing. A command that takes the place of a waiting process leaves a new one, unless
+  it has `--no-wait`.
+- **What shows it.** `ygg view status` and the run page say that a process waits, and until when. The run stays
+  `stopped`.
+- **The decisions file** of `--decisions` is read once, by the command that was given it. The process that acts on the
+  answer gets the bytes that were checked, over the socket or in the posted answer, and does not open the file again.
+- **A config by number.** A sender refuses `--config` with a path under `/dev/fd` or `/proc/self/fd`, or `/dev/stdin`: in
+  the waiting process the number names another file.
 
 - **Two processes.** A command that is to stay for its run starts `ygg` again: the first process follows the second one,
   which runs the command. The first marks itself as not dumpable, with a soft core limit of 0, before it makes a pipe;
@@ -1608,6 +1620,11 @@ what follows.
   sender alone. `SIGINT` or `SIGTERM` to the waiting process itself ends the work in hand and the wait, and with it the
   credentials that the process holds. After an answer that a sender stopped, the process goes on waiting only when the
   answer left the run at its stop.
+- **`ygg run stop <run-id>`** ends the process that stays for a run. It writes `halt.json` in the run's folder, which
+  that process looks for from the moment it leaves the terminal, so also before it first waits. The request stops work as
+  `SIGINT` does and ends the wait. The command returns when `waiter.lock` and `work.lock` are free, and says after 10
+  seconds that the process has not ended. When no such process is there, it says so, and names the process that holds the
+  run's lock, if one does; it stops no other command.
 - **A killed waiting process.** Its sender says that the answer was not taken when it had not taken it, and else that it
   may have been taken. It never sends again.
 - **A lock that is released** by a process that is not dumpable loses its holder's entry. No other program can look at
@@ -1628,7 +1645,7 @@ what follows.
   withdraws it, or that it may have been taken. A sender that is cancelled withdraws a pending answer, and hears the
   result of one that has ended; what it does with one that is being worked on is under **Signals**. It never sends again by itself, and makes no file in the run's folder but its answer:
   it takes `mailbox.lock` only when the file is there (`lock.TakeThere`).
-- **It ends** at the time, when the stop or the run is gone (`run.json`), when `waiter.lock` is gone, so that nothing could reach the process, or
+- **It ends** at the time, after an answer with `--no-wait` that was not refused, when the stop or the run is gone (`run.json`), when `waiter.lock` is gone, so that nothing could reach the process, or
   when a takeover asks. A takeover holds
   `mailbox.lock` from its check of the run until the process is gone, and asks with `end.json`, which the process sees
   without that lock. It is refused while an answer is worked on. A pending answer stays untaken. A wait takes

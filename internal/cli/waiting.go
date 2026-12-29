@@ -72,7 +72,7 @@ func (c *command) handOn(f *flags, id string) (code int, done bool) {
 	if err != nil {
 		return c.refuse(err), true
 	}
-	if !held && !waitsFor(f) {
+	if f.noWait || !held && !c.waitsFor(f, id) { // with --no-wait, a takeover is this command's own work
 		return 0, false
 	}
 	return c.toSecond(held)
@@ -82,6 +82,9 @@ func (c *command) handOn(f *flags, id string) (code int, done bool) {
 // credential's command any more, and runs each answer that is posted. It changes no exit code, which is code: a second
 // process gives it to the first one once the wait began.
 func (c *command) stay(code int) {
+	if c.noWait {
+		return
+	}
 	w := c.waits
 	if w == nil && c.tookOver {
 		w = defaultWaits() // the command takes the place of the process that it ended
@@ -101,7 +104,11 @@ func (c *command) stay(code int) {
 	if c.second != nil {
 		wait = c.second.waiting
 	}
-	err := (&waiter.Waiter{Dir: dir, Poll: w.poll, Now: w.now,
+	var held func() // work.lock goes once waiter.lock says that a process stays
+	if c.second != nil {
+		held = c.second.stoppable
+	}
+	err := (&waiter.Waiter{Dir: dir, Poll: w.poll, Now: w.now, Held: held,
 		Stop: func() (waiter.Stop, bool) {
 			s, err := run.LoadStateToRead(dir)
 			if err != nil || s.Status != run.StatusStopped || s.Stop == nil {
@@ -138,7 +145,8 @@ func (c *command) answer(ctx context.Context, a waiter.Answer, out, errw io.Writ
 	if s.left != nil {
 		c.left = s.left
 	}
-	return waiter.Outcome{Code: code, GiveBack: giveBack}
+	// With --no-wait an answer that was run ends the wait; one that was refused changed nothing.
+	return waiter.Outcome{Code: code, GiveBack: giveBack, End: a.NoWait && !giveBack && code != ExitRefused}
 }
 
 // answered runs the answer a to the run that l left, or gives it back: when the sender is another build, or when the
@@ -224,6 +232,11 @@ func waited(dir string) (bool, error) {
 	return held, nil
 }
 
+// openOfThisProcess says whether path names an open file by its number, which names another file in another process.
+func openOfThisProcess(path string) bool {
+	return namedFile.MatchString(path) || path == "/dev/stdin"
+}
+
 // toWaiting hands the answer q to the process that waits for run id, and follows it. sent is false when the command
 // has to run the answer itself: no process waits, or the one that did gave the run back and was ended.
 func (c *command) toWaiting(f *flags, id string, q answering, decisions []byte) (code int, sent bool) {
@@ -235,8 +248,11 @@ func (c *command) toWaiting(f *flags, id string, q answering, decisions []byte) 
 		return 0, false
 	}
 	a := waiter.Answer{Verb: q.name, Gate: q.gate, Seen: f.seen, Mode: f.mode, Build: c.myBuild(), Note: f.note, Reason: f.reason,
-		Overrule: f.overrule, Decisions: decisions, Live: f.part.Live, Merged: f.part.Merged, Part: f.part.Part}
+		Overrule: f.overrule, Decisions: decisions, Live: f.part.Live, Merged: f.part.Merged, Part: f.part.Part, NoWait: f.noWait}
 	if f.set["config"] {
+		if openOfThisProcess(f.config) {
+			return c.refuse(fmt.Errorf("%s names an open file of this command, which the process that waits for run %s does not have: give --config a file", f.config, id)), true
+		}
 		path, err := filepath.Abs(f.config)
 		if err != nil {
 			return c.refuse(err), true
@@ -277,8 +293,10 @@ func (c *command) toWaiting(f *flags, id string, q answering, decisions []byte) 
 	case err != nil:
 		return c.refuse(err), true
 	case reply.GiveBack:
-		if code, done := c.toSecond(true); done {
-			return code, true
+		if !f.noWait {
+			if code, done := c.toSecond(true); done {
+				return code, true
+			}
 		}
 		if err := c.takeOver(f, id, false, func() error { return c.checkSeen(f, id, q.gate) }); err != nil {
 			return c.refuse(err), true

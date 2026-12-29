@@ -41,6 +41,10 @@ func secondOfATest(value string) int {
 			if err := os.WriteFile(path, []byte(strings.Join(names, " ")), 0o600); err != nil {
 				return 99
 			}
+		case "rewrite": // another process changes the decisions file before this one could read it
+			if err := os.WriteFile(path, []byte(`{"decisions":[{"id":"other","text":"Changed."}]}`), 0o600); err != nil {
+				return 99
+			}
 		case "where":
 			beforeDetachedWord = func(*command, string) {
 				cwd, _ := os.Getwd()

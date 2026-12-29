@@ -22,6 +22,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
+	"github.com/ouroboric-dev/odin/internal/credentials"
+	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/waiter"
 )
@@ -46,8 +49,26 @@ const secondMarker = "YGG_SECOND_PROCESS"
 // markerValue is what the marker is set to. A test gives its second process something to read there.
 var markerValue = "1"
 
-// waitsFor says whether a command with f is to stay for its run. No flag and no terminal says so yet (T010).
-var waitsFor = func(*flags) bool { return false }
+// terminalIn says whether the command was given a terminal as its standard input. A test says so for a command that has
+// none.
+var terminalIn = func(c *command) bool { return isTerminal(c.in) }
+
+// waitsFor says whether a command with f, of the run id, is to leave a process that stays for the run: it was given a
+// terminal or --wait, and no --no-wait, and the config of the run does not say wait: 0. id is "" for a run that starts.
+func (c *command) waitsFor(f *flags, id string) bool {
+	if f.noWait || !f.wait && !terminalIn(c) {
+		return false
+	}
+	path := f.config
+	if path == "" && id != "" {
+		if s, err := run.LoadStateToRead(run.Dir(f.project, id)); err == nil {
+			path = s.ConfigPath
+		}
+	}
+	cfg, _, err := credentials.Load(path, adapters.All)
+	// A config that does not load is for the command itself to refuse.
+	return err != nil || cfg.Wait == nil || *cfg.Wait != 0
+}
 
 // beforeAnswerActs is for a test: a waiting second process calls it for an answer, before the answer acts.
 var beforeAnswerActs func()
@@ -69,6 +90,8 @@ const (
 type handover struct {
 	Env      [][]byte `json:"env"` // bytes: a value need not be UTF-8, which a JSON string has to be
 	TakeOver bool     `json:"take_over,omitempty"`
+	// Decisions is the text of the file of --decisions that the first process read already.
+	Decisions []byte `json:"decisions,omitempty"`
 }
 
 // followed are the two files that the second process writes to once it left the terminal.
@@ -77,6 +100,8 @@ type followed struct{ Out, Err []byte }
 // second is what a command has in the second process.
 type second struct {
 	takeOver       bool
+	decisions      []byte // of --decisions, when the first process read it
+	stoppable      func() // lets go of work.lock: from leaving the terminal until the wait began
 	stdout, stderr *switched
 	words          *os.File // to the first process
 	said           chan string
@@ -240,7 +265,7 @@ func becomeSecond() (*second, error) {
 		}
 		_ = os.Setenv(name, value)
 	}
-	s := &second{takeOver: given.TakeOver, words: words, said: make(chan string, 8)}
+	s := &second{takeOver: given.TakeOver, decisions: given.Decisions, words: words, said: make(chan string, 8)}
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -306,6 +331,8 @@ func (c *command) leaveTerminal(runDir string) error {
 	s.stdout.to(orWords{s.files[0], s, wordOut})
 	s.stderr.to(orWords{s.files[1], s, wordErr})
 	s.left = true
+	// From here on nothing at the terminal stops this process: ygg run stop does, also before it first waits.
+	s.stoppable = waiter.Haltable(runDir, defaultWaits().poll, s.signals.own)
 	if _, err := syscall.Setsid(); err != nil {
 		return fmt.Errorf("leaving the terminal's session: %w", err)
 	}
@@ -348,6 +375,9 @@ func (c *command) sendCode(code int) {
 		return
 	}
 	s.reported = true
+	if s.stoppable != nil {
+		s.stoppable()
+	}
 	c.flush()
 	s.stdout.to(io.Discard)
 	s.stderr.to(io.Discard)
@@ -356,6 +386,14 @@ func (c *command) sendCode(code int) {
 	}
 	_, _ = fmt.Fprintln(s.words, wordCode+strconv.Itoa(code))
 	_ = s.words.Close()
+}
+
+// decisions is the text of the file of --decisions that this command has already, nil when it is to read it.
+func (c *command) decisions() []byte {
+	if c.second != nil && c.second.decisions != nil {
+		return c.second.decisions
+	}
+	return c.readDecisions
 }
 
 // toSecond has a second process run this command, and follows it, when this process may start one and is not that one.
@@ -481,7 +519,7 @@ func (c *command) followSecond(takeOver bool) (int, error) {
 	if word, ok := <-words; !ok || word != wordMarked {
 		return 0, ended
 	}
-	given := handover{TakeOver: takeOver}
+	given := handover{TakeOver: takeOver, Decisions: c.readDecisions}
 	for _, kv := range c.env() {
 		given.Env = append(given.Env, []byte(kv))
 	}
