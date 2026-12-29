@@ -27,6 +27,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/shell"
+	"github.com/ouroboric-dev/odin/internal/waiter"
 )
 
 // Exit codes.
@@ -162,11 +163,12 @@ type command struct {
 
 	layers layers.Options // tests only: the source and the day of ygg layers; the zero value is git and now
 
-	waits    *waits    // how this command stays at the stop that it leaves (stay); nil starts no waiting process
-	left     *leftStop // the stop that the command left the run at
-	tookOver bool      // the command took the run from a waiting process, whose place it takes
-	build    string    // tests only: in place of thisBuild
-	asked    func()    // tests only: called by the waiting process once it asked its holder about a config
+	waits    *waits                     // how this command stays at the stop that it leaves (stay); nil starts no waiting process
+	left     *leftStop                  // the stop that the command left the run at
+	tookOver bool                       // the command took the run from a waiting process, whose place it takes
+	build    string                     // tests only: in place of thisBuild
+	settled  map[string]*schema.Factory // the configs that a posted answer was asked about, by path
+	asked    func()                     // tests only: called by the waiting process once it asked its holder about a config
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -778,6 +780,12 @@ func (c *command) retry(args []string) int {
 	}
 	if held {
 		return c.refuse(fmt.Errorf("run %s is running: ygg run retry takes up a task of a run that is not running. Wait for it to end, or stop it, and then retry", id))
+	}
+	if held, _ := waiter.Held(dir); held {
+		s.CommandProject = f.named()
+		if _, err := engine.Retriable(s, task); err != nil { // before the process that waits is asked for anything
+			return c.refuse(err)
+		}
 	}
 	if err := c.takeOver(f, id, true, c.standsStill(f, id)); err != nil {
 		return c.refuse(err)

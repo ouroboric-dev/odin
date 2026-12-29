@@ -3,10 +3,12 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -311,18 +313,25 @@ func TestItGivesTheRunBack(t *testing.T) {
 			w.stillWaits(t)
 		})
 	}
-	t.Run("a retry that is refused once the run is taken over leaves a process that waits", func(t *testing.T) {
+	t.Run("a retry of a task the run lacks is refused before the process that waits is asked", func(t *testing.T) {
 		t.Parallel()
 		w := startWaiting(t, "")
-		sender := stayFor(t, "", "retry", w.id, "no-such-task", "--project", w.dir)
-		w.first.ended(t)
-		until(t, "the new wait", sender.out, func() bool { _, ok := waiter.Until(w.runDir); return ok })
-		if code, out := send(w.answer(t, "approve")...); code != ExitStopped {
-			t.Errorf("an answer to the new process: exit %d:\n%s", code, out)
+		runs := w.source.runs(t)
+		code, out := send("retry", w.id, "no-such-task", "--project", w.dir)
+		if code != ExitRefused || !strings.Contains(out, "no-such-task") || w.source.runs(t) != runs {
+			t.Errorf("exit %d, the source ran %d times more:\n%s", code, w.source.runs(t)-runs, out)
 		}
-		sender.stop()
-		if code := sender.ended(t); code != ExitRefused {
-			t.Errorf("the retry: exit %d:\n%s", code, sender.out)
+		w.stillWaits(t)
+	})
+	t.Run("a resume while an answer is worked on runs no source", func(t *testing.T) {
+		t.Parallel()
+		w := startWaiting(t, "")
+		letGo := held(t, w.runDir)
+		defer letGo()
+		runs := w.source.runs(t)
+		code, out := send("resume", w.id, "--project", w.dir)
+		if code != ExitRefused || !strings.Contains(out, "works on an answer") || w.source.runs(t) != runs {
+			t.Errorf("exit %d, the source ran %d times more:\n%s", code, w.source.runs(t)-runs, out)
 		}
 	})
 	t.Run("a command that takes over stays also when nothing had it stay", func(t *testing.T) {
@@ -403,8 +412,10 @@ func TestASenderThatWaitsBehindAnotherAnswer(t *testing.T) {
 		letGo := held(t, w.runDir)
 		defer letGo()
 		sender := stayFor(t, "", "resume", w.id, "--project", w.dir)
-		until(t, "the second run of the source", sender.out, func() bool { return w.source.runs(t) == 2 })
-		time.Sleep(100 * time.Millisecond) // it meets the answer that is worked on
+		time.Sleep(300 * time.Millisecond) // it meets the answer that is worked on
+		if n := w.source.runs(t); n != 1 {
+			t.Errorf("the source ran %d times while the answer was worked on", n)
+		}
 		letGo()
 		w.first.ended(t)
 		until(t, "the new wait", sender.out, func() bool { _, ok := waiter.Until(w.runDir); return ok })
@@ -599,4 +610,283 @@ func TestAnAnswerThatNoCommandWouldSendIsRefused(t *testing.T) {
 		}
 	}
 	w.stillWaits(t)
+}
+
+// What a sender prints goes to the stream that the command itself would have used.
+func TestASendersOutputsStayApart(t *testing.T) {
+	t.Parallel()
+	w := startWaiting(t, "")
+	var out, errOut buffer
+	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &out, err: &errOut, environ: func() []string { return []string{"PATH=" + os.Getenv("PATH")} }}
+	defer c.closeCredentials()
+	if code := c.runGroup(w.answer(t, "approve")); code != ExitStopped {
+		t.Fatalf("exit %d: %s%s", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "stopped at approval point") || !strings.Contains(errOut.String(), "warning: item B-7") || strings.Contains(out.String(), "warning: item B-7") {
+		t.Errorf("out:\n%s\nerr:\n%s", out.String(), errOut.String())
+	}
+}
+
+// The process that waits has another working folder: it is told the whole path of the config.
+func TestAPostedConfigIsAWholePath(t *testing.T) {
+	t.Parallel()
+	w := startWaiting(t, "")
+	letGo := held(t, w.runDir)
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(wd, w.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := stayFor(t, "", w.answer(t, "approve", "--config", rel)...)
+	posted := filepath.Join(w.runDir, "answer.json")
+	until(t, "the answer", c.out, func() bool { _, err := os.Stat(posted); return err == nil })
+	var a waiter.Answer
+	if err := json.Unmarshal([]byte(read(t, posted)), &a); err != nil || a.Config != w.config {
+		t.Errorf("the answer names %q (%v), want %q", a.Config, err, w.config)
+	}
+	letGo()
+	c.ended(t)
+}
+
+// The next stop waits as long as the config that the answer went on with says.
+func TestTheNextStopWaitsAsTheNewConfigSays(t *testing.T) {
+	t.Parallel()
+	w := startWaiting(t, "")
+	other := filepath.Join(filepath.Dir(w.config), "other.yaml")
+	put(t, other, read(t, w.config)+"\nwait: 1h\n")
+	if code, out := send(w.answer(t, "approve", "--config", other)...); code != ExitStopped {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	until(t, "the next wait", w.first.out, func() bool {
+		at, ok := waiter.Until(w.runDir)
+		return ok && time.Until(at) < 61*time.Minute
+	})
+}
+
+// The run went on while the command got its credentials: the process goes on waiting.
+func TestATakeoverChecksTheStopAgain(t *testing.T) {
+	t.Parallel()
+	for _, verb := range []string{"approve", "resume"} {
+		w := startWaiting(t, "an older ygg")
+		code := w.state(t).Stop.Code
+		args := w.answer(t, "approve")
+		if verb == "resume" {
+			args = []string{"resume", w.id, "--project", w.dir}
+		}
+		state := filepath.Join(w.runDir, "run.json")
+		programtest.Write(t, w.source.path, "#!/bin/sh\nsed 's/"+code+"/00000000/' '"+state+"' >'"+state+".x' && mv '"+state+".x' '"+state+"'\necho "+madeUpToken+"\n")
+		if code, out := send(args...); code != ExitRefused || !strings.Contains(out, "goes on waiting") {
+			t.Errorf("%s: exit %d: %s", verb, code, out)
+		}
+		w.stillWaits(t)
+	}
+}
+
+// Ctrl-C at a sender says whether the answer was taken.
+func TestCtrlCAtASenderSaysWhatBecameOfTheAnswer(t *testing.T) {
+	t.Parallel()
+	w := startWaiting(t, "")
+	letGo := held(t, w.runDir)
+	c := stayFor(t, "", w.answer(t, "approve")...)
+	until(t, "the word", c.out, func() bool { return strings.Contains(c.out.String(), "works on another answer") })
+	c.stop()
+	if code := c.ended(t); code != ExitFailed || !strings.Contains(c.out.String(), "was not taken: send it again") {
+		t.Errorf("pending: exit %d: %s", code, c.out)
+	}
+	letGo()
+	w.stillWaits(t)
+
+	in, goOn := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	w2 := startWaitingAsked(t, func() { once.Do(func() { close(in); <-goOn }) })
+	c = stayFor(t, "", w2.answer(t, "approve")...)
+	<-in
+	c.stop()
+	if code := c.ended(t); code != ExitFailed || !strings.Contains(c.out.String(), "may have been taken: look first") {
+		t.Errorf("worked on: exit %d: %s", code, c.out)
+	}
+	close(goOn)
+}
+
+// startWaitingAsked is startWaiting with a waiting process that calls asked once it has settled the config of an answer.
+func startWaitingAsked(t *testing.T, asked func()) waitingRun {
+	t.Helper()
+	w := startWaiting(t, "")
+	w.first.stop()
+	w.first.ended(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &staying{out: &buffer{}, stop: cancel, code: make(chan int, 1)}
+	c := &command{ctx: ctx, in: strings.NewReader(""), out: s.out, err: s.out, asked: asked, waits: &waits{poll: 5 * time.Millisecond},
+		environ: func() []string { return []string{"PATH=" + os.Getenv("PATH")} }}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer c.closeCredentials()
+		s.code <- c.runGroup([]string{"resume", w.id, "--project", w.dir})
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	until(t, "the wait", s.out, func() bool { _, ok := waiter.Until(w.runDir); return ok })
+	w.first = s
+	return w
+}
+
+// editedWhileItWorks approves w and edits its config as soon as the approval is in the ledger, before the run goes on.
+func editedWhileItWorks(t *testing.T, w waitingRun) string {
+	t.Helper()
+	good := read(t, w.config)
+	quit, quiet := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(quiet)
+		for {
+			select {
+			case <-quit:
+				return
+			default:
+			}
+			if b, _ := os.ReadFile(filepath.Join(w.runDir, "ledger.jsonl")); strings.Contains(string(b), "gate_approved") {
+				_ = os.WriteFile(w.config, []byte(good+"# a comment\n"), 0o600)
+				return
+			}
+		}
+	}()
+	code, out := send(w.answer(t, "approve", "--mode", "key-points")...)
+	close(quit)
+	<-quiet
+	if code != ExitDone || read(t, w.config) == good {
+		t.Fatalf("exit %d, the config edited: %v\n%s", code, read(t, w.config) != good, out)
+	}
+	return out
+}
+
+// The operator edits the config while the run works, after the answer was taken: the tracker hears of the end all the same,
+// and an update that it does not take is kept for later.
+func TestAnEditWhileTheRunWorksLosesNoWordToTheTracker(t *testing.T) {
+	t.Parallel()
+	t.Run("sent", func(t *testing.T) {
+		t.Parallel()
+		w := startWaiting(t, "")
+		adir := adirOf(t, w.config)
+		setUpdate(t, adir, updateAns)
+		out := editedWhileItWorks(t, w)
+		if _, said := updates(t, adir); !strings.Contains(strings.Join(said, "\n"), "delivered") {
+			t.Errorf("the tracker did not hear that the run is done:\n%s", out)
+		}
+	})
+	t.Run("kept", func(t *testing.T) {
+		t.Parallel()
+		w := startWaiting(t, "")
+		setUpdate(t, adirOf(t, w.config), updateDown)
+		out := editedWhileItWorks(t, w)
+		if req, err := readPending(filepath.Join(w.runDir, pendingFile)); err != nil || !strings.Contains(req.Comment, "delivered") {
+			t.Errorf("kept: %q (%v)\n%s", req.Comment, err, out)
+		}
+	})
+}
+
+// Any program of the user can post: a path that is not whole is refused.
+func TestARelativePostedPathIsRefused(t *testing.T) {
+	t.Parallel()
+	w := startWaiting(t, "")
+	s := w.state(t)
+	var said buffer
+	reply, err := waiter.Send(context.Background(), w.runDir, waiter.Answer{Verb: "approve", Gate: s.WaitsAt(), Seen: s.Stop.Code, Build: thisBuild(),
+		Config: "factory.yaml"}, &said, &said, 5*time.Millisecond)
+	if err != nil || reply.Code != ExitRefused || !strings.Contains(said.String(), "no whole path") {
+		t.Errorf("%+v %v:\n%s", reply, err, &said)
+	}
+	w.stillWaits(t)
+}
+
+// The key of the tracker's entry is taken once: the origin that changes after it was asked about changes nothing.
+func TestTheKeyOfAnAnswerIsTakenOnce(t *testing.T) {
+	t.Parallel()
+	var change func()
+	w := startWaitingAsked(t, func() {
+		if change != nil {
+			change()
+		}
+	})
+	adir := adirOf(t, w.config)
+	setUpdate(t, adir, updateAns)
+	mark, adapter := filepath.Join(t.TempDir(), "ran"), filepath.Join(t.TempDir(), "adapter")
+	programtest.Write(t, adapter, "#!/bin/sh\necho ran >>'"+mark+"'\ncat >/dev/null\necho '"+updateAns+"'\n")
+	entry := "trackers:\n  - project: host.example/new\n    kind: command\n    command: " + adapter + "\n    scope: acme/shop\n    url: https://tracker.example\n    token_env: MY_TOKEN\n"
+	put(t, w.config, strings.Replace(read(t, w.config), "trackers:\n", entry, 1))
+	change = func() {
+		g := exec.Command("git", "remote", "set-url", "origin", "https://host.example/new.git")
+		g.Dir = w.dir
+		if out, err := g.CombinedOutput(); err != nil {
+			t.Errorf("%v: %s", err, out)
+		}
+	}
+	code, out := send(w.answer(t, "approve", "--mode", "key-points")...)
+	if _, err := os.Stat(mark); code != ExitDone || err == nil {
+		t.Errorf("exit %d, the adapter of the new origin ran: %v\n%s", code, err == nil, out)
+	}
+}
+
+// Any program of the user can post: a path that is not clean is held to the bytes that were asked about too.
+func TestAnUncleanPathIsHeldToItsBytes(t *testing.T) {
+	t.Parallel()
+	first := startWaiting(t, "")
+	first.first.stop()
+	first.first.ended(t)
+	config := filepath.Join(t.TempDir(), "factory.yaml")
+	put(t, config, read(t, first.config))
+	w := startWaitingAsked(t, func() { put(t, config, read(t, first.config)+"# swapped\n") })
+	_ = os.Remove(filepath.Join(w.runDir, pendingFile))
+	s := w.state(t)
+	var said buffer
+	reply, err := waiter.Send(context.Background(), w.runDir, waiter.Answer{Verb: "approve", Gate: s.WaitsAt(), Seen: s.Stop.Code, Build: thisBuild(),
+		Config: filepath.Dir(config) + "/./factory.yaml"}, &said, &said, 5*time.Millisecond)
+	if err != nil || reply.Code != ExitRefused {
+		t.Errorf("%+v %v: the answer went on with a config that was not asked about:\n%s", reply, err, &said)
+	}
+}
+
+// The project's origin changed since the run was left, and the config has an entry for the new one: that entry is asked about.
+func TestTheTrackerEntryAskedAboutIsTheOneUsed(t *testing.T) {
+	t.Parallel()
+	dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns})
+	env := func() []string { return []string{"PATH=" + os.Getenv("PATH"), "MY_TOKEN=" + madeUpToken} }
+	ctx, cancel := context.WithCancel(context.Background())
+	said := &buffer{}
+	c := &command{ctx: ctx, in: strings.NewReader(""), out: said, err: said, waits: &waits{poll: 5 * time.Millisecond, notice: time.Second}, environ: env}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer c.closeCredentials()
+		c.runGroup([]string{"start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"})
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	w := waitingRun{dir: dir, config: config}
+	until(t, "the wait", said, func() bool {
+		entries, _ := os.ReadDir(filepath.Join(dir, ".factory", "runs"))
+		if len(entries) != 1 {
+			return false
+		}
+		w.id = entries[0].Name()
+		w.runDir = run.Dir(dir, w.id)
+		_, ok := waiter.Until(w.runDir)
+		return ok
+	})
+	mark, adapter := filepath.Join(t.TempDir(), "ran"), filepath.Join(t.TempDir(), "adapter")
+	programtest.Write(t, adapter, "#!/bin/sh\necho ran >>'"+mark+"'\ncat >/dev/null\necho '"+updateAns+"'\n")
+	put(t, config, strings.Replace(read(t, config), "trackers:\n", "trackers:\n  - project: host.example/new\n    kind: command\n    command: "+adapter+
+		"\n    scope: acme/shop\n    url: https://tracker.example\n    token_env: MY_TOKEN\n", 1))
+	g := exec.Command("git", "remote", "set-url", "origin", "https://host.example/new.git")
+	g.Dir = dir
+	if out, err := g.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	s := w.state(t)
+	var out buffer
+	reply, err := waiter.Send(context.Background(), w.runDir, waiter.Answer{Verb: "approve", Gate: s.WaitsAt(), Seen: s.Stop.Code, Build: thisBuild()}, &out, &out, 5*time.Millisecond)
+	_, ran := os.Stat(mark)
+	if err != nil || !reply.GiveBack || ran == nil {
+		t.Errorf("%+v %v, the new adapter ran: %v\n%s", reply, err, ran == nil, &out)
+	}
 }

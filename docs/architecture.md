@@ -1604,13 +1604,18 @@ no flag and no terminal sets one, so no user can reach what follows.
   config says nothing.
 - **Each answer** runs as a command of its own with the same holder and no config learned, so every config is read anew.
   It reads the config that the answer goes on with once, asks `CanGive` about those bytes, and every later read gets
-  them or is refused. When the holder cannot give what the config needs, or the sender is another build (the SHA-256 of
+  them or is refused. The answer keeps that parsed config and the key of the project's tracker entry, both taken once, and
+  uses them for the tracker to the end: the file may be edited, and the project's `origin` changed, while the run works.
+  Without a wait the tracker's config is read afresh. A posted path that is not whole is refused. When the holder cannot
+  give what the config needs, or the sender is another build (the SHA-256 of
   `/proc/self/exe`; a file that cannot be read counts as another), it gives the run back. A refused answer changes the
   run no more than a refused command does, and the process goes on waiting.
 - **Taking a run over** is one path, for a sender that the run was given back to, for `resume` and for `retry`: get the
   run's credentials with no lock held, take the mailbox, check that the run stands where it did, end the process. A
   command that cannot get them says so, and the process goes on waiting. It waits a few seconds for an answer that is
-  being worked on before it is refused. A sender whose answer is still pending after a few seconds says, once, why
+  being worked on, before any credential's command runs, and is then refused. A `retry` of a task that the run cannot
+  take up again is refused before that. A takeover whose process does not end says so once; one that is stopped then says
+  that the process may have ended. A sender whose answer is still pending after a few seconds says, once, why
   that can be, and that Ctrl-C takes it back. The command that took over answers for the
   wait from then on, and stays also when it then refuses what it was asked for.
 

@@ -655,11 +655,14 @@ func (t *tail) copy() {
 	t.at += n
 }
 
+// ErrEndAsked is a takeover that was stopped once it had asked the process to end.
+var ErrEndAsked = errors.New("the process that waited for this run was asked to end, and may have ended")
+
 // Takeover takes the run in dir from the process that waits for it, for a command that will work on it: with the
 // mailbox held, so that no answer is posted or taken meanwhile, it makes check, then asks the process to end and returns
 // when it has. An answer that is pending stays untaken, and its sender withdraws it. It is ErrBusy while the process
 // works on an answer, and check's error leaves the process waiting. With no waiting process it checks alone.
-func Takeover(ctx context.Context, dir string, check func() error, poll time.Duration) error {
+func Takeover(ctx context.Context, dir string, check func() error, poll time.Duration, notices ...Notice) error {
 	if removed(dir) {
 		return errors.New("the run is gone")
 	}
@@ -683,14 +686,18 @@ func Takeover(ctx context.Context, dir string, check func() error, poll time.Dur
 	if err := write(filepath.Join(dir, endFile), struct{}{}); err != nil {
 		return err
 	}
-	for {
+	for asked := time.Now(); ; {
 		if held, known := Held(dir); !held && known {
 			return nil
 		}
+		if len(notices) > 0 && time.Since(asked) >= notices[0].After {
+			notices[0].Say(false)
+			notices = nil
+		}
 		select {
 		case <-ctx.Done():
-			_ = os.Remove(filepath.Join(dir, endFile))
-			return ctx.Err()
+			_ = os.Remove(filepath.Join(dir, endFile)) // the process may have seen it
+			return errors.Join(ErrEndAsked, ctx.Err())
 		case <-time.After(poll):
 		}
 	}

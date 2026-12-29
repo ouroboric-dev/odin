@@ -1169,3 +1169,31 @@ func waitForFile(t *testing.T, path string) {
 	}
 	t.Errorf("%s did not come", path)
 }
+
+// A process that does not end is said once, and a takeover that is stopped then does not claim that it goes on.
+func TestATakeoverOfAProcessThatDoesNotEnd(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{runFile, mailboxLock} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release, err := lock.Take(filepath.Join(dir, lockFile)) // a wait that looks at nothing
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithCancel(context.Background())
+	said := 0
+	err = Takeover(ctx, dir, func() error { return nil }, time.Millisecond, Notice{After: 10 * time.Millisecond, Say: func(bool) {
+		said++
+		time.AfterFunc(30*time.Millisecond, cancel)
+	}})
+	if !errors.Is(err, ErrEndAsked) || !errors.Is(err, context.Canceled) || said != 1 {
+		t.Errorf("said %d times, and %v", said, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, endFile)); err == nil {
+		t.Error("the end is still asked for")
+	}
+}

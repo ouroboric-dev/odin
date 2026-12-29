@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -43,7 +44,7 @@ type leftStop struct {
 	id, named string // named is what --project names in a printed command, "" for none
 	place     runcopy.Place
 	roles     []string // the roles that the graph uses
-	tracker   string   // the key of the project whose tracker's token the run needs, "" for none
+	item      bool     // the run is of an item of the tracker, whose token it may need
 	wait      time.Duration
 }
 
@@ -58,10 +59,7 @@ func (c *command) leave(r *run.Run) {
 }
 
 func (c *command) leaveAt(s *run.State, place runcopy.Place, setup *run.Setup) {
-	l := &leftStop{id: s.ID, named: s.CommandProject, place: place, roles: setup.Roles(), wait: defaultWait}
-	if s.Item != "" {
-		l.tracker = backlog.MatchKey(c.ctx, place.Project)
-	}
+	l := &leftStop{id: s.ID, named: s.CommandProject, place: place, roles: setup.Roles(), item: s.Item != "", wait: defaultWait}
 	if w := setup.Config.Wait; w != nil {
 		l.wait = time.Duration(*w)
 	}
@@ -135,10 +133,19 @@ func (c *command) answered(l *leftStop, a waiter.Answer) (code int, giveBack boo
 	if err != nil {
 		return c.refuse(err), false
 	}
-	configs := []string{a.Config}
-	if a.Config == "" {
-		configs = []string{state.ConfigPath}
-	} else if _, err := os.Stat(filepath.Join(run.Dir(f.project, l.id), pendingFile)); !errors.Is(err, fs.ErrNotExist) {
+	if a.Config != "" && !filepath.IsAbs(a.Config) {
+		return c.refuse(errors.New("the config of the answer is no whole path")), false
+	}
+	key := ""
+	if l.item { // now, as backlog.Resolve does: the project's origin may have changed since
+		key = backlog.MatchKey(c.ctx, l.place.Project)
+		c.ctx = backlog.WithMatchKey(c.ctx, l.place.Project, key) // and it is the one that is used, to the end
+	}
+	if a.Config != "" {
+		f.config = filepath.Clean(a.Config)
+	}
+	configs := []string{cmp.Or(f.config, state.ConfigPath)}
+	if _, err := os.Stat(filepath.Join(run.Dir(f.project, l.id), pendingFile)); a.Config != "" && !errors.Is(err, fs.ErrNotExist) {
 		configs = append(configs, state.ConfigPath) // the kept update of the tracker is sent with the config of before
 	}
 	for _, path := range configs {
@@ -148,12 +155,16 @@ func (c *command) answered(l *leftStop, a waiter.Answer) (code int, giveBack boo
 		}
 		defer credentials.Expect(path, data)()
 		var trackers []schema.FactoryTracker
-		if l.tracker != "" {
-			trackers = run.TrackerOf(cfg, l.tracker)
+		if key != "" {
+			trackers = run.TrackerOf(cfg, key)
 		}
 		if !c.holder.CanGive(cfg, l.roles, trackers...) { // asked before the holder is asked for anything else
 			return 0, true
 		}
+		if c.settled == nil {
+			c.settled = map[string]*schema.Factory{}
+		}
+		c.settled[path] = cfg
 	}
 	if c.asked != nil {
 		c.asked()
@@ -247,6 +258,17 @@ func (c *command) takeOver(f *flags, id string, goesOn bool, check func() error)
 	if held, err := waited(dir); err != nil || !held {
 		return err
 	}
+	poll := defaultWaits().poll
+	if c.waits != nil {
+		poll = c.waits.poll
+	}
+	// An answer that is worked on is waited for before any source runs, so a command that is refused for it runs none.
+	for until := time.Now().Add(busyWait); waiter.Working(dir); {
+		if c.ctx.Err() != nil || !time.Now().Before(until) {
+			return &stillWaits{id, waiter.ErrBusy}
+		}
+		time.Sleep(poll)
+	}
 	done, err := c.continued(f, id)
 	if err != nil {
 		return err
@@ -257,16 +279,21 @@ func (c *command) takeOver(f *flags, id string, goesOn bool, check func() error)
 	if err == nil {
 		setup, err = run.ReadyCredentials(c.ctx, f.project, id, goesOn, run.WithOperator(operatorOf(f.place)), run.WithCredentials(holder), run.WithConfig(f.config))
 	}
-	poll := defaultWaits().poll
-	if c.waits != nil {
-		poll = c.waits.poll
+	notice := waiter.Notice{After: defaultWaits().notice, Say: func(bool) {
+		shell.Tell(c.err, "ygg: The process that waits for run %s has not ended yet. Ctrl-C stops this command.\n", id)
+	}}
+	if c.waits != nil && c.waits.notice > 0 {
+		notice.After = c.waits.notice
 	}
 	if err == nil {
-		err = waiter.Takeover(c.ctx, dir, check, poll)
+		err = waiter.Takeover(c.ctx, dir, check, poll, notice)
 		for until := time.Now().Add(busyWait); errors.Is(err, waiter.ErrBusy) && c.ctx.Err() == nil && time.Now().Before(until); {
 			time.Sleep(poll)
-			err = waiter.Takeover(c.ctx, dir, check, poll)
+			err = waiter.Takeover(c.ctx, dir, check, poll, notice)
 		}
+	}
+	if errors.Is(err, waiter.ErrEndAsked) {
+		return fmt.Errorf("run %s: %w: look with %s", id, err, run.Command(f.named(), "view status", id))
 	}
 	if err != nil {
 		return &stillWaits{id, err}
