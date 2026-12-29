@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -51,6 +52,24 @@ func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 	}
 	if it.Stage != gungnir.TrackerStageReady {
 		return refuse("item %s is in stage %s, not ready: a run takes only a ready item", key, it.Stage)
+	}
+	// Without both fields the adapter cannot tell whether the item is blocked
+	// or an epic, and a run takes neither: refuse before the run is made.
+	var missing []string
+	if !slices.Contains(desc.Fields, "blocked_by") {
+		missing = append(missing, "blocked_by")
+	}
+	if !slices.Contains(desc.Fields, "type") {
+		missing = append(missing, "type")
+	}
+	if len(missing) > 0 {
+		return refuse("item %s: the adapter cannot tell whether it is blocked or an epic: describe does not name %s", key, strings.Join(missing, " and "))
+	}
+	if len(ans.Item.BlockedBy) > 0 {
+		return refuse("item %s is blocked by %s", key, strings.Join(ans.Item.BlockedBy, ", "))
+	}
+	if ans.Item.Type == "epic" {
+		return refuse("item %s is an epic: a run takes a single item, not an epic", key)
 	}
 	if !runname.Valid(it.Key, run.CurrentUser()) {
 		return refuse("item %s: the key is not valid as the name of a run", key)

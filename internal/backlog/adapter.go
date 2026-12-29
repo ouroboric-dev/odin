@@ -162,6 +162,9 @@ func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
 		for i := range it.Labels {
 			texts = append(texts, &it.Labels[i])
 		}
+		for i := range it.BlockedBy {
+			texts = append(texts, &it.BlockedBy[i])
+		}
 		if it.Approved != nil {
 			texts = append(texts, &it.Approved.By, &it.Approved.At)
 		}
