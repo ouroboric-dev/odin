@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+
+	"github.com/ouroboric-dev/odin/internal/nodetest"
 )
 
 // viewFiles are the views the layout is tested on.
@@ -135,18 +137,9 @@ func TestGateAfterReviewerViewHoldsTwoRefsOfOnePair(t *testing.T) {
 	}
 }
 
-func nodeOrSkip(t *testing.T) string {
-	t.Helper()
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not installed")
-	}
-	return node
-}
-
 // large.json is what its script writes. It runs where node is installed.
 func TestLargeViewMadeAgain(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	want, err := exec.Command(node, "testdata/views/make-large.js").Output()
 	if err != nil {
 		t.Fatalf("node: %v", err)
@@ -163,7 +156,7 @@ func TestLargeViewMadeAgain(t *testing.T) {
 // The layout the page is served lays out every view by the rules: run.js prints one line for each rule the result
 // breaks. It runs where node is installed.
 func TestLayout(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	script := filepath.Join(t.TempDir(), "layout.js")
 	if err := os.WriteFile(script, read(t, "layout.js"), 0o600); err != nil {
 		t.Fatal(err)
@@ -248,7 +241,7 @@ func checked(t *testing.T, node, checker string, args ...string) string {
 // a frame, and keys.json, whose top-level loop has a reviewer an arrow ends at.
 func closedCheck(t *testing.T, mode string, want map[string]string) {
 	t.Helper()
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	layout := pageScript(t, "layout.js")
 	said := map[string]string{}
 	for _, view := range viewFiles(t) {
@@ -370,7 +363,7 @@ func stageViews(t *testing.T) map[string]string {
 // says of some of them.
 func stagesCheck(t *testing.T, want map[string]string, mode ...string) {
 	t.Helper()
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	layout := pageScript(t, "layout.js")
 	said := map[string]string{}
 	for name, view := range stageViews(t) {
@@ -399,7 +392,7 @@ console.log(JSON.stringify(got.stages.map((s) => [s.id, s.name, s.gate].concat(s
 // held as they are: the four of voluspa/software, with tasks, grade and retro in none. It runs where node is installed.
 func TestStagesOfAView(t *testing.T) {
 	stagesCheck(t, map[string]string{"software.json": "ok: 4 stages, 19 nodes in them", "large.json": "ok: 51 stages", "refused.json": "ok: 0 stages"}, "rule")
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	layout := pageScript(t, "layout.js")
 	views := stageViews(t)
 	for view, want := range map[string][][]string{

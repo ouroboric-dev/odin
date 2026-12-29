@@ -14,6 +14,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 
 	"github.com/ouroboric-dev/odin/internal/engine"
+	"github.com/ouroboric-dev/odin/internal/nodetest"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runview"
 	"github.com/ouroboric-dev/odin/internal/runview/runviewtest"
@@ -24,7 +25,7 @@ import (
 // testdata/runpage/run.test.js); runpage/detail.js draws them.
 
 func TestRunPageRulesOfTheRun(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	out, err := exec.Command(node, "testdata/runpage/run.test.js", "runpage/run.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
@@ -37,14 +38,14 @@ func TestRunPageAnswersTheStopThatThePersonSaw(t *testing.T) {
 	for _, name := range []string{"run.js", "layout.js", "map.js", "mapview.js", "motion.js", "detail.js"} {
 		args = append(args, "runpage/"+name)
 	}
-	if out, err := exec.Command(nodeOrSkip(t), args...).CombinedOutput(); err != nil {
+	if out, err := exec.Command(nodetest.Node(t), args...).CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 }
 
 // The page offers Reject at the stops that take one: at every step of a run, for each kind of stop, it says what the engine says.
 func TestRunPageOffersRejectWhereTheEngineTakesOne(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	type stop struct {
 		Doc, View json.RawMessage
 		Want      bool
@@ -114,7 +115,7 @@ func TestRunPageHasWordsForEveryStop(t *testing.T) {
 
 // The rules hold to what the server really gives for a run of each fixture that has a graph: api/run and api/view?run=.
 func TestRunPageRulesHoldToRealRuns(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	for _, name := range []string{"Gate", "Tasks", "Done", "Loop", "Fanout"} {
 		t.Run(name, func(t *testing.T) {
 			f := fixture(t, name)
@@ -262,7 +263,7 @@ func TestRunPageDetailStyle(t *testing.T) {
 // ---- The third slice: the map overview, the full map, and the halves that hide to their edge.
 
 func TestRunPageRulesOfTheMap(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	out, err := exec.Command(node, "testdata/runpage/map.test.js", "runpage/map.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
@@ -271,7 +272,7 @@ func TestRunPageRulesOfTheMap(t *testing.T) {
 
 // The map's rules hold to a real run and its view, laid out by the layout file the old page uses.
 func TestRunPageMapHoldsToRealRuns(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	layout := filepath.Join(t.TempDir(), "layout.js")
 	if err := os.WriteFile(layout, []byte(runPageFile(t, "layout.js")), 0o600); err != nil {
 		t.Fatal(err)

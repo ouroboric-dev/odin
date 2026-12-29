@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+
+	"github.com/ouroboric-dev/odin/internal/nodetest"
 )
 
 // The run view lives in runpage/. These tests hold its first slice: the bar, the run list in five foldable groups,
@@ -131,7 +133,7 @@ func TestRunPageTokensAreTheBrandsCopy(t *testing.T) {
 // runs.js holds the rules of the list: which group a run is in, the counts of the bar, the tab's title and the words
 // of a row. Its cases are in testdata/runpage/runs.test.js, run by node.
 func TestRunPageRulesOfTheList(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	out, err := exec.Command(node, "testdata/runpage/runs.test.js", "runpage/runs.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
@@ -141,7 +143,7 @@ func TestRunPageRulesOfTheList(t *testing.T) {
 // page.js writes the words of each row again every second, from the row's own list entry, also when two entries
 // share an id. Its case is in testdata/runpage/page.test.js, run by node.
 func TestRunPageRowsKeepTheirOwnEntry(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	out, err := exec.Command(node, "testdata/runpage/page.test.js", "runpage/page.js", "runpage/runs.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
@@ -176,7 +178,7 @@ func TestRunPageScriptsWaitForTheBody(t *testing.T) {
 // discard_unpushed}, offers the discard of unpushed work only as the person's own tick, and follows the clean to its end.
 // Its cases are in testdata/runpage/clean.test.js, run by node against clean.js, runs.js and page.js.
 func TestRunPageDeletes(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	out, err := exec.Command(node, "testdata/runpage/clean.test.js", "runpage/clean.js", "runpage/runs.js", "runpage/page.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
