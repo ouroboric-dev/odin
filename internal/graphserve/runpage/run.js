@@ -60,6 +60,11 @@ var YggRun = (function () {
     return ms;
   }
 
+  // waitsUntil is the line of a stop that a ygg waits at for its answer, "" when none does.
+  function waitsUntil(until) {
+    return until ? 'A ygg process waits for your answer until ' + new Date(at(until)).toLocaleString() + '.' : '';
+  }
+
   function span(ms) {
     if (!(ms > 0)) return '-';
     const s = Math.floor(ms / 1000);
@@ -547,5 +552,5 @@ var YggRun = (function () {
     return 'The file ' + waiting.file + ' has no text.';
   }
 
-  return { partsOf: partsOf, step: step, waitOf: waitOf, stopWords: stopWords, sameStop: sameStop, rejectable: rejectable, stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, send: send, answerLines: answerLines, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
+  return { partsOf: partsOf, step: step, waitOf: waitOf, stopWords: stopWords, sameStop: sameStop, rejectable: rejectable, stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, send: send, answerLines: answerLines, fileText: fileText, stages: stages, span: span, waitsUntil: waitsUntil, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
 })();
