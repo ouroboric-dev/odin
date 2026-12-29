@@ -190,10 +190,10 @@ func TestRunStartItemRefusesBlockedAndEpic(t *testing.T) {
 	}
 	telling := describeWith(canAll + `,"fields":["blocked_by","type"]`)
 	cases := []struct {
-		name    string
+		name     string
 		describe string
-		get     string
-		want    []string
+		get      string
+		want     []string
 	}{
 		{"blocked by open blockers", telling, getItem(`,"blocked_by":["B-1","B-2"]`),
 			[]string{"item B-7 is blocked by B-1, B-2"}},
