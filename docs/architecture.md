@@ -1578,8 +1578,8 @@ process comes to stay.
   until its time, `ygg run stop` or an answer with `--no-wait`, also when that answer comes from a command with no
   terminal. A refused answer ends nothing. A command that takes the place of a waiting process leaves a new one, unless
   it has `--no-wait`.
-- **What shows it.** `ygg view status` and the run page say that a process waits, and until when. The run stays
-  `stopped`.
+- **What shows it.** Once its wait began, and again at each new stop, the output says until when `ygg` waits and the command
+  that ends the wait. `ygg view status` and the run page say so too. The run stays `stopped`.
 - **The decisions file** of `--decisions` is read once, by the command that was given it. The process that acts on the
   answer gets the bytes that were checked, over the socket or in the posted answer, and does not open the file again.
 - **A config by number.** A sender refuses `--config` with a path under `/dev/fd` or `/proc/self/fd`, or `/dev/stdin`: in

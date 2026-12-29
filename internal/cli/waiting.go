@@ -118,7 +118,11 @@ func (c *command) stay(code int) {
 		},
 		Do: c.answer,
 		// The first process gets its exit code, and its caller goes on, once an answer finds this process.
-		Ready: func() { c.sendCode(code) },
+		Ready: func() {
+			// Only here has the wait begun: nothing is said of one that cannot.
+			c.sayItWaits(time.Now().Add(c.left.wait))
+			c.sendCode(code)
+		},
 	}).Wait(wait)
 	switch {
 	case errors.Is(err, lock.ErrHeld): // one that began while this command took the run over
@@ -126,6 +130,21 @@ func (c *command) stay(code int) {
 	case err != nil && !errors.Is(err, context.Canceled):
 		shell.Tell(c.err, "ygg: warning: this run is not waited for any more: %v\n", err)
 	}
+}
+
+// sayItWaits says that a process stays at the stop that the run is at, and until when.
+func (c *command) sayItWaits(until time.Time) {
+	shell.Tell(c.out, "ygg waits for the answer until %s, and keeps the run's credentials until then. To end the wait: %s\n",
+		until.Format(time.RFC3339), run.Command(c.left.named, "run stop", c.left.id))
+}
+
+// stopAt is when the stop of the run that l left was made, and whether the run stands at one.
+func stopAt(l *leftStop) (time.Time, bool) {
+	s, err := run.LoadStateToRead(run.Dir(l.place.Dir, l.id))
+	if err != nil || s.Status != run.StatusStopped || s.Stop == nil {
+		return time.Time{}, false
+	}
+	return s.Stop.At, true
 }
 
 // answer runs one posted answer in a command of its own, which has the holder and has learned no config, so that every
@@ -141,9 +160,16 @@ func (c *command) answer(ctx context.Context, a waiter.Answer, out, errw io.Writ
 	s.out, s.err = shell.NewScreen(out), shell.NewScreen(errw)
 	s.holder, s.hooks, s.build, s.asked = c.holder, c.hooks, c.build, c.asked
 	defer s.flush()
+	before, _ := stopAt(c.left)
 	code, giveBack := s.answered(c.left, a)
 	if s.left != nil {
 		c.left = s.left
+	}
+	// An answer that led to a new stop, where the process stays, says so. A stop is told apart by its time: an answer
+	// that leaves the run where it was changes its code alone.
+	if at, stopped := stopAt(c.left); stopped && !at.Equal(before) && !a.NoWait && !giveBack && c.left.wait > 0 && ctx.Err() == nil {
+		s.left = c.left // the run and the project that the printed command names
+		s.sayItWaits(time.Now().Add(c.left.wait))
 	}
 	// With --no-wait an answer that was run ends the wait; one that was refused changed nothing.
 	return waiter.Outcome{Code: code, GiveBack: giveBack, End: a.NoWait && !giveBack && code != ExitRefused}

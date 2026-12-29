@@ -434,6 +434,9 @@ func TestAWaitThatCannotBeginIsToldToTheCaller(t *testing.T) {
 	if code != ExitStopped || !strings.Contains(string(out), "stopped at approval point design-gate") || !strings.Contains(string(out), "this run is not waited for") {
 		t.Errorf("exit %d, the caller read:\n%s", code, out)
 	}
+	if strings.Contains(string(out), waitsLine) {
+		t.Errorf("a wait that did not begin is told of:\n%s", out)
+	}
 	// No wait swept the two files of the answer's output away: the first process removed them.
 	if left, _ := filepath.Glob(filepath.Join(p.dir, ".factory", "runs", "*", "answer-*")); len(left) != 0 {
 		t.Errorf("left: %v", left)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -416,5 +417,57 @@ func TestAnOpenFileIsNoConfigForTheWaitingProcess(t *testing.T) {
 	}
 	if p.pid(t) != first {
 		t.Error("another process waits")
+	}
+}
+
+// Who is left with a process that holds the run's credentials is told of it, and until when, at each stop.
+func TestItSaysThatItWaits(t *testing.T) {
+	t.Parallel()
+	const line = waitsLine
+	p := detaching(t)
+	code, said, _ := p.ran(t, nil, p.start(t, "--wait")...)
+	if code != ExitStopped || !strings.Contains(said, line) {
+		t.Fatalf("exit %d:\n%s", code, said)
+	}
+	p.found(t)
+	p.pid(t)
+	// The command that ends it comes last in the line, to be copied.
+	if !regexp.MustCompile(`(?m)^` + waitsLine + `\S+, and keeps the run's credentials until then\. To end the wait: ygg run stop ` + p.id + ` --project \S+$`).MatchString(said) {
+		t.Errorf("the line is not as it is to be:\n%s", said)
+	}
+	// An answer that is refused leads to no new stop.
+	if code, said := send("approve", p.id, "design-gate", "--seen", "00000000", "--project", p.dir); code != ExitRefused || strings.Contains(said, line) {
+		t.Errorf("a wrong code: exit %d:\n%s", code, said)
+	}
+	code, said = send(p.answer(t, "approve")...)
+	if code != ExitStopped || strings.Count(said, line) != 1 {
+		t.Errorf("an answer: exit %d:\n%s", code, said)
+	}
+	code, said = send(p.answer(t, "approve", "--no-wait")...)
+	if code != ExitStopped || strings.Contains(said, line) {
+		t.Errorf("--no-wait: exit %d:\n%s", code, said)
+	}
+}
+
+const waitsLine = "ygg waits for the answer until "
+
+// An answer that is taken and leaves the run at the stop that it was for says nothing of the wait again.
+func TestAnAnswerWithNoNewStopSaysNothingOfTheWait(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, _ := waitsBeforeAPart(t, "The page is up.")
+	first := stayFor(t, "", "resume", id, "--project", dir)
+	until(t, "the wait", first.out, func() bool { _, ok := waiter.Until(runDir); return ok })
+	until(t, "the line", first.out, func() bool { return strings.Count(first.out.String(), waitsLine) == 1 })
+	s, err := run.LoadState(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, said := send("approve", id, "part-done", "--seen", s.Stop.Code, "--note", "I asked the team.", "--project", dir)
+	if code != ExitStopped || strings.Contains(said, waitsLine) {
+		t.Errorf("exit %d:\n%s", code, said)
+	}
+	after, err := run.LoadState(runDir)
+	if err != nil || after.Stop.Code == s.Stop.Code {
+		t.Errorf("the answer was not taken: %v", err)
 	}
 }
