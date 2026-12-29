@@ -8,6 +8,7 @@
 //	mailbox.lock  held to post an answer, to take it, to withdraw it, and by a takeover
 //	work.lock     held from the taking of an answer to its result
 //	answer.json   the answer that is pending
+//	stop-ID.json  the sender of the answer ID asks to stop the work on it
 //	answer-ID.out, answer-ID.err, result-ID.json   what the answer ID printed, and how it ended
 //	end.json      asks the waiting process to end; it sees it without the mailbox lock
 //
@@ -298,7 +299,7 @@ func (w *Waiter) elapsing() time.Time {
 	return time.Now()
 }
 
-var leftover = regexp.MustCompile(`\A(answer\.json|end\.json|(answer|waiter|end|result-[0-9a-f]+)\.json\..*\.tmp|result-[0-9a-f]+\.json|answer-[0-9a-f]+\.(out|err))\z`)
+var leftover = regexp.MustCompile(`\A(answer\.json|end\.json|stop-[0-9a-f]+\.json|stop-[0-9a-f]+\.json\..*\.tmp|(answer|waiter|end|result-[0-9a-f]+)\.json\..*\.tmp|result-[0-9a-f]+\.json|answer-[0-9a-f]+\.(out|err))\z`)
 
 // sweep removes what an earlier wait left, and only files: with the mailbox lock held.
 func (w *Waiter) sweep() error {
@@ -447,9 +448,39 @@ func (t taken) close() {
 // written; a result is written by a new file in the folder, so none is made for a folder that is gone.
 func (w *Waiter) run(ctx context.Context, t taken) Outcome {
 	defer t.close()
-	out := w.Do(ctx, t.a, t.out, t.err)
+	work, stop := context.WithCancel(ctx)
+	asked, done := make(chan struct{}), make(chan struct{})
+	go func() { // until the sender asks to stop the work, or the work is done
+		defer close(asked)
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(w.Poll):
+			}
+			if usable(w.path(stopName(t.a.ID))) {
+				stop()
+				return
+			}
+		}
+	}()
+	out := w.Do(work, t.a, t.out, t.err)
+	close(done)
+	<-asked
+	stop()
+	_ = os.Remove(w.path(stopName(t.a.ID)))
 	_ = w.write("result-"+t.a.ID+".json", out)
 	return out
+}
+
+// stopName is the file by which the sender of the answer id asks to stop the work on it.
+func stopName(id string) string { return "stop-" + id + ".json" }
+
+// hungUp says whether ctx was cancelled by a hangup, as signal.NotifyContext says it: the sender's terminal is gone, and
+// nobody asked to stop the run.
+func hungUp(ctx context.Context) bool {
+	cause := context.Cause(ctx)
+	return cause != nil && cause.Error() == syscall.SIGHUP.String()+" signal received"
 }
 
 // locked takes the lock at path with take, waiting for it. A sender takes with lock.TakeThere: a wait made mailbox.lock,
@@ -473,7 +504,11 @@ func locked(ctx context.Context, path string, poll time.Duration, take func(stri
 type Notice struct {
 	After time.Duration
 	Say   func(working bool)
+	LetGo <-chan struct{} // nil, or closed to have a sender that follows on return ErrLetGo
 }
+
+// ErrLetGo is what a sender says that gave up on the result of an answer which it had asked to stop.
+var ErrLetGo = errors.New("the answer is followed no longer")
 
 // Send hands a to the process that waits for the run in dir, copies what the answer prints to out and errw as it comes,
 // and returns how it ended. It never sends again by itself.
@@ -498,14 +533,20 @@ func Send(ctx context.Context, dir string, a Answer, out, errw io.Writer, poll t
 			_ = os.Remove(t.path)
 		}
 		_ = os.Remove(result)
+		_ = os.Remove(at(stopName(a.ID))) // asked just as the work ended
 		return reply, err
 	}
 	posted := time.Now()
+	var cancelled error // why a sender that follows on was told to stop
+	var letGo <-chan struct{}
+	if len(notices) > 0 {
+		letGo = notices[0].LetGo
+	}
 	for {
 		for _, t := range printed {
 			t.copy()
 		}
-		if len(notices) > 0 && time.Since(posted) >= notices[0].After {
+		if len(notices) > 0 && notices[0].Say != nil && time.Since(posted) >= notices[0].After {
 			if pending, ok := read(at(answerFile)); ok && pending.ID == a.ID {
 				notices[0].Say(Working(dir))
 				notices = nil
@@ -515,15 +556,32 @@ func Send(ctx context.Context, dir string, a Answer, out, errw io.Writer, poll t
 			return finish(reply, nil)
 		}
 		if reply, done, err := gone(dir, a.ID, result); done {
+			if err != nil && cancelled != nil {
+				err = errors.Join(err, cancelled)
+			}
 			return finish(reply, err)
 		}
 		select {
 		case <-ctx.Done():
 			reply, err := withdraw(dir, a.ID, poll)
+			// An answer that is worked on is stopped, and followed to its result.
+			if errors.Is(err, ErrMaybeTaken) && !hungUp(ctx) && Working(dir) && !removed(dir) && write(at(stopName(a.ID)), struct{}{}) == nil {
+				cancelled, ctx = ctx.Err(), context.WithoutCancel(ctx)
+				continue
+			}
+			if ended, ok := resultIn(result); ok { // written since: the work was over just then
+				reply, err = ended, nil
+			}
 			if err != nil {
 				err = errors.Join(err, ctx.Err())
 			}
 			return finish(reply, err)
+		case <-letGo:
+			if ctx.Err() != nil { // both came since the last look: the answer is taken back first
+				continue
+			}
+			// Nothing is removed: the request to stop stays for the process, and the result for nobody goes with the next wait.
+			return Reply{}, ErrLetGo
 		case <-time.After(poll):
 		}
 	}

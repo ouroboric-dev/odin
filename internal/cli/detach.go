@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -48,6 +49,9 @@ var markerValue = "1"
 // waitsFor says whether a command with f is to stay for its run. No flag and no terminal says so yet (T010).
 var waitsFor = func(*flags) bool { return false }
 
+// beforeAnswerActs is for a test: a waiting second process calls it for an answer, before the answer acts.
+var beforeAnswerActs func()
+
 // beforeDetachedWord is for a test: the second process calls it once it left the terminal, before it says so.
 var beforeDetachedWord = func(c *command, runDir string) {}
 
@@ -58,6 +62,7 @@ const (
 	wordOpened   = "opened"
 	wordOut      = "out " // what the file of stdout did not take, as base64
 	wordErr      = "err "
+	wordStop     = "stop"
 )
 
 // handover is what the first process gives the second one.
@@ -76,9 +81,70 @@ type second struct {
 	words          *os.File // to the first process
 	said           chan string
 	mu             sync.Mutex // for what orWords sends
+	signals        stopper
+	waiting        context.Context // the wait ends with it
 	files          []*os.File
 	left           bool // it left the terminal
 	reported       bool
+}
+
+// stopper is what a signal ends in the second process: the work in hand, or the wait when it works on nothing.
+type stopper struct {
+	mu        sync.Mutex
+	work, end context.CancelFunc
+	stopped   bool // the first process asked before there was any work to stop
+}
+
+// doing says what ends the work in hand, nil for none.
+func (s *stopper) doing(work context.CancelFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.work = work
+	if work != nil && s.stopped {
+		s.stopped = false
+		work()
+	}
+}
+
+// own is a signal of the second process itself, which is to go: it ends the work in hand and the wait.
+func (s *stopper) own() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, end := range []context.CancelFunc{s.work, s.end} {
+		if end != nil {
+			end()
+		}
+	}
+}
+
+// followers is a signal of the first process, which stops work and ends no wait.
+func (s *stopper) followers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.work != nil:
+		s.work()
+	case s.end == nil:
+		s.stopped = true
+	}
+}
+
+// contexts gives the second process the context of its work, which it returns, and that of its wait. Neither ends with
+// ctx, the program's: a signal ends one or the other.
+func (s *second) contexts(ctx context.Context) context.Context {
+	base := context.WithoutCancel(ctx)
+	work, stopWork := context.WithCancel(base)
+	wait, endWait := context.WithCancel(base)
+	s.waiting = wait
+	s.signals.doing(stopWork)
+	s.signals.mu.Lock()
+	s.signals.end = endWait
+	s.signals.mu.Unlock()
+	if ctx.Err() != nil { // a signal that came before this process listened for itself
+		stopWork()
+		endWait()
+	}
+	return work
 }
 
 // switched writes where it was last told to.
@@ -175,9 +241,20 @@ func becomeSecond() (*second, error) {
 		_ = os.Setenv(name, value)
 	}
 	s := &second{takeOver: given.TakeOver, words: words, said: make(chan string, 8)}
+	signals := make(chan os.Signal, 4)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		for range signals {
+			s.signals.own()
+		}
+	}()
 	go func() {
 		defer close(s.said)
 		for lines := bufio.NewScanner(stops); lines.Scan(); {
+			if lines.Text() == wordStop { // the first process's signal
+				s.signals.followers()
+				continue
+			}
 			select {
 			case s.said <- lines.Text():
 			default:
@@ -382,6 +459,10 @@ func (c *command) followSecond(takeOver bool) (int, error) {
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
+	// A signal from before this process listened here has ended its context, and nobody else hears of it.
+	if err := c.ctx.Err(); err != nil {
+		return 0, fmt.Errorf("stopped before the work began: %w", err)
+	}
 	if err := closeInherited(keep); err != nil {
 		return 0, err
 	}
@@ -416,6 +497,33 @@ func (c *command) followSecond(takeOver bool) (int, error) {
 	return followWords(words, signals, stopsW, c.out, c.err, ended)
 }
 
+// stillAtWork is what a command says that lets a process go which does not react to being told to stop.
+const stillAtWork = "not waiting any longer: the process may still be at work"
+
+// secondSignal is closed at the second SIGINT or SIGTERM of this process: the first one stops the work, and the second
+// one gives up on a process that does not react. Only the ygg program hears them; stop ends the listening.
+func secondSignal() (again <-chan struct{}, stop func()) {
+	if !Detach {
+		return nil, func() {}
+	}
+	signals, done, second := make(chan os.Signal, 4), make(chan struct{}), make(chan struct{})
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		for n := 0; n < 2; n++ {
+			select {
+			case <-signals:
+			case <-done:
+				return
+			}
+		}
+		close(second)
+	}()
+	return second, func() {
+		signal.Stop(signals)
+		close(done)
+	}
+}
+
 // followWords copies what the second process writes, sends it what a signal of this process asks, and returns its code.
 func followWords(words <-chan string, signals <-chan os.Signal, stops io.Writer, out, errw io.Writer, ended error) (int, error) {
 	var tails []*waiter.Tail
@@ -429,6 +537,7 @@ func followWords(words <-chan string, signals <-chan os.Signal, stops io.Writer,
 	}()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
+	asked := false // the second process was told to stop
 	for {
 		select {
 		case <-tick.C:
@@ -439,7 +548,12 @@ func followWords(words <-chan string, signals <-chan os.Signal, stops io.Writer,
 			if sig == syscall.SIGHUP {
 				return ExitFailed, nil // this process alone: the run goes on
 			}
-			_, _ = fmt.Fprintln(stops, "stop")
+			if asked {
+				shell.Tell(errw, "ygg: %s. Look with: ygg view status\n", stillAtWork)
+				return ExitFailed, nil
+			}
+			asked = true
+			_, _ = fmt.Fprintln(stops, wordStop)
 		case word, ok := <-words:
 			switch {
 			case !ok:

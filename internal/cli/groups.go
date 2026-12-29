@@ -85,6 +85,9 @@ func (c *command) runGroup(args []string) int {
 		"start": c.runStart, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review,
 		"grade": c.grade, "score": c.score, "record": c.record, "report": c.report, "push": c.runPush, "rm": c.runsRm, "clean": c.runClean,
 	}, c.runStart)
+	if c.second != nil {
+		c.second.signals.doing(nil) // the command's work is over: a signal now ends the wait
+	}
 	c.stay(code) // the command has returned: it closed the run and let go of its locks
 	return code
 }

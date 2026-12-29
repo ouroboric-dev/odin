@@ -500,7 +500,7 @@ func TestWalkInAChild(t *testing.T) {
 	defer r.Close()
 	r.Operator = os.Getenv("WALK_TEST_OPERATOR")
 	revert, only := os.Getenv("WALK_TEST_REVERT"), os.Getenv("WALK_TEST_ONLY")
-	stepped = func(step string) {
+	Stepped = func(step string) {
 		if revert != "" { // no kill: the merge there is gone once the branch of the part has moved
 			if step == "start: the branch moved" {
 				gitOut(t, filepath.Join(r.Operator, revert), "update-ref", "refs/remotes/origin/main", "refs/remotes/origin/main~1")
@@ -522,7 +522,7 @@ func TestWalkInAChild(t *testing.T) {
 			os.Exit(killedChild)
 		}
 	}
-	defer func() { stepped = nil }()
+	defer func() { Stepped = nil }()
 	if out, err := Advance(bg, r); err != nil || out.Err != nil {
 		t.Fatalf("Advance() = %+v, %v", out, err)
 	}

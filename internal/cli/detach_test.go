@@ -19,7 +19,9 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
+	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/waiter"
 )
 
@@ -45,10 +47,14 @@ func secondOfATest(value string) int {
 				_ = os.WriteFile(path, []byte(cwd+"\n"+os.Getenv("YGG_HOME")+"\n"+os.Getenv("XDG_CONFIG_HOME")+"\n"+time.Unix(0, 0).Format("-07:00")), 0o600)
 			}
 		case "hold":
-			beforeDetachedWord = func(*command, string) {
-				_ = os.WriteFile(path+".held", nil, 0o600)
-				for _, err := os.Stat(path); err == nil; _, err = os.Stat(path) {
-					time.Sleep(5 * time.Millisecond)
+			beforeDetachedWord = func(*command, string) { holdWhile(path) }
+		case "asked": // an answer is held before it acts
+			beforeAnswerActs = func() { holdWhile(path) }
+		case "stepped": // <step>:<path> holds the engine at the step
+			step, file, _ := strings.Cut(path, ":")
+			engine.Stepped = func(reached string) {
+				if reached == step {
+					holdWhile(file)
 				}
 			}
 		case "nolock", "full": // the lock of the wait cannot be taken; "full": no file takes a byte from here on
@@ -76,6 +82,17 @@ func secondOfATest(value string) int {
 	return Main(ctx, os.Args[1:], os.Stdout, os.Stderr)
 }
 
+// holdWhile says in <path>.held that it holds, and returns once path is gone; with no file at path it does nothing.
+func holdWhile(path string) {
+	if _, err := os.Stat(path); err != nil {
+		return
+	}
+	_ = os.WriteFile(path+".held", []byte(strconv.Itoa(os.Getpid())), 0o600)
+	for _, err := os.Stat(path); err == nil; _, err = os.Stat(path) {
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // apart is a run that a ygg of its own process started, and the files of a test.
 type apart struct {
 	waitingRun
@@ -87,7 +104,14 @@ type apart struct {
 // leaves its process behind.
 func detachedProject(t *testing.T) *apart {
 	t.Helper()
-	dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
+	return detachedWith(t, "script.yaml")
+}
+
+// detachedWith is detachedProject with a script of its own for the roles.
+func detachedWith(t *testing.T, script string) *apart {
+	t.Helper()
+	dir, config := project(t, script, "")
+	itemSetup(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown}, dir, config)
 	s := newSource(t)
 	put(t, config, "wait: 2m\n"+strings.Replace(read(t, config), "token_env: MY_TOKEN", "token: { command: ["+s.path+"] }", 1))
 	p := &apart{waitingRun: waitingRun{dir: dir, config: config, source: s}, tmp: t.TempDir()}
@@ -613,5 +637,396 @@ func TestNoLockIsTakenBeforeTheMark(t *testing.T) {
 	got := naming(p.pid(t))
 	if want := []string{filepath.Join(p.runDir, "waiter.lock")}; !slices.Equal(got, want) {
 		t.Errorf("the waiting process has its entry in %v, want %v, which it holds", got, want)
+	}
+}
+
+// going is a ygg of its own process that runs.
+type going struct {
+	cmd  *exec.Cmd
+	said *buffer
+	done chan struct{}
+}
+
+func (p *apart) begin(t *testing.T, args ...string) *going {
+	t.Helper()
+	g := &going{cmd: p.command(args...), said: &buffer{}, done: make(chan struct{})}
+	g.cmd.Stdout, g.cmd.Stderr = g.said, g.said
+	if err := g.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { defer close(g.done); _ = g.cmd.Wait() }()
+	t.Cleanup(func() { _ = g.cmd.Process.Kill(); <-g.done })
+	return g
+}
+
+func (g *going) signal(t *testing.T, sig syscall.Signal) {
+	t.Helper()
+	if err := g.cmd.Process.Signal(sig); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (g *going) ended(t *testing.T) int {
+	t.Helper()
+	select {
+	case <-g.done:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the command did not end:\n%s", g.said)
+	}
+	return g.cmd.ProcessState.ExitCode()
+}
+
+// stoppedAndLeft starts a run to its first stop and ends the wait, so that the next answer begins the work itself.
+func (p *apart) stoppedAndLeft(t *testing.T) {
+	t.Helper()
+	p.started(t, toyRealm(t))
+	if err := syscall.Kill(p.pid(t), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	p.noWait(t)
+}
+
+// works is a first process whose second one goes to the build without a stop, where the first attempt hangs.
+func (p *apart) works(t *testing.T) *going {
+	t.Helper()
+	return p.begin(t, p.approve(t, "--mode", "unattended")...)
+}
+
+// building waits until the run is at the attempt that hangs.
+func (p *apart) building(t *testing.T) {
+	t.Helper()
+	until(t, "the build", &buffer{}, func() bool {
+		ledgers, _ := filepath.Glob(filepath.Join(p.dir, ".factory", "runs", "*", "ledger.jsonl"))
+		return len(ledgers) == 1 && strings.Contains(read(t, ledgers[0]), `"build"`)
+	})
+	p.found(t)
+}
+
+func (p *apart) noWait(t *testing.T) {
+	t.Helper()
+	until(t, "the end of the waiting process", &buffer{}, func() bool { held, known := waiter.Held(p.runDir); return !held && known })
+}
+
+func (p *apart) is(t *testing.T, status run.Status) {
+	t.Helper()
+	if s := p.state(t); s.Status != status {
+		t.Errorf("the run is %s, want %s", s.Status, status)
+	}
+}
+
+func (p *apart) approve(t *testing.T, more ...string) []string {
+	t.Helper()
+	return append([]string{"run"}, p.answer(t, "approve", more...)...)
+}
+
+// holding has the second process hold at what, for as long as the file at the path that it returns is there.
+func holding(t *testing.T, p *apart, what string) (path string) {
+	t.Helper()
+	path = filepath.Join(p.tmp, "hold")
+	put(t, path, "")
+	p.environ = append(p.environ, "YGG_E2E_SECOND="+what+path)
+	return path
+}
+
+func heldAt(t *testing.T, path string) {
+	t.Helper()
+	until(t, "the hold", &buffer{}, func() bool { _, err := os.Stat(path + ".held"); return err == nil })
+}
+
+// SIGINT and SIGTERM to the first process or to a sender stop a run that works; none of theirs ends a wait.
+func TestSignalsStopWork(t *testing.T) {
+	t.Parallel()
+	for name, sig := range map[string]syscall.Signal{"SIGINT": syscall.SIGINT, "SIGTERM": syscall.SIGTERM} {
+		t.Run(name+" at the first process", func(t *testing.T) {
+			t.Parallel()
+			p := detachedWith(t, "script-hang.yaml")
+			p.stoppedAndLeft(t)
+			first := p.works(t)
+			p.building(t)
+			first.signal(t, sig)
+			if code := first.ended(t); code == ExitDone {
+				t.Errorf("exit %d:\n%s", code, first.said)
+			}
+			p.noWait(t)
+			p.is(t, run.StatusFailed) // interrupted, as today: a resume starts the node again
+		})
+		t.Run(name+" at a sender", func(t *testing.T) {
+			t.Parallel()
+			p := detachedWith(t, "script-hang.yaml")
+			p.started(t, toyRealm(t))
+			p.pid(t)
+			sender := p.begin(t, p.approve(t, "--mode", "unattended")...)
+			p.building(t)
+			sender.signal(t, sig)
+			if code := sender.ended(t); code == ExitDone {
+				t.Errorf("exit %d:\n%s", code, sender.said)
+			}
+			p.noWait(t)
+			p.is(t, run.StatusFailed) // interrupted, as today: a resume starts the node again
+		})
+	}
+	t.Run("SIGINT before the second process said that it left", func(t *testing.T) {
+		t.Parallel()
+		p := detachedWith(t, "script-hang.yaml")
+		hold := holding(t, p, "hold=")
+		if err := os.Remove(hold); err != nil { // the start is not held
+			t.Fatal(err)
+		}
+		p.stoppedAndLeft(t)
+		put(t, hold, "")
+		first := p.works(t)
+		heldAt(t, hold)
+		first.signal(t, syscall.SIGINT)
+		select {
+		case <-first.done:
+			t.Fatalf("the first process ended by itself:\n%s", first.said)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if err := os.Remove(hold); err != nil {
+			t.Fatal(err)
+		}
+		code := first.ended(t)
+		p.found(t)
+		p.noWait(t)
+		// The stop reached the work before its build: it ends as a command does that is interrupted, wherever it was.
+		ledger := read(t, filepath.Join(p.runDir, "ledger.jsonl"))
+		if held, known := run.Locked(p.runDir); held || !known || code == ExitDone || strings.Contains(ledger, `"build"`) {
+			t.Errorf("exit %d, locked %t:\n%s", code, held, first.said)
+		}
+		until(t, "the end of the second process", &buffer{}, func() bool { return !waiter.Working(p.runDir) })
+	})
+	t.Run("SIGHUP at a sender leaves the run working and SIGINT at the process stops it", func(t *testing.T) {
+		t.Parallel()
+		p := detachedWith(t, "script-hang.yaml")
+		p.started(t, toyRealm(t))
+		pid := p.pid(t)
+		sender := p.begin(t, p.approve(t, "--mode", "unattended")...)
+		p.building(t)
+		sender.signal(t, syscall.SIGHUP)
+		sender.ended(t)
+		time.Sleep(time.Second) // longer than the process takes to look for a stop
+		if held, _ := waiter.Held(p.runDir); !held || !waiter.Working(p.runDir) {
+			t.Fatal("the run works no more")
+		}
+		if err := syscall.Kill(pid, syscall.SIGINT); err != nil {
+			t.Fatal(err)
+		}
+		p.noWait(t)
+		p.is(t, run.StatusFailed) // interrupted, as today: a resume starts the node again
+	})
+	t.Run("SIGINT at a waiting process ends its wait", func(t *testing.T) {
+		t.Parallel()
+		p := detachedProject(t)
+		p.started(t, toyRealm(t))
+		if err := syscall.Kill(p.pid(t), syscall.SIGINT); err != nil {
+			t.Fatal(err)
+		}
+		p.noWait(t)
+		p.is(t, run.StatusStopped)
+	})
+	t.Run("an answer stopped by the sender before it acted leaves the process waiting", func(t *testing.T) {
+		t.Parallel()
+		p := detachedProject(t)
+		hold := holding(t, p, "asked=")
+		p.started(t, toyRealm(t))
+		p.pid(t)
+		sender := p.begin(t, p.approve(t)...)
+		heldAt(t, hold)
+		sender.signal(t, syscall.SIGINT)
+		time.Sleep(time.Second)
+		if err := os.Remove(hold); err != nil {
+			t.Fatal(err)
+		}
+		code := sender.ended(t)
+		p.is(t, run.StatusStopped)
+		if s := p.state(t); s.Status != run.StatusStopped || s.WaitsAt() != "design-gate" || code == ExitDone {
+			t.Errorf("exit %d, the run %s:\n%s", code, s.Status, sender.said)
+		}
+		if held, _ := waiter.Held(p.runDir); !held {
+			t.Error("the process waits no more")
+		}
+	})
+}
+
+// A first process or a sender that is told to stop twice lets go of a process that does not react, and says so. The
+// process that the tests freeze is their own.
+func TestASecondSignalLetsAFrozenProcessBe(t *testing.T) {
+	t.Parallel()
+	twice := func(t *testing.T, g *going) {
+		t.Helper()
+		g.signal(t, syscall.SIGINT)
+		select {
+		case <-g.done:
+			t.Fatalf("one signal ended it:\n%s", g.said)
+		case <-time.After(time.Second):
+		}
+		g.signal(t, syscall.SIGINT)
+		code := g.ended(t)
+		if code != ExitFailed || !strings.Contains(g.said.String(), "may still be at work") || !strings.Contains(g.said.String(), "view status") {
+			t.Errorf("exit %d:\n%s", code, g.said)
+		}
+	}
+	t.Run("a sender", func(t *testing.T) {
+		t.Parallel()
+		p := detachedProject(t)
+		hold := holding(t, p, "asked=")
+		p.started(t, toyRealm(t))
+		pid := p.pid(t)
+		sender := p.begin(t, p.approve(t)...)
+		heldAt(t, hold)
+		if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+		twice(t, sender)
+	})
+	t.Run("a first process", func(t *testing.T) {
+		t.Parallel()
+		p := detachedProject(t)
+		hold := holding(t, p, "hold=")
+		first := p.begin(t, p.startItem(t).Args[1:]...)
+		heldAt(t, hold)
+		pid, err := strconv.Atoi(read(t, hold+".held"))
+		if err != nil || !ours(pid) {
+			// Not dumpable, its command line is still readable: it is this test binary, or nothing is signalled.
+			t.Fatalf("%q is not this test's program", read(t, hold+".held"))
+		}
+		t.Cleanup(func() {
+			if ours(pid) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		})
+		if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+		twice(t, first)
+	})
+}
+
+// A first process that was told to stop before it listened starts no second one.
+func TestNoSecondProcessAfterAStop(t *testing.T) {
+	t.Parallel()
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	c := &command{ctx: ctx, in: strings.NewReader(""), rawOut: io.Discard, rawErr: io.Discard, out: shell.NewScreen(io.Discard), err: shell.NewScreen(io.Discard),
+		environ: func() []string { return nil }}
+	if code, err := c.followSecond(false); !errors.Is(err, context.Canceled) {
+		t.Errorf("followSecond() = %d, %v, want that it was stopped", code, err)
+	}
+}
+
+// What a signal ends in the second process, by where it came from and when.
+func TestWhatASignalEnds(t *testing.T) {
+	t.Parallel()
+	count := func() (func(), *int) {
+		n := new(int)
+		return func() { *n++ }, n
+	}
+	t.Run("the first process's stop ends work and no wait", func(t *testing.T) {
+		t.Parallel()
+		end, ends := count()
+		work, works := count()
+		s := &stopper{end: end}
+		s.doing(work)
+		s.followers()
+		s.doing(nil)
+		s.followers()
+		if *works != 1 || *ends != 0 {
+			t.Errorf("work ended %d times, want 1, and the wait %d, want 0", *works, *ends)
+		}
+	})
+	t.Run("the first process's stop before there is work ends the work that comes", func(t *testing.T) {
+		t.Parallel()
+		work, works := count()
+		s := &stopper{}
+		s.followers()
+		s.doing(work)
+		if *works != 1 {
+			t.Errorf("work ended %d times, want 1", *works)
+		}
+	})
+	t.Run("a signal of its own ends both", func(t *testing.T) {
+		t.Parallel()
+		end, ends := count()
+		work, works := count()
+		s := &stopper{end: end}
+		s.doing(work)
+		s.own()
+		if *works != 1 || *ends != 1 {
+			t.Errorf("work ended %d times and the wait %d, want 1 and 1", *works, *ends)
+		}
+	})
+	t.Run("a signal before this process listened ends both", func(t *testing.T) {
+		t.Parallel()
+		ctx, stop := context.WithCancel(context.Background())
+		stop()
+		s := &second{}
+		work := s.contexts(ctx)
+		if work.Err() == nil || s.waiting.Err() == nil {
+			t.Errorf("work: %v, wait: %v, want both ended", work.Err(), s.waiting.Err())
+		}
+	})
+}
+
+// The waiting process is killed: the sender says what it can know, sends nothing again, and returns 1. The same command
+// given again has its effect once.
+func TestKilled(t *testing.T) {
+	t.Parallel()
+	for _, k := range []struct {
+		name, hold, mode, script, says string
+		approvals                      int // in the ledger after the same command was given again, at most
+	}{
+		{name: "before it takes the answer", script: "script.yaml", says: "was not taken: send it again", approvals: 1},
+		{name: "once it took it", hold: "asked=", script: "script.yaml", says: "may have been taken: look first", approvals: 1},
+		{name: "once it logged the approval", hold: "stepped=gate_approved:", script: "script.yaml", says: "may have been taken: look first", approvals: 2},
+		{name: "while the run works on", mode: "unattended", script: "script-hang.yaml", says: "may have been taken: look first", approvals: 1},
+	} {
+		t.Run(k.name, func(t *testing.T) {
+			t.Parallel()
+			p := detachedWith(t, k.script)
+			var hold string
+			if k.hold != "" {
+				hold = holding(t, p, k.hold)
+			}
+			p.started(t, toyRealm(t))
+			pid := p.pid(t)
+			args := p.approve(t)
+			if k.mode != "" {
+				args = p.approve(t, "--mode", k.mode)
+			}
+			if hold == "" && k.mode == "" {
+				if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sender := p.begin(t, args...)
+			switch {
+			case hold != "":
+				heldAt(t, hold)
+			case k.mode != "":
+				p.building(t)
+			default:
+				until(t, "the answer", sender.said, func() bool { _, err := os.Stat(filepath.Join(p.runDir, "answer.json")); return err == nil })
+			}
+			if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+				t.Fatal(err)
+			}
+			if code := sender.ended(t); code != ExitFailed || !strings.Contains(sender.said.String(), k.says) {
+				t.Errorf("exit %d:\n%s", code, sender.said)
+			}
+			if hold != "" {
+				if err := os.Remove(hold); err != nil {
+					t.Fatal(err)
+				}
+			}
+			again := p.begin(t, args...)
+			again.ended(t)
+			ledger := read(t, filepath.Join(p.runDir, "ledger.jsonl"))
+			if n := strings.Count(ledger, `"gate_approved","ygg.gate.name":"design-gate"`); n < 1 || n > k.approvals {
+				t.Errorf("the approval is %d times in the ledger, want 1 to %d:\n%s", n, k.approvals, again.said)
+			}
+			if at := p.state(t).WaitsAt(); at == "design-gate" {
+				t.Errorf("the run still waits at %s:\n%s", at, again.said)
+			}
+		})
 	}
 }

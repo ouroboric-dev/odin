@@ -518,17 +518,26 @@ func TestASenderThatIsCancelled(t *testing.T) {
 			}()
 			path := filepath.Join(f.dir, "answer.json")
 			waitForFile(t, path)
+			free := func() {}
 			if c.taken { // and is worked on
 				work, err := lock.Take(filepath.Join(f.dir, "work.lock"))
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer work()
+				free = sync.OnceFunc(work)
+				defer free()
 				if err := os.Remove(path); err != nil {
 					t.Fatal(err)
 				}
 			}
 			cancel()
+			if c.taken { // it asks to stop the work, and follows on until no result can come any more
+				for asked := 0; asked == 0; time.Sleep(poll) {
+					names, _ := filepath.Glob(filepath.Join(f.dir, "stop-*.json"))
+					asked = len(names)
+				}
+				free()
+			}
 			if err := <-done; !errors.Is(err, c.want) || !errors.Is(err, context.Canceled) {
 				t.Errorf("Send() = %v, want %v and context.Canceled", err, c.want)
 			}
@@ -807,11 +816,15 @@ func TestWhatACancelledSenderHears(t *testing.T) {
 		<-working
 		two := sending(f.dir, Answer{Gate: "two"})
 		waitForFile(t, filepath.Join(f.dir, "answer.json"))
-		cancel()
-		if err := <-one; !errors.Is(err, ErrMaybeTaken) {
-			t.Errorf("the first: %v", err)
+		cancel() // it asks to stop the work, and follows it to its result
+		for asked := 0; asked == 0; time.Sleep(poll) {
+			names, _ := filepath.Glob(filepath.Join(f.dir, "stop-*.json"))
+			asked = len(names)
 		}
 		close(goOn)
+		if err := <-one; err != nil {
+			t.Errorf("the first: %v", err)
+		}
 		if s := <-two; s.err != nil || s.reply.Code != 4 {
 			t.Errorf("the second: %+v", s)
 		}
@@ -1195,5 +1208,166 @@ func TestATakeoverOfAProcessThatDoesNotEnd(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, endFile)); err == nil {
 		t.Error("the end is still asked for")
+	}
+}
+
+// A sender that is told to stop has the work cancelled and hears its result; one whose terminal is gone leaves it at work.
+func TestASenderStopsTheWork(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		cause   error
+		stopped bool
+	}{"told to stop": {errors.New("interrupt signal received"), true}, "hung up": {errors.New("hangup signal received"), false}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			working, ended := make(chan struct{}), make(chan bool, 1)
+			goOn := make(chan struct{})
+			w := f.waiter()
+			w.Do = func(ctx context.Context, _ Answer, _, _ io.Writer) Outcome {
+				close(working)
+				select {
+				case <-ctx.Done():
+					ended <- true
+				case <-goOn:
+					ended <- false
+				}
+				return Outcome{Code: 7}
+			}
+			wait, stop := context.WithCancel(context.Background())
+			ready, done := make(chan struct{}), make(chan struct{})
+			w.Ready = func() { close(ready) }
+			go func() { defer close(done); _ = w.Wait(wait) }()
+			t.Cleanup(func() { stop(); <-done })
+			<-ready
+			ctx, cancel := context.WithCancelCause(context.Background())
+			result := make(chan sent, 1)
+			go func() {
+				reply, err := Send(ctx, f.dir, Answer{Verb: "approve"}, io.Discard, io.Discard, poll)
+				result <- sent{reply: reply, err: err}
+			}()
+			<-working
+			cancel(c.cause)
+			s := <-result
+			if !c.stopped {
+				if !errors.Is(s.err, ErrMaybeTaken) {
+					t.Errorf("Send() = %v", s.err)
+				}
+				time.Sleep(10 * poll)
+				close(goOn)
+			} else if s.err != nil || s.reply.Code != 7 {
+				t.Errorf("Send() = %+v, %v", s.reply, s.err)
+			}
+			if got := <-ended; got != c.stopped {
+				t.Errorf("the work was cancelled: %t, want %t", got, c.stopped)
+			}
+		})
+	}
+}
+
+// A stop that was asked for and never taken goes with the next wait.
+func TestAStopIsSweptWithTheLeftovers(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	left := filepath.Join(f.dir, stopName("0123456789abcdef"))
+	put(t, left, "{}")
+	f.start(t)
+	until(t, "the sweep", func() bool { _, err := os.Lstat(left); return errors.Is(err, fs.ErrNotExist) })
+}
+
+// A sender that is told to stop asks for no stop when nobody is at work on its answer, or the run's folder is gone.
+func TestNoStopIsAskedOfNobody(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ working, gone bool }{"nobody works": {false, false}, "the run is gone": {true, true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			release, err := lock.Take(filepath.Join(f.dir, lockFile)) // a process waits, as far as a sender can tell
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(release)
+			put(t, filepath.Join(f.dir, "mailbox.lock"), "")
+			ctx, cancel := context.WithCancel(context.Background())
+			result := make(chan error, 1)
+			go func() {
+				_, err := Send(ctx, f.dir, Answer{Verb: "approve"}, io.Discard, io.Discard, poll)
+				result <- err
+			}()
+			until(t, "the answer", func() bool { _, err := os.Lstat(filepath.Join(f.dir, answerFile)); return err == nil })
+			// Taken, as by a process that then does nothing more.
+			if err := os.Remove(filepath.Join(f.dir, answerFile)); err != nil {
+				t.Fatal(err)
+			}
+			if c.working {
+				done, err := lock.Take(filepath.Join(f.dir, workLock))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(done)
+			}
+			if c.gone {
+				if err := os.Remove(filepath.Join(f.dir, runFile)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cancel()
+			select {
+			case err = <-result:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the sender follows on")
+			}
+			if !errors.Is(err, ErrMaybeTaken) {
+				t.Errorf("Send() = %v", err)
+			}
+			if left, _ := filepath.Glob(filepath.Join(f.dir, "stop-*")); len(left) != 0 {
+				t.Errorf("a stop was asked for: %v", left)
+			}
+		})
+	}
+}
+
+// until waits for what another goroutine brings about.
+func until(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); !done(); time.Sleep(poll) {
+		if time.Now().After(end) {
+			t.Fatal("no " + what)
+		}
+	}
+}
+
+// A stop that is asked for as the work ends is taken by nobody: the sender removes it with the result.
+func TestAStopThatNobodyTookGoesWithTheResult(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	for _, name := range []string{lockFile, workLock} { // a process waits and works, as far as a sender can tell
+		release, err := lock.Take(filepath.Join(f.dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(release)
+	}
+	put(t, filepath.Join(f.dir, "mailbox.lock"), "")
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan sent, 1)
+	go func() {
+		reply, err := Send(ctx, f.dir, Answer{Verb: "approve"}, io.Discard, io.Discard, poll)
+		result <- sent{reply: reply, err: err}
+	}()
+	var a Answer
+	until(t, "answer", func() (ok bool) { a, ok = read(filepath.Join(f.dir, answerFile)); return ok })
+	if err := os.Remove(filepath.Join(f.dir, answerFile)); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	stop := filepath.Join(f.dir, stopName(a.ID))
+	until(t, "stop", func() bool { _, err := os.Lstat(stop); return err == nil })
+	put(t, filepath.Join(f.dir, "result-"+a.ID+".json"), `{"code":7}`)
+	if s := <-result; s.err != nil || s.reply.Code != 7 {
+		t.Errorf("Send() = %+v, %v", s.reply, s.err)
+	}
+	if _, err := os.Lstat(stop); err == nil {
+		t.Error("the request to stop is left")
 	}
 }

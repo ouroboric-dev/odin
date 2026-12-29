@@ -97,6 +97,10 @@ func (c *command) stay(code int) {
 	c.flush()
 	c.holder.Seal()
 	c.holder.Settle()
+	wait := c.ctx
+	if c.second != nil {
+		wait = c.second.waiting
+	}
 	err := (&waiter.Waiter{Dir: dir, Poll: w.poll, Now: w.now,
 		Stop: func() (waiter.Stop, bool) {
 			s, err := run.LoadStateToRead(dir)
@@ -108,7 +112,7 @@ func (c *command) stay(code int) {
 		Do: c.answer,
 		// The first process gets its exit code, and its caller goes on, once an answer finds this process.
 		Ready: func() { c.sendCode(code) },
-	}).Wait(c.ctx)
+	}).Wait(wait)
 	switch {
 	case errors.Is(err, lock.ErrHeld): // one that began while this command took the run over
 		shell.Tell(c.err, "ygg: another process began to wait for run %s meanwhile: this command does not wait. Answers go to that one.\n", c.left.id)
@@ -120,6 +124,12 @@ func (c *command) stay(code int) {
 // answer runs one posted answer in a command of its own, which has the holder and has learned no config, so that every
 // config is read anew.
 func (c *command) answer(ctx context.Context, a waiter.Answer, out, errw io.Writer) waiter.Outcome {
+	if c.second != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		c.second.signals.doing(cancel)
+		defer func() { c.second.signals.doing(nil); cancel() }()
+	}
 	s := c.sub(ctx, nil)
 	s.out, s.err = shell.NewScreen(out), shell.NewScreen(errw)
 	s.holder, s.hooks, s.build, s.asked = c.holder, c.hooks, c.build, c.asked
@@ -244,12 +254,18 @@ func (c *command) toWaiting(f *flags, id string, q answering, decisions []byte) 
 		}
 		shell.Tell(c.err, "ygg: The process that waits has not taken the answer yet. If this stays so, see whether the disk is full. Ctrl-C takes it back.\n")
 	}}
+	again, stopHearing := secondSignal()
+	defer stopHearing()
+	notice.LetGo = again
 	// Through the screens again: any program of the user can write the files that the answer's output is copied from.
 	reply, err := waiter.Send(c.ctx, dir, a, c.out, c.err, w.poll, notice)
 	named := f.named()
 	switch {
 	case errors.Is(err, waiter.ErrNoWaiter):
 		return 0, false
+	case errors.Is(err, waiter.ErrLetGo):
+		shell.Tell(c.err, "ygg: %s on run %s. Look with: %s\n", stillAtWork, id, run.Command(named, "view status", id))
+		return ExitFailed, true
 	case errors.Is(err, waiter.ErrNotTaken), errors.Is(err, waiter.ErrMaybeTaken):
 		what := "was not taken: send it again"
 		if errors.Is(err, waiter.ErrMaybeTaken) {

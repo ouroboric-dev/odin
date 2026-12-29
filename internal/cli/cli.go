@@ -110,10 +110,13 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		}
 		started.stdout, started.stderr = &switched{w: stdout}, &switched{w: stderr}
 	}
+	if started != nil {
+		ctx = started.contexts(ctx)
+	}
 	c := newCommand(ctx, stdin, stdout, stderr)
 	c.argv = args
 	if started != nil {
-		c.second, c.waits = started, defaultWaits()
+		c.second, c.waits, c.asked = started, defaultWaits(), beforeAnswerActs
 		c.out, c.err = shell.NewScreen(started.stdout), shell.NewScreen(started.stderr)
 	}
 	defer c.flush()
