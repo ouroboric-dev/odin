@@ -27,6 +27,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/shell"
+	"github.com/ouroboric-dev/odin/internal/waiter"
 )
 
 // Exit codes.
@@ -100,7 +101,24 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		fmt.Fprint(stderr, usage)
 		return ExitRefused
 	}
+	var started *second
+	if Detach && os.Getenv(secondMarker) != "" {
+		var err error
+		if started, err = becomeSecond(); err != nil { // before anything is read
+			fmt.Fprintf(stderr, "ygg: %v\n", err)
+			return ExitFailed
+		}
+		started.stdout, started.stderr = &switched{w: stdout}, &switched{w: stderr}
+	}
+	if started != nil {
+		ctx = started.contexts(ctx)
+	}
 	c := newCommand(ctx, stdin, stdout, stderr)
+	c.argv = args
+	if started != nil {
+		c.second, c.waits, c.asked = started, defaultWaits(), beforeAnswerActs
+		c.out, c.err = shell.NewScreen(started.stdout), shell.NewScreen(started.stderr)
+	}
 	defer c.flush()
 	defer c.closeCredentials() // a signal ends ctx and the command returns: no credential's command outlives ygg
 	if Unsetenv != nil {
@@ -123,7 +141,9 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		shell.Tell(c.err, "ygg: unknown command %q\n%s", args[0], shell.Own(usage))
 		return ExitRefused
 	}
-	return f(args[1:])
+	code := f(args[1:])
+	c.sendCode(code)
+	return code
 }
 
 // newCommand is a command that writes to stdout and stderr through a shell.Screen: a terminal acts on nothing that it prints.
@@ -161,6 +181,16 @@ type command struct {
 	hooks                      run.Hooks // tests only: parts of a run that is started, resumed, approved or rejected
 
 	layers layers.Options // tests only: the source and the day of ygg layers; the zero value is git and now
+
+	waits    *waits                     // how this command stays at the stop that it leaves (stay); nil starts no waiting process
+	left     *leftStop                  // the stop that the command left the run at
+	tookOver bool                       // the command took the run from a waiting process, whose place it takes
+	build    string                     // tests only: in place of thisBuild
+	settled  map[string]*schema.Factory // the configs that a posted answer was asked about, by path
+	asked    func()                     // tests only: called by the waiting process once it asked its holder about a config
+
+	argv   []string // the arguments of ygg, which a second process is started with
+	second *second  // what this command has in the second process, nil in any other
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -236,6 +266,9 @@ func (c *command) parse(name string, args []string, want int, define func(*flag.
 	f.set = map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
 	f.command = commandLine(name, pos...)
+	if c.second != nil {
+		absolutePaths(f)
+	}
 	return f, pos, true
 }
 
@@ -338,6 +371,14 @@ func (c *command) runStart(args []string) int {
 			return c.refuse(fmt.Errorf("%w; %s", err, asItIs))
 		}
 		defer done()
+	}
+	if c.second != nil {
+		absolutePaths(f) // the config and the project that were found
+	}
+	if waitsFor(f) {
+		if code, done := c.toSecond(false); done {
+			return code
+		}
 	}
 	ws, err := c.runWorkspace(f) // before Start, which makes the run's folder
 	if err != nil {
@@ -515,6 +556,12 @@ func (c *command) resume(args []string) int {
 	if code, ok := c.resumeDelivery(f.place, pos[0]); ok {
 		return code
 	}
+	if code, done := c.handOn(f, pos[0]); done {
+		return code
+	}
+	if err := c.takeOver(f, pos[0], false, c.standsStill(f, pos[0])); err != nil {
+		return c.refuse(err)
+	}
 	done, err := c.checkThenSendPending(f, pos[0], false)
 	if err != nil {
 		return c.refuse(err)
@@ -544,7 +591,6 @@ func (c *command) resume(args []string) int {
 // shorthand, --note (a file with one decision, under the next free id note-<gate>, note-<gate>-2, …) or --reason (a file with only the reason). The file is
 // read and checked before the run is opened, so a refused one changes nothing.
 func (c *command) decide(name string, args []string) int {
-	shorthand := map[string]string{"approve": "note", "reject": "reason"}[name]
 	f, pos, ok := c.parse("run "+name, args, 2, func(fs *flag.FlagSet, f *flags) {
 		continuedConfigFlag(fs, f)
 		fs.StringVar(&f.seen, "seen", "", "the `code` of the stop that this answers, as the command that ygg printed for the stop has it; needed")
@@ -580,9 +626,8 @@ func (c *command) decide(name string, args []string) int {
 	if !ok {
 		return ExitRefused
 	}
-	partFlags := f.set["live"] || f.set["merged"] || f.set["part"]
-	if partFlags && pos[1] != string(gungnir.GatePartDone) {
-		return c.refuse(fmt.Errorf("--live, --merged and --part answer the approval point %s, and no other", gungnir.GatePartDone))
+	if err := atItsGate(f, pos[1]); err != nil {
+		return c.refuse(err)
 	}
 	if err := c.findRun(f, pos[0]); err != nil {
 		return c.refuse(err)
@@ -591,42 +636,94 @@ func (c *command) decide(name string, args []string) int {
 	if err := c.checkSeen(f, pos[0], pos[1]); err != nil {
 		return c.refuse(err)
 	}
-	done, err := c.checkThenSendPending(f, pos[0], false)
+	var text []byte // of the file of --decisions
+	q, err := checkedAnswer(f, name, pos[1], func() (d schema.Decisions, err error) {
+		text, d, err = engine.ReadDecisionsText(f.decisions)
+		return d, err
+	})
+	if err != nil {
+		return c.refuse(err)
+	}
+	if c.second != nil && c.second.takeOver {
+		if err := c.takeOver(f, pos[0], false, func() error { return c.checkSeen(f, pos[0], q.gate) }); err != nil {
+			return c.refuse(err)
+		}
+	} else {
+		if code, sent := c.toWaiting(f, pos[0], q, text); sent {
+			return code
+		}
+		if waitsFor(f) {
+			if code, done := c.toSecond(false); done {
+				return code
+			}
+		}
+	}
+	return c.act(f, pos[0], q)
+}
+
+// answering is an answer as it was given, read and checked before the run is opened.
+type answering struct {
+	name, gate string
+	overrule   []string
+	d          schema.Decisions
+}
+
+// atItsGate refuses the flags of part-done at another approval point.
+func atItsGate(f *flags, gate string) error {
+	if (f.set["live"] || f.set["merged"] || f.set["part"]) && gate != string(gungnir.GatePartDone) {
+		return fmt.Errorf("--live, --merged and --part answer the approval point %s, and no other", gungnir.GatePartDone)
+	}
+	return nil
+}
+
+// checkedAnswer is the answer that the flags f of ygg run approve or reject give at gate, checked. file reads the decisions
+// file of --decisions.
+func checkedAnswer(f *flags, name, gate string, file func() (schema.Decisions, error)) (answering, error) {
+	q := answering{name: name, gate: gate}
+	shorthand := map[string]string{"approve": "note", "reject": "reason"}[name]
+	// A person overrules a finding with a reason of their own (spec §4.6): checked before the run is opened.
+	if f.set["overrule"] {
+		switch {
+		case name != "reject":
+			return q, errors.New("--overrule goes with a rejection, not with an approval")
+		case f.set["decisions"]:
+			return q, errors.New("--overrule goes with --reason, not with --decisions: the one line of --reason is the proof of each finding it overrules")
+		case !f.set["reason"] || strings.TrimSpace(f.reason) == "":
+			return q, errors.New("--overrule needs --reason: the reason is the proof of each finding it overrules")
+		}
+		for _, id := range strings.Split(f.overrule, ",") {
+			if id = strings.TrimSpace(id); id == "" {
+				return q, errors.New("--overrule takes finding ids with commas between them, and one of these is empty")
+			}
+			q.overrule = append(q.overrule, id)
+		}
+	}
+	var err error
+	switch line := f.note + f.reason; {
+	case f.set["decisions"] && f.set[shorthand]:
+		err = fmt.Errorf("give --decisions or --%s, not both: --%s is shorthand for a decisions file", shorthand, shorthand)
+	case f.set["decisions"]:
+		q.d, err = file()
+	case !singleLine(line):
+		err = fmt.Errorf("--%s is one line of text, and this one has a control character or a line or paragraph separator; "+
+			"a decisions file (--decisions) holds text of more lines", shorthand)
+	case name == "reject":
+		q.d = engine.Reason(f.reason)
+	}
+	return q, err
+}
+
+// act gives the answer q to run id and goes on with the run.
+func (c *command) act(f *flags, id string, q answering) int {
+	name, overrule, d := q.name, q.overrule, q.d
+	shorthand := map[string]string{"approve": "note", "reject": "reason"}[name]
+	partFlags := f.set["live"] || f.set["merged"] || f.set["part"]
+	pos := []string{id, q.gate}
+	done, err := c.checkThenSendPending(f, id, false)
 	if err != nil {
 		return c.refuse(err)
 	}
 	defer done()
-	// A person overrules a finding with a reason of their own (spec §4.6): checked before the run is opened.
-	var overrule []string
-	if f.set["overrule"] {
-		switch {
-		case f.set["decisions"]:
-			return c.refuse(errors.New("--overrule goes with --reason, not with --decisions: the one line of --reason is the proof of each finding it overrules"))
-		case !f.set["reason"] || strings.TrimSpace(f.reason) == "":
-			return c.refuse(errors.New("--overrule needs --reason: the reason is the proof of each finding it overrules"))
-		}
-		for _, id := range strings.Split(f.overrule, ",") {
-			if id = strings.TrimSpace(id); id == "" {
-				return c.refuse(errors.New("--overrule takes finding ids with commas between them, and one of these is empty"))
-			}
-			overrule = append(overrule, id)
-		}
-	}
-	var d schema.Decisions
-	switch text := f.note + f.reason; {
-	case f.set["decisions"] && f.set[shorthand]:
-		return c.refuse(fmt.Errorf("give --decisions or --%s, not both: --%s is shorthand for a decisions file", shorthand, shorthand))
-	case f.set["decisions"]:
-		var err error
-		if d, err = engine.ReadDecisions(f.decisions); err != nil {
-			return c.refuse(err)
-		}
-	case !singleLine(text):
-		return c.refuse(fmt.Errorf("--%s is one line of text, and this one has a control character or a line or paragraph separator; "+
-			"a decisions file (--decisions) holds text of more lines", shorthand))
-	case name == "reject":
-		d = engine.Reason(f.reason)
-	}
 	r, code := c.open(f, pos[0])
 	if r == nil {
 		return code
@@ -731,6 +828,18 @@ func (c *command) retry(args []string) int {
 	if held {
 		return c.refuse(fmt.Errorf("run %s is running: ygg run retry takes up a task of a run that is not running. Wait for it to end, or stop it, and then retry", id))
 	}
+	if held, _ := waiter.Held(dir); held {
+		s.CommandProject = f.named()
+		if _, err := engine.Retriable(s, task); err != nil { // before the process that waits is asked for anything
+			return c.refuse(err)
+		}
+	}
+	if code, done := c.handOn(f, id); done {
+		return code
+	}
+	if err := c.takeOver(f, id, true, c.standsStill(f, id)); err != nil {
+		return c.refuse(err)
+	}
 	var done func()
 	if known { // the send writes run.json; when it cannot tell, the kept update waits for a later command
 		done, err = c.checkThenSendPending(f, id, true)
@@ -808,6 +917,10 @@ func (c *command) sayWarnings(warnings []string) {
 // advance walks the run and reports where it stopped. A run that is done, failed or paused gets its end line in the
 // run index; one that stops at a gate does not.
 func (c *command) advance(r *run.Run) int {
+	// The run is open, so its sources were asked: a second process leaves the terminal before the work.
+	if err := c.leaveTerminal(r.Dir); err != nil {
+		return c.refuse(err)
+	}
 	out, err := engine.Advance(c.ctx, r)
 	if err != nil {
 		c.sayWarnings(out.Warn)
@@ -843,6 +956,7 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 		}
 		return c.reportDone(r.State, place, d, err)
 	case run.StatusStopped:
+		c.leave(r)
 		if r.State.PendingGate == gungnir.GatePartDone {
 			c.reportWait(r, out)
 			return ExitStopped

@@ -1566,6 +1566,100 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source`, with a warning when that variable is not set. A tracker's
   line is `credentials.trackers.<project>`. It prints the program alone, never an argument or a value.
 
+## A run that waits
+
+How an answer reaches a process that stays at a run's stop (change a-run-that-waits, part B). `internal/waiter` holds the
+loop and the mailbox, `internal/cli/waiting.go` what a command does with them, and `internal/cli/detach.go` how the
+process comes to stay. No command begins such a wait yet: no flag and no terminal asks for one, so no user can reach
+what follows.
+
+- **Two processes.** A command that is to stay for its run starts `ygg` again: the first process follows the second one,
+  which runs the command. The first marks itself as not dumpable, with a soft core limit of 0, before it makes a pipe;
+  the second does so before it says anything. Where a process cannot be marked, no run is waited for, and `ygg` says so.
+  A command that takes a run over does the same.
+- **A socket and two pipes** are the second process's files 3, 4 and 5, which no program that it starts gets, and it
+  keeps no other file that the caller had open, but one that an argument names under `/dev/fd` or `/proc/self/fd`, as a
+  shell's `<(command)` does. It closes such a file when it leaves the terminal, so it holds neither the file nor a lock
+  on it through a wait. It moves the two pipes to numbers from 100 up, so that an argument that names a file which the
+  caller did not open names none of them. Over the socket the values of the environment go to the second process,
+  which was started with a marker variable and `TZ` alone, so no value is in an argument, a file or a first environment.
+  Another program of the user could open a pipe through `/proc` before the second process is marked, not a socket, and
+  the second process takes the socket only when the process that started it made it (on Linux; elsewhere no run waits).
+  It closes the socket before any credential's command runs. On the first pipe it says where it is: marked, gone from the
+  terminal with the names of its two files, and its exit code. On the second the first process says what it has done and
+  what to stop. A second process whose first one ends before it gave the values ends with an error, and so does `ygg`
+  started with the marker and not by `ygg`.
+- **Leaving the terminal.** The credentials' commands run in the second process while it has the caller's standard
+  streams and terminal. Once the run is open it makes `answer-<id>.out` and `.err` in the run's folder, seals its holder,
+  starts a session of its own, puts the null device in the place of the three streams and moves to `/`, so the paths of
+  the command are made absolute before. The graph reference stays as it was given, and a relative `YGG_HOME` or
+  `XDG_STATE_HOME` too, so each is taken as in one process. A closed terminal does not reach it, and the programs that it
+  starts hear a hangup as before. What one of the two files cannot take, on a full disk, goes to the first process over
+  the pipe.
+- **Following.** The first process copies the two files until the second one gives the exit code, which it does after
+  the run is closed, once the wait began or with why it did not. The second one removes nothing before the first has the files open. So a caller
+  reads to the end and finds no lock held. Killing or hanging up the first process leaves the second one at work.
+- **Signals.** `SIGINT` and `SIGTERM` to the first process or to a sender stop a run that works, as they stop any
+  command: the run is interrupted, and a resume starts its node again. They end no wait. The first process says it on the
+  pipe, so also when the second one already left the terminal's group. A sender whose answer is being worked on writes
+  `stop-<id>.json`, which the waiting process takes by the rules of the answer, and follows on to the result. A second
+  `SIGINT` or `SIGTERM` lets either of them go when the process does not react, and says that it may still be at work.
+  A first process that was told to stop before it listened starts no second one. `SIGHUP` ends the first process or the
+  sender alone. `SIGINT` or `SIGTERM` to the waiting process itself ends the work in hand and the wait, and with it the
+  credentials that the process holds. After an answer that a sender stopped, the process goes on waiting only when the
+  answer left the run at its stop.
+- **A killed waiting process.** Its sender says that the answer was not taken when it had not taken it, and else that it
+  may have been taken. It never sends again.
+- **A lock that is released** by a process that is not dumpable loses its holder's entry. No other program can look at
+  the open files of such a process, so a reader of a long list of locks could not tell whether it still holds the lock.
+
+- **One waiting process for a run.** It holds `waiter.lock` in the run's folder, and writes until when it waits into
+  `waiter.json`, which counts only while the lock is held. The time is over by the wall clock,
+  which counts the time a machine slept, or by the clock that is never set, whichever says it first. It begins anew at
+  each stop that its own work reaches. A time of 0 begins no wait.
+- **An answer** is `answer.json`, mode 0600: the verb, the gate, the code, the texts and flags, the sender's build. It
+  holds no credential. The sender posts it under `mailbox.lock`, and a second one is refused while one is pending. The
+  waiting process takes only a regular file of its user that no other can write, at most 512 KiB, through no link,
+  under the same lock; it makes the two files for what the answer prints, and only then removes it. It holds `work.lock`
+  until it wrote the result. What else stands at `answer.json` is named to the sender and stays. `waiter.json` and a
+  result are read by the same rules.
+- **The sender** copies what the answer prints (`answer-<id>.out` and `.err`) and reads `result-<id>.json`: an exit
+  code, or that it has to take the run over. When no result can come it says that the answer was not taken, and
+  withdraws it, or that it may have been taken. A sender that is cancelled withdraws a pending answer, and hears the
+  result of one that has ended; what it does with one that is being worked on is under **Signals**. It never sends again by itself, and makes no file in the run's folder but its answer:
+  it takes `mailbox.lock` only when the file is there (`lock.TakeThere`).
+- **It ends** at the time, when the stop or the run is gone (`run.json`), when `waiter.lock` is gone, so that nothing could reach the process, or
+  when a takeover asks. A takeover holds
+  `mailbox.lock` from its check of the run until the process is gone, and asks with `end.json`, which the process sees
+  without that lock. It is refused while an answer is worked on. A pending answer stays untaken. A wait takes
+  `mailbox.lock` before `waiter.lock`, so that the two never wait for each other. With no stop and no answer pending it
+  ends without the mailbox, since taking a lock makes its file again in a folder that `ygg run rm` removes.
+- **What cannot be written**, as on a full disk, ends no wait: an answer whose files can't be made stays pending, and a
+  sender whose result can't be written is told that the answer may have been taken.
+- **The mailbox is no proof** of who answers: any program of the user can write it.
+- **Credentials.** `Holder.Seal` and `Holder.Settle` leave no credential's command running or able to start, and
+  `Holder.CanGive` says whether a config can be served without one.
+- **Staying.** A command stays after it left the run at a stop: it returned, so the run is closed and no lock of the run
+  or the project is held. It seals its holder, and keeps of the run only its id, its place, the roles its graph uses,
+  whose tracker's token it needs and the time. It waits `wait` of the config that the run used last, 12 hours when the
+  config says nothing.
+- **Each answer** runs as a command of its own with the same holder and no config learned, so every config is read anew.
+  It reads the config that the answer goes on with once, asks `CanGive` about those bytes, and every later read gets
+  them or is refused. The answer keeps that parsed config and the key of the project's tracker entry, both taken once, and
+  uses them for the tracker to the end: the file may be edited, and the project's `origin` changed, while the run works.
+  Without a wait the tracker's config is read afresh. A posted path that is not whole is refused. When the holder cannot
+  give what the config needs, or the sender is another build (the SHA-256 of
+  `/proc/self/exe`; a file that cannot be read counts as another), it gives the run back. A refused answer changes the
+  run no more than a refused command does, and the process goes on waiting.
+- **Taking a run over** is one path, for a sender that the run was given back to, for `resume` and for `retry`: get the
+  run's credentials with no lock held, take the mailbox, check that the run stands where it did, end the process. A
+  command that cannot get them says so, and the process goes on waiting. It waits a few seconds for an answer that is
+  being worked on, before any credential's command runs, and is then refused. A `retry` of a task that the run cannot
+  take up again is refused before that. A takeover whose process does not end says so once; one that is stopped then says
+  that the process may have ended. A sender whose answer is still pending after a few seconds says, once, why
+  that can be, and that Ctrl-C takes it back. The command that took over answers for the
+  wait from then on, and stays also when it then refuses what it was asked for.
+
 ## Gateway
 
 The package `internal/gateway` runs the gateway of a run (change credential-gateway-claude-code): the container of

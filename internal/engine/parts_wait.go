@@ -759,12 +759,12 @@ func firstLook(ctx context.Context, r *run.Run, at int) (bool, error) {
 	return len(looked) > 0, nil
 }
 
-// stepped is called after each node and after each write between two parts, where a kill can come. It is nil outside tests.
-var stepped func(step string)
+// Stepped is called after each node and after each write between two parts, where a kill can come. It is nil outside tests, also those of another package.
+var Stepped func(step string)
 
 func reached(step string) {
-	if stepped != nil {
-		stepped(step)
+	if Stepped != nil {
+		Stepped(step)
 	}
 }
 

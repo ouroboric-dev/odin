@@ -204,6 +204,10 @@ func (h *Holder) Seal() {
 	h.sealed = true
 }
 
+// Settle returns when no command runs. A sealed holder starts none, so after Seal and Settle none runs again: a
+// process that is about to leave its terminal calls both.
+func (h *Holder) Settle() { h.running.Wait() }
+
 // CanGive says whether the holder can take f and give everything that its roles and the tracker entries need with no
 // command run. It says no when Add would refuse f with ErrAddedLate, so that a caller has this one question to ask.
 // A role's source is the one of the config the holder was made from, and a tracker entry is wholly an entry of that

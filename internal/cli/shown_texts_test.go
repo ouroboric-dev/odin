@@ -170,11 +170,12 @@ var ownTexts = map[string]bool{
 }
 
 // rawPlaces are the functions that write past the Screen: the protocol of the bridge and the program that gives a credential.
-var rawPlaces = map[string]bool{"newHolder": true, "bridge": true}
+var rawPlaces = map[string]bool{"newHolder": true, "bridge": true, "followSecond": true} // followSecond gives them to ygg itself
 
 // writers are the functions that take one of the two outputs. Those of this package print to it as w, which the test reads.
 var writers = map[string]bool{
-	"fs.SetOutput": true, "runShown": true, "c.sub": true, "printNews": true, "resendComment": true,
+	"fs.SetOutput": true, "runShown": true, "c.sub": true, "waiter.Send": true, "followWords": true, // they write what another process printed, as it is
+	"printNews": true, "resendComment": true,
 	"tracker.started": true, "tracker.once": true, "t.once": true, "t.tell": true, "u.tracker.send": true,
 	"tracker.WriteAllNames": true, "tracker.WriteBoardNames": true,
 	"cmp.WriteText": true, "runs[0].WriteText": true, "runs[0].WriteTextWithCap": true, "metrics.WriteRepairPath": true,

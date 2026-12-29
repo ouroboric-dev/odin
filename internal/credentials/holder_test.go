@@ -1048,3 +1048,34 @@ func TestCanGiveOfNoConfig(t *testing.T) {
 		}
 	}
 }
+
+// A process that leaves its terminal waits for the command that still runs: after Seal and Settle none does.
+func TestSettleWaitsForACommandThatRuns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	f := claudeBy(script(t, `: > "$1"; while [ ! -e "$2" ]; do sleep 0.01; done; echo made-up-claude`, started, release))
+	h := New(f, environ(), nil, true)
+	defer h.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	asked := make(chan struct{})
+	go func() { defer close(asked); _, _ = h.Get(ctx, schema.CredentialClaude) }()
+	waitFor(t, started)
+	cancel() // the caller stops waiting, and the command runs on
+	<-asked
+	h.Seal()
+	settled := make(chan struct{})
+	go func() { defer close(settled); h.Settle() }()
+	select {
+	case <-settled:
+		t.Fatal("Settle() returned while the command runs")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	<-settled
+	if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-claude" {
+		t.Errorf("Get() = %q, %v", got, err)
+	}
+}
