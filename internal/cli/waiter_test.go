@@ -666,7 +666,8 @@ func TestTheNextStopWaitsAsTheNewConfigSays(t *testing.T) {
 	})
 }
 
-// The run went on while the command got its credentials: the process goes on waiting.
+// The run went on while the command got its credentials: it is refused, and nothing is taken over. (The process that waits
+// sees another stop too, and ends by itself.)
 func TestATakeoverChecksTheStopAgain(t *testing.T) {
 	t.Parallel()
 	for _, verb := range []string{"approve", "resume"} {
@@ -681,7 +682,6 @@ func TestATakeoverChecksTheStopAgain(t *testing.T) {
 		if code, out := send(args...); code != ExitRefused || !strings.Contains(out, "goes on waiting") {
 			t.Errorf("%s: exit %d: %s", verb, code, out)
 		}
-		w.stillWaits(t)
 	}
 }
 
@@ -888,5 +888,88 @@ func TestTheTrackerEntryAskedAboutIsTheOneUsed(t *testing.T) {
 	_, ran := os.Stat(mark)
 	if err != nil || !reply.GiveBack || ran == nil {
 		t.Errorf("%+v %v, the new adapter ran: %v\n%s", reply, err, ran == nil, &out)
+	}
+}
+
+// A takeover whose process does not end says so once, and one that is stopped then does not say that the process goes on.
+func TestWhatATakeoverSaysOfAProcessThatDoesNotEnd(t *testing.T) {
+	t.Parallel()
+	w := startWaiting(t, "")
+	w.first.stop()
+	w.first.ended(t)
+	release, err := lock.Take(filepath.Join(w.runDir, "waiter.lock")) // a process that waits and looks at nothing
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	c := stayFor(t, "", "resume", w.id, "--project", w.dir)
+	const word = "has not ended yet"
+	until(t, "the word", c.out, func() bool { return strings.Contains(c.out.String(), word) })
+	c.stop()
+	if code := c.ended(t); code != ExitRefused {
+		t.Errorf("exit %d", code)
+	}
+	if out := c.out.String(); strings.Count(out, word) != 1 || !strings.Contains(out, "may have ended") || strings.Contains(out, "goes on waiting") {
+		t.Errorf("it said:\n%s", out)
+	}
+}
+
+// The key that an answer asked about is used to the end, for a run in place and for one in a copy: the token's variable is set,
+// so another entry's adapter would run and get it.
+//
+// serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder
+func TestAnotherAdapterNeverGetsTheToken(t *testing.T) {
+	for _, inCopy := range []bool{false, true} {
+		var dir, folder, config, id string
+		if inCopy {
+			_, dir, folder, config, _, id = itemInItsCopy(t, updateAns)
+		} else {
+			w := startWaiting(t, "")
+			w.first.stop()
+			w.first.ended(t)
+			dir, folder, config, id = w.dir, w.dir, w.config, w.id
+			put(t, config, strings.Replace(read(t, config), "token: { command: ["+w.source.path+"] }", "token_env: MY_TOKEN", 1))
+			setUpdate(t, adirOf(t, config), updateAns)
+		}
+		runDir := run.Dir(folder, id)
+		_ = os.Remove(filepath.Join(runDir, pendingFile))
+		env := func() []string { return []string{"PATH=" + os.Getenv("PATH"), "MY_TOKEN=" + madeUpToken} }
+		ctx, cancel := context.WithCancel(context.Background())
+		said := &buffer{}
+		c := &command{ctx: ctx, in: strings.NewReader(""), out: said, err: said, waits: &waits{poll: 5 * time.Millisecond, notice: time.Second}, environ: env}
+		c.asked = func() {
+			g := exec.Command("git", "config", "remote.origin.url", "https://host.example/new.git")
+			g.Dir = dir
+			if out, err := g.CombinedOutput(); err != nil {
+				t.Errorf("%v: %s", err, out)
+			}
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer c.closeCredentials()
+			args := []string{"resume", id}
+			if !inCopy {
+				args = append(args, "--project", dir)
+			}
+			c.runGroup(args)
+		}()
+		until(t, "the wait", said, func() bool { _, ok := waiter.Until(runDir); return ok })
+		mark, adapter := filepath.Join(t.TempDir(), "ran"), filepath.Join(t.TempDir(), "adapter")
+		programtest.Write(t, adapter, "#!/bin/sh\necho ran >>'"+mark+"'\ncat >/dev/null\necho '"+updateAns+"'\n")
+		put(t, config, strings.Replace(read(t, config), "trackers:\n", "trackers:\n  - project: host.example/new\n    kind: command\n    command: "+adapter+
+			"\n    scope: acme/shop\n    url: https://tracker.example\n    token_env: MY_TOKEN\n", 1))
+		s, err := run.LoadStateToRead(runDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out buffer
+		reply, err := waiter.Send(context.Background(), runDir, waiter.Answer{Verb: "approve", Gate: s.WaitsAt(), Seen: s.Stop.Code, Build: thisBuild(), Mode: "key-points"}, &out, &out, 5*time.Millisecond)
+		_, ran := os.Stat(mark)
+		if err != nil || reply.Code != ExitDone || reply.GiveBack || ran == nil {
+			t.Errorf("in a copy %v: %+v %v, the other adapter ran: %v\n%s\n%s", inCopy, reply, err, ran == nil, &out, said)
+		}
+		cancel()
+		<-done
 	}
 }
