@@ -305,7 +305,7 @@ func (c *command) toWaiting(f *flags, id string, q answering, decisions []byte) 
 	held, _ := waiter.Held(dir)
 	switch {
 	case errors.Is(err, waiter.ErrNotTaken) && c.ctx.Err() != nil && held: // Ctrl-C took it back
-		shell.Tell(c.err, "ygg: the answer was taken back; the run still waits\nThis shows the run: %s\n", run.Command(named, "view status", id))
+		shell.Tell(c.err, "ygg: the answer was taken back, and nothing was done with it.\nThis shows the run: %s\n", run.Command(named, "view status", id))
 		return ExitFailed, true
 	case errors.Is(err, waiter.ErrNoWaiter):
 		return 0, false

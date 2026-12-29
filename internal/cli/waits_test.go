@@ -481,7 +481,7 @@ func TestAnAnswerWithNoNewStopSaysNothingOfTheWait(t *testing.T) {
 	}
 }
 
-const takenBack = "ygg: the answer was taken back; the run still waits"
+const takenBack = "ygg: the answer was taken back, and nothing was done with it."
 
 // --wait=false says what --no-wait says.
 func TestWaitFalseIsNoWait(t *testing.T) {
@@ -703,7 +703,7 @@ func TestRunStopOfAProcessThatDoesNotEnd(t *testing.T) {
 		p.pid(t)
 		follower := p.begin(t, p.approve(t)...)
 		heldAt(t, hold)
-		const want = "It is still ending its work, which can take some minutes, and ends by itself after that."
+		const want = "It is still ending its work, which can take some minutes. If it stays so, it may be suspended."
 		if said := ran(t, p); !strings.Contains(said, want) {
 			t.Errorf("want %q in:\n%s", want, said)
 		}

@@ -61,7 +61,7 @@ func (c *command) runStop(args []string) int {
 		if c.ctx.Err() != nil || !time.Now().Before(until) {
 			why := "It does not react: it may be suspended."
 			if waiter.Working(dir) {
-				why = "It is still ending its work, which can take some minutes, and ends by itself after that."
+				why = "It is still ending its work, which can take some minutes. If it stays so, it may be suspended."
 			}
 			shell.Tell(c.err, "ygg: the process that stays for run %s was asked to stop and has not ended yet. %s This shows the run: %s\n", id, why, status)
 			return ExitFailed
