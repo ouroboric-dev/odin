@@ -303,6 +303,11 @@ func TestTheRealRealmsBuildTheSameProductFromPartsAsFromThePack(t *testing.T) {
 		}
 	}
 
+	legacySt, err := run.LoadState(run.Dir(legacyDir, legacyID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	legacy, parts := ledgerOf(t, legacyDir, legacyID), ledgerOf(t, partsDir, partsID)
 	isReviewer := reviewerSessions(r.graph)
 	if l, p := ledgerNames(legacy, isReviewer), ledgerNames(parts, isReviewer); !slices.Equal(l, p) {
@@ -345,7 +350,7 @@ func TestTheRealRealmsBuildTheSameProductFromPartsAsFromThePack(t *testing.T) {
 		if !ok {
 			continue
 		}
-		l, p := withoutRecord(ownValues(partsPrompt(t, name, want), legacyID)), withoutRecord(ownValues(got, partsID))
+		l, p := withoutRecord(ownValues(partsPrompt(t, name, want), legacySt)), withoutRecord(ownValues(got, st))
 		if l.record != nil || p.record != nil {
 			sameRecordInput(t, name, l.record, p.record, pairs, conformance)
 		}
@@ -564,10 +569,17 @@ func linesByName(ledger []map[string]any) map[string][]string {
 // commitID is a commit as a prompt names it, whole or by its first 12 digits.
 var commitID = regexp.MustCompile(`\b(?:[0-9a-f]{40}|[0-9a-f]{12})\b`)
 
-// ownValues replaces in a prompt what is the run's own and not its graph's: the run's id, and each commit of the
-// project, which git names by its time and author, by its rank among the prompt's commits.
-func ownValues(prompt, id string) string {
-	prompt = strings.ReplaceAll(prompt, id, "<run>")
+// ownValues replaces in a prompt what is the run's own and not its graph's: the run's id, the days that the run worked
+// on, from the one it was created on to the last, in UTC, and each commit of the project, which git names by its time
+// and author, by its rank among the prompt's commits.
+func ownValues(prompt string, st *run.State) string {
+	prompt = strings.ReplaceAll(prompt, st.ID, "<run>")
+	for day := st.Created.UTC(); ; day = day.AddDate(0, 0, 1) {
+		prompt = strings.ReplaceAll(prompt, day.Format(time.DateOnly), "<day>")
+		if day.Format(time.DateOnly) >= st.Updated.UTC().Format(time.DateOnly) {
+			break
+		}
+	}
 	rank := map[string]string{}
 	return commitID.ReplaceAllStringFunc(prompt, func(c string) string {
 		if rank[c] == "" {
@@ -575,6 +587,49 @@ func ownValues(prompt, id string) string {
 		}
 		return rank[c]
 	})
+}
+
+// Two runs of one graph give one prompt, whatever the days they ran on: a run's days are its own, as its id is. A date
+// of another day stays, so that a wrong one is seen.
+func TestOwnValuesSetsTheRunsDaysAside(t *testing.T) {
+	t.Parallel()
+	made := func(id, created, updated string) *run.State {
+		at := func(s string) time.Time {
+			v, err := time.Parse(time.RFC3339, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+		return &run.State{ID: id, Created: at(created), Updated: at(updated)}
+	}
+	prompt := func(today, folder, other string) string {
+		return "## Input: date\n\n" + today + "\n\nSee docs/2-engineering/ui/" + folder + "-gallery, and the note of " + other + ".\n"
+	}
+	before := made("r1", "2026-12-28T23:50:00Z", "2026-12-28T23:55:00Z")
+	after := made("r2", "2026-12-29T00:01:00Z", "2026-12-29T00:06:00Z")
+	// This one began before midnight and ended after it; its times are of another zone, and its days are those of UTC.
+	over := made("r3", "2026-12-29T00:59:00+01:00", "2026-12-29T00:01:00Z")
+
+	want := ownValues(prompt("2026-12-28", "2026-12-28", "2026-10-24"), before)
+	for _, c := range []struct {
+		name, got string
+	}{
+		{"a run of the next day", ownValues(prompt("2026-12-29", "2026-12-29", "2026-10-24"), after)},
+		{"a run over midnight", ownValues(prompt("2026-12-29", "2026-12-28", "2026-10-24"), over)},
+	} {
+		if c.got != want {
+			t.Errorf("%s: %s", c.name, firstDiff(want, c.got))
+		}
+	}
+	for _, wrong := range []string{
+		ownValues(prompt("2026-12-28", "2026-12-29", "2026-10-24"), before), // the next day, which this run never saw
+		ownValues(prompt("2026-12-29", "2026-12-29", "2026-10-23"), after),  // another date than the note's
+	} {
+		if wrong == want {
+			t.Errorf("a wrong date is not seen:\n%s", wrong)
+		}
+	}
 }
 
 // firstDiff shows where two texts first differ.

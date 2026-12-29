@@ -51,7 +51,14 @@ func reopen(t *testing.T, r *run.Run) *run.Run {
 
 func today(t *testing.T, r *run.Run) gungnir.Usage {
 	t.Helper()
-	u, err := r.Setup.Journal.Day(time.Now())
+	// A run that went over midnight spent on two days.
+	j := r.Setup.Journal
+	u, err := j.Day(r.State.Created)
+	if err == nil && j.File(time.Now()) != j.File(r.State.Created) {
+		var next gungnir.Usage
+		next, err = j.Day(time.Now())
+		u = u.Add(next)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +208,10 @@ func TestAJournalThatCannotBeReadStopsTheRun(t *testing.T) {
 	t.Parallel()
 	journal := filepath.Join(t.TempDir(), "spend")
 	os.MkdirAll(journal, 0o700)
-	os.WriteFile((&budget.Journal{Dir: journal}).File(time.Now()), []byte("not json\nnot json\n"), 0o600)
+	// Tomorrow's too, since midnight may come before the run reads the day's.
+	for _, day := range []time.Time{time.Now(), time.Now().AddDate(0, 0, 1)} {
+		os.WriteFile((&budget.Journal{Dir: journal}).File(day), []byte("not json\nnot json\n"), 0o600)
+	}
 	r := startWith(t, setup{nodes: twoNodes, script: spendScript, journal: journal})
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateBudgetCap || r.State.Attempts["a"] != 0 {
