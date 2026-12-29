@@ -33,8 +33,10 @@ import (
 )
 
 const (
-	lockFile    = "waiter.lock"
-	stateFile   = "waiter.json"
+	lockFile  = "waiter.lock"
+	stateFile = "waiter.json"
+	// A sender takes mailbox.lock before it marks itself as not dumpable, when it takes a run over. That is allowed
+	// while no process asks who holds mailbox.lock; one that starts to must first move the mark up (lock.releaser).
 	mailboxLock = "mailbox.lock"
 	workLock    = "work.lock"
 	answerFile  = "answer.json"
@@ -631,6 +633,31 @@ func gone(dir, id, result string) (reply Reply, done bool, err error) {
 	}
 	return Reply{}, true, ErrMaybeTaken
 }
+
+// Tail copies what is added to a file, which it holds open: what was written is read also when the file was removed.
+type Tail struct {
+	f  *os.File
+	to io.Writer
+}
+
+// OpenTail is the Tail of the file at path, which copies to to. It follows no link and waits for no pipe.
+func OpenTail(path string, to io.Writer) (*Tail, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // in the run's folder
+	if err != nil {
+		return nil, err
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, errors.Join(err, fmt.Errorf("%s is no file", path))
+	}
+	return &Tail{f, to}, nil
+}
+
+// Copy copies what was added since the last Copy.
+func (t *Tail) Copy() { _, _ = io.Copy(t.to, t.f) }
+
+// Close closes the file.
+func (t *Tail) Close() error { return t.f.Close() }
 
 // tail copies what is added to a file.
 type tail struct {
