@@ -6,13 +6,15 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/ouroboric-dev/odin/internal/nodetest"
 )
 
 // The fourth slice of the new run view: the Motion switch, the turn of each run's ring, and the dot of the favicon.
 // The rules are in runs.js and motion.js (cases run by node); these tests hold what the files and the page must say.
 
 func TestRunPageRulesOfTheMotionSwitch(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	out, err := exec.Command(node, "testdata/runpage/motion.test.js", "runpage/motion.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)

@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+
+	"github.com/ouroboric-dev/odin/internal/nodetest"
 )
 
 type memory struct {
@@ -397,10 +399,7 @@ func TestTheExportedPage(t *testing.T) {
 // The script of the exported page writes the decisions file itself; it must write what Decisions writes. It runs where
 // node is installed.
 func TestTheExportedPageWritesTheSameDecisions(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not installed")
-	}
+	node := nodetest.Node(t)
 	cases := []Choices{
 		choices(Approve, " Good. ", ScreenChoice{ID: "viewer", Verdict: Approve, Reason: "Keep it plain.\nReally."}, okHome),
 		choices(Approve, "", okHome, okViewer),

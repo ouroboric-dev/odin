@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/odin/internal/nodetest"
 	"github.com/ouroboric-dev/odin/internal/runview"
 )
 
@@ -20,10 +21,7 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(ctx.R.step)));
 // The run page takes each line of a wait apart into what it says and the command at its end. It is held here to the lines that ygg writes.
 func TestTheRunPageHasTheCommandOfEachLine(t *testing.T) {
 	t.Parallel()
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("no node")
-	}
+	node := nodetest.Node(t)
 	dir, id, runDir, _ := waitsBeforeAPart(t, `The page is up. Then run: "nothing".`)
 	commands := 0
 	for _, when := range []string{"before the first look", "after a look that found no merge"} {

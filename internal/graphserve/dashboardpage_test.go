@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ouroboric-dev/odin/internal/nodetest"
 )
 
 // The dashboard's landing page lives in dashboardpage/ (run-dashboard-workspaces spec §3.5): the operator's workspaces,
@@ -153,7 +155,7 @@ func TestLandingPageScriptReadsOnlyTheWorkspaces(t *testing.T) {
 // workspaces.js holds the rules of the list: the link of a row, its words and the bar's. Its cases are in
 // testdata/dashboardpage/workspaces.test.js, run by node.
 func TestLandingPageRulesOfTheList(t *testing.T) {
-	node := nodeOrSkip(t)
+	node := nodetest.Node(t)
 	out, err := exec.Command(node, "testdata/dashboardpage/workspaces.test.js", "dashboardpage/workspaces.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)

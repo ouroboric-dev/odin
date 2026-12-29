@@ -27,6 +27,9 @@ jobs:
       GOWORK: "off"
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
+      # The tests of the pages' scripts need node: with this set, one that finds none fails instead of being skipped.
+      # It names the version that the step "node" installs, so that the cache of test results follows it.
+      ODIN_NODE_REQUIRED: "22.23.3"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -44,6 +47,16 @@ jobs:
           key: go-${{ github.job }}-${{ matrix.shard }}-${{ hashFiles('**/go.mod', '**/go.sum') }}
           restore-keys: |
             go-${{ github.job }}-${{ matrix.shard }}-
+      # The node of the mirror's node image, from nodejs.org, held to its checksum there (SHASUMS256.txt).
+      - name: node
+        env:
+          SHA256: 1084aa36196bba4c3a5e69a1ee388a6e4ff729dad09445fbcd434b28fe3c24af
+        run: |
+          NODE=node-v$ODIN_NODE_REQUIRED-linux-x64
+          curl -fsSL --retry 3 -o /tmp/node.tar.gz "https://nodejs.org/dist/v$ODIN_NODE_REQUIRED/$NODE.tar.gz"
+          echo "$SHA256  /tmp/node.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/node.tar.gz --no-same-owner -C /usr/local/bin --strip-components=2 "$NODE/bin/node"
+          node --version
       - name: test
         # As a non-root user: the sandbox code refuses to run as root.
         env:
@@ -52,7 +65,7 @@ jobs:
           useradd -m ci
           chown -R ci:ci "$GITHUB_WORKSPACE"
           run() { su ci -c "GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly \
-            GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomodcache $1"; }
+            ODIN_NODE_REQUIRED=$ODIN_NODE_REQUIRED GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomodcache $1"; }
           # internal/engine and internal/cli are split in two each: the tests of a package, sorted, go to its shards -1
           # and -2 by turns, so each half stays well under go test's 10-minute limit. A test added later falls in one
           # half by its name.
@@ -69,7 +82,7 @@ jobs:
           esac
           [ -n "$pkgs" ] || { echo "no packages in shard $SHARD"; exit 1; }
           run "go test -race $pkgs"
-  lint:
+  go-lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     container:
@@ -102,9 +115,9 @@ jobs:
         run: go vet ./...
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
-  # The gate: the branch ruleset requires "test", and it passes only when every shard and the lint job passed.
+  # The gate: the branch ruleset requires "test", and it passes only when every shard and the go-lint job passed.
   test:
-    needs: [shards, lint]
+    needs: [shards, go-lint]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -112,5 +125,5 @@ jobs:
       - name: every job passed
         env:
           SHARDS: ${{ needs.shards.result }}
-          LINT: ${{ needs.lint.result }}
+          LINT: ${{ needs.go-lint.result }}
         run: '[ "$SHARDS" = success ] && [ "$LINT" = success ]'

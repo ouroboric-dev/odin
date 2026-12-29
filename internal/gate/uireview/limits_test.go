@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+
+	"github.com/ouroboric-dev/odin/internal/nodetest"
 )
 
 // manyScreens is a design of thirty screens, each approved with a remark of n characters: with long remarks every
@@ -41,10 +43,7 @@ func TestAFileTooLargeToBeReadIsRefused(t *testing.T) {
 
 // The exported page writes the file itself, so it refuses the same. It runs where node is installed.
 func TestTheExportedPageRefusesAFileTooLarge(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not installed")
-	}
+	node := nodetest.Node(t)
 	var cases []Choices
 	for _, n := range []int{2100, 1900} {
 		_, c := manyScreens(n)
