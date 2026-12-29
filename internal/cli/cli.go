@@ -50,11 +50,12 @@ const usage = `usage:
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
   ygg layers     check [--children] [--parent <owner>/<repository>]
   ygg layers     show
-  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone]
-  ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-  ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-  ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-  ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait]
+  ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
+  ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
+  ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
+  ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
+  ygg run        stop    <run-id> [--project <dir>]
   ygg run        review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
   ygg run        grade   <run-id> [--task <id>] [--project <dir>] [--config <factory.yaml>]
   ygg run        score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
@@ -189,6 +190,10 @@ type command struct {
 	settled  map[string]*schema.Factory // the configs that a posted answer was asked about, by path
 	asked    func()                     // tests only: called by the waiting process once it asked its holder about a config
 
+	noWait        bool   // --no-wait: this command leaves no process
+	wait          bool   // --wait
+	readDecisions []byte // the text of the file of --decisions, once read
+
 	argv   []string // the arguments of ygg, which a second process is started with
 	second *second  // what this command has in the second process, nil in any other
 }
@@ -207,6 +212,7 @@ type flags struct {
 	score                                                                                                      int               // score: --score
 	well, wrong                                                                                                string            // score: --well, --wrong
 	set                                                                                                        map[string]bool   // the flags given
+	wait, noWait                                                                                               bool              // run: --wait and --no-wait
 
 	stages                                 []string          // backlog list: every --stage given
 	title, bodyFile, comment, state, stage string            // backlog add and update
@@ -265,6 +271,12 @@ func (c *command) parse(name string, args []string, want int, define func(*flag.
 	}
 	f.set = map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
+	if f.wait && f.noWait {
+		shell.Tell(c.err, "ygg: give --wait or --no-wait, not both\n")
+		return nil, nil, false
+	}
+	f.noWait = f.noWait || f.set["wait"] && !f.wait // --wait=false
+	c.noWait, c.wait = f.noWait, f.wait
 	f.command = commandLine(name, pos...)
 	if c.second != nil {
 		absolutePaths(f)
@@ -310,6 +322,7 @@ func (c *command) runStart(args []string) int {
 		project.Usage, project.DefValue = "the project's own `folder`, which holds umbrella.yaml (default the nearest one at or above the current folder)", ""
 		fs.StringVar(&f.config, "config", "", "the factory config, the one `file` that is tried (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 		fs.StringVar(&f.graph, "graph", "", "the graph: <library>/<graph> of a library in factory.yaml's libraries, else a graph pack: a name found in factory.yaml's graphs.dir, or the directory that holds pack.yaml (./ forces a path)")
+		waitFlags(fs, f)
 		fs.StringVar(&f.realm, "realm", "", "no longer a flag of a run: a leaf's realm is pinned in the project (use --graph)")
 		fs.StringVar(&f.brief, "brief", "", "the brief")
 		fs.StringVar(&f.item, "item", "", "start the run from this ready tracker item: its `key`; the run keeps a copy of the item as item.json")
@@ -375,7 +388,7 @@ func (c *command) runStart(args []string) int {
 	if c.second != nil {
 		absolutePaths(f) // the config and the project that were found
 	}
-	if waitsFor(f) {
+	if c.waitsFor(f, "") {
 		if code, done := c.toSecond(false); done {
 			return code
 		}
@@ -512,6 +525,12 @@ func placeOfRun(r *run.Run) (place runcopy.Place, err error) {
 	return place, err
 }
 
+// waitFlags adds the --wait and --no-wait of a command that can leave a run at a stop.
+func waitFlags(fs *flag.FlagSet, f *flags) {
+	fs.BoolVar(&f.wait, "wait", false, "leave a process that waits at the run's stops and holds its credentials, as a command with a terminal does")
+	fs.BoolVar(&f.noWait, "no-wait", false, "leave no process, also with a terminal; a process that waits ends after this answer")
+}
+
 // continuedConfigFlag adds the --config of a command that goes on with a run.
 func continuedConfigFlag(fs *flag.FlagSet, f *flags) {
 	fs.StringVar(&f.config, "config", "", "the factory config `file` that the run goes on with and records (default the one it recorded, which must be unchanged when it lies in a project)")
@@ -546,7 +565,10 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 func (c *command) sayOfGateway(line string) { shell.Tell(c.err, "%s\n", line) }
 
 func (c *command) resume(args []string) int {
-	f, pos, ok := c.parse("run resume", args, 1, continuedConfigFlag)
+	f, pos, ok := c.parse("run resume", args, 1, func(fs *flag.FlagSet, f *flags) {
+		continuedConfigFlag(fs, f)
+		waitFlags(fs, f)
+	})
 	if !ok {
 		return ExitRefused
 	}
@@ -593,6 +615,7 @@ func (c *command) resume(args []string) int {
 func (c *command) decide(name string, args []string) int {
 	f, pos, ok := c.parse("run "+name, args, 2, func(fs *flag.FlagSet, f *flags) {
 		continuedConfigFlag(fs, f)
+		waitFlags(fs, f)
 		fs.StringVar(&f.seen, "seen", "", "the `code` of the stop that this answers, as the command that ygg printed for the stop has it; needed")
 		if name == "approve" {
 			fs.StringVar(&f.decisions, "decisions", "", "a ygg.decisions/v1 `file`: decisions under ids of your own, and answers to the design's open questions by their ids; not with --note")
@@ -636,9 +659,13 @@ func (c *command) decide(name string, args []string) int {
 	if err := c.checkSeen(f, pos[0], pos[1]); err != nil {
 		return c.refuse(err)
 	}
-	var text []byte // of the file of --decisions
+	text := c.decisions() // of the file of --decisions, which is read once: a shell may have made it of a command
 	q, err := checkedAnswer(f, name, pos[1], func() (d schema.Decisions, err error) {
+		if text != nil {
+			return engine.ParseDecisions(f.decisions, text)
+		}
 		text, d, err = engine.ReadDecisionsText(f.decisions)
+		c.readDecisions = text
 		return d, err
 	})
 	if err != nil {
@@ -652,7 +679,7 @@ func (c *command) decide(name string, args []string) int {
 		if code, sent := c.toWaiting(f, pos[0], q, text); sent {
 			return code
 		}
-		if waitsFor(f) {
+		if c.waitsFor(f, pos[0]) {
 			if code, done := c.toSecond(false); done {
 				return code
 			}
@@ -800,6 +827,7 @@ func (c *command) reject(args []string) int  { return c.decide("reject", args) }
 func (c *command) retry(args []string) int {
 	f, pos, ok := c.parse("run retry", args, 2, func(fs *flag.FlagSet, f *flags) {
 		continuedConfigFlag(fs, f)
+		waitFlags(fs, f)
 		fs.StringVar(&f.reason, "reason", "", "one line of `text` for the task's implementer and reviewers: why the task is taken up again, and what to do this time")
 	})
 	if !ok {
@@ -1084,6 +1112,13 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 	}
 	shell.Tell(c.out, "run:      %s\nname:     %s\nstatus:   %s\nmode:     %s\ngraph:    %s %s\nposition: %d\n",
 		s.ID, shownName(s), status, s.Mode, s.Graph, s.GraphVersion, s.Position)
+	if held, known := waiter.Held(dir); held && known && s.Status == run.StatusStopped {
+		until := "; until when is not known"
+		if at, ok := waiter.Until(dir); ok {
+			until = " until " + at.Local().Format(time.RFC3339)
+		}
+		shell.Tell(c.out, "waits:    ygg waits for the answer%s. To end the wait: %s\n", until, run.Command(named, "run stop", s.ID))
+	}
 	if !c.noFolders {
 		shell.Tell(c.out, "project:  %s\nfolder:   %s\n", shown(place.Project), shown(dir))
 	}

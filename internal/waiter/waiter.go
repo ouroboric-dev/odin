@@ -9,6 +9,7 @@
 //	work.lock     held from the taking of an answer to its result
 //	answer.json   the answer that is pending
 //	stop-ID.json  the sender of the answer ID asks to stop the work on it
+//	halt.json         ygg run stop asks the process to end its work and its wait
 //	answer-ID.out, answer-ID.err, result-ID.json   what the answer ID printed, and how it ended
 //	end.json      asks the waiting process to end; it sees it without the mailbox lock
 //
@@ -27,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"syscall"
 	"time"
 
@@ -40,6 +42,7 @@ const (
 	// while no process asks who holds mailbox.lock; one that starts to must first move the mark up (lock.releaser).
 	mailboxLock = "mailbox.lock"
 	workLock    = "work.lock"
+	haltFile    = "halt.json"
 	answerFile  = "answer.json"
 	endFile     = "end.json"
 	runFile     = "run.json" // the run's own: without it the run is gone, and nothing is made in its folder
@@ -95,6 +98,7 @@ type Answer struct {
 type Outcome struct {
 	Code     int  `json:"code"`
 	GiveBack bool `json:"give_back,omitempty"`
+	End      bool `json:"end,omitempty"` // the process waits no more after this answer
 }
 
 // Reply is what Send got back.
@@ -116,6 +120,7 @@ type Waiter struct {
 	// Do runs one answer, with what it prints on out and errw.
 	Do    func(ctx context.Context, a Answer, out, errw io.Writer) Outcome
 	Ready func() // nil, or called once the wait began
+	Held  func() // nil, or called once waiter.lock is taken, before the process touches work.lock
 
 	beforeTake func()           // tests only: called when an answer is pending, before the mailbox lock is taken
 	up         func() time.Time // tests only: in place of time.Now, for the time that passed
@@ -123,6 +128,36 @@ type Waiter struct {
 
 // errCannotTell is what a sender and a takeover say when it can't be told whether a process waits.
 var errCannotTell = errors.New("whether a process waits for this run can't be told")
+
+// Halt asks the process that stays for the run in dir to end its work and its wait. Nothing is made for a run that is
+// gone.
+func Halt(dir string) error {
+	if removed(dir) {
+		return ErrNoWaiter
+	}
+	return write(filepath.Join(dir, haltFile), struct{}{})
+}
+
+// Haltable has the process call halt once Halt asks it for the run in dir, and holds work.lock until release, so that
+// Working says of it that it works before it waits. A request that was there before is nobody's: it goes.
+func Haltable(dir string, poll time.Duration, halt func()) (release func()) {
+	path := filepath.Join(dir, haltFile)
+	_ = os.Remove(path)
+	release = func() {}
+	if unlock, err := lock.Take(filepath.Join(dir, workLock)); err == nil {
+		release = sync.OnceFunc(unlock)
+	}
+	go func() {
+		for ; ; time.Sleep(poll) {
+			if _, asked := readOwn(path); asked {
+				_ = os.Remove(path)
+				halt()
+				return
+			}
+		}
+	}()
+	return release
+}
 
 // Working says whether the process that waits for the run in dir works on an answer now.
 func Working(dir string) bool {
@@ -197,6 +232,9 @@ func (w *Waiter) Wait(ctx context.Context) error {
 		}
 	}
 	defer end()
+	if w.Held != nil {
+		w.Held()
+	}
 	var until, from time.Time
 	begin := func(length time.Duration) {
 		until, from = w.now().Add(length), w.elapsing()
@@ -258,7 +296,7 @@ func (w *Waiter) Wait(ctx context.Context) error {
 					out := w.run(ctx, taken)
 					after, waits := w.Stop()
 					switch {
-					case !waits || after.For <= 0:
+					case out.End || !waits || after.For <= 0:
 						return nil
 					case after.Code == stop.Code: // refused, or given back: no time is added
 					case out.GiveBack || gone:

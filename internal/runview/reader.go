@@ -23,6 +23,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/graphmap"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/waiter"
 )
 
 // Reader keeps what it read of each run's ledger (spec §3.7), for at most max runs, so a poll reads only the lines
@@ -87,6 +88,11 @@ func (r *Reader) View(dir string) (*schema.RunView, error) {
 		in.parts = nil // the view has the rest; ygg view status says why
 	}
 	v := view(in)
+	if w := v.Waiting; w != nil {
+		if until, ok := waiter.Until(at.dir); ok {
+			w.Until = &until
+		}
+	}
 	if w := v.Waiting; w != nil && w.File != "" {
 		w.Text, w.Error = gateText(at, w.File)
 	}

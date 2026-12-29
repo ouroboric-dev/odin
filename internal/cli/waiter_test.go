@@ -399,7 +399,7 @@ func TestASenderThatWaitsBehindAnotherAnswer(t *testing.T) {
 			return strings.Contains(sender.out.String(), "has not taken the answer yet. If this stays so, see whether the disk is full. Ctrl-C takes it back.")
 		})
 		sender.stop()
-		if code := sender.ended(t); code != ExitFailed || !strings.Contains(sender.out.String(), "was not taken") {
+		if code := sender.ended(t); code != ExitFailed || !strings.Contains(sender.out.String(), takenBack) {
 			t.Errorf("Ctrl-C: exit %d:\n%s", code, sender.out)
 		}
 		if n := strings.Count(sender.out.String(), "has not taken"); n != 1 {
@@ -693,7 +693,7 @@ func TestCtrlCAtASenderSaysWhatBecameOfTheAnswer(t *testing.T) {
 	c := stayFor(t, "", w.answer(t, "approve")...)
 	until(t, "the word", c.out, func() bool { return strings.Contains(c.out.String(), "works on another answer") })
 	c.stop()
-	if code := c.ended(t); code != ExitFailed || !strings.Contains(c.out.String(), "was not taken: send it again") {
+	if code := c.ended(t); code != ExitFailed || !strings.Contains(c.out.String(), takenBack) {
 		t.Errorf("pending: exit %d: %s", code, c.out)
 	}
 	letGo()

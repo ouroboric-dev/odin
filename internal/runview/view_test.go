@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -401,5 +402,25 @@ func TestTextFromTheRunIsCleanedOrKept(t *testing.T) {
 	}
 	if v.Waiting == nil || v.Waiting.Text != hostile {
 		t.Errorf("waiting = %+v; want the gate file's bytes as they are", v.Waiting)
+	}
+}
+
+// The view says until when a process waits for the answer, only while one does.
+func TestTheViewSaysUntilWhenAProcessWaits(t *testing.T) {
+	f := fixture(t, "Gate")
+	if w := build(t, f.Dir).Waiting; w == nil || w.Until != nil {
+		t.Fatalf("waiting = %+v; want no time while no process waits", w)
+	}
+	until := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	release, err := lock.Take(filepath.Join(f.Dir, "waiter.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := os.WriteFile(filepath.Join(f.Dir, "waiter.json"), []byte(`{"until":"`+until.Format(time.RFC3339)+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w := build(t, f.Dir).Waiting; w == nil || w.Until == nil || !w.Until.Equal(until) {
+		t.Errorf("waiting = %+v; want until %s", w, until)
 	}
 }

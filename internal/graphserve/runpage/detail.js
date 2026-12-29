@@ -318,6 +318,7 @@
     var how = Number.isNaN(since) ? '' : ' · ' + YggRun.span(Date.now() - since) + ' ago';
     var kind = YggRun.stopWords(waiting.gate);
     box.append(make('p', 'ask', (part ? part.ask : waiting.node + ' waits for you' + (kind ? ': ' + kind : '')) + how));
+    if (waiting.until) box.append(make('p', 'help', YggRun.waitsUntil(waiting.until)));
     var fresh = anew && YggRun.sameStop(anew.waiting, waiting) ? anew : null;
     if (fresh) {
       var said2 = make('p', 'answer', 'The run stopped again: this is a new stop.');

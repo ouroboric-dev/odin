@@ -20,6 +20,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engine"
+	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/waiter"
@@ -39,6 +40,10 @@ func secondOfATest(value string) int {
 				names = append(names, name)
 			}
 			if err := os.WriteFile(path, []byte(strings.Join(names, " ")), 0o600); err != nil {
+				return 99
+			}
+		case "rewrite": // another process changes the decisions file before this one could read it
+			if err := os.WriteFile(path, []byte(`{"decisions":[{"id":"other","text":"Changed."}]}`), 0o600); err != nil {
 				return 99
 			}
 		case "where":
@@ -185,9 +190,21 @@ func (p *apart) kill(t *testing.T) {
 	// Also a run that the test never came to look for.
 	runs, _ := filepath.Glob(filepath.Join(p.dir, ".factory", "runs", "*"))
 	for _, p.runDir = range runs {
-		if held, _ := waiter.Held(p.runDir); held {
-			if err := syscall.Kill(p.pid(t), syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-				t.Errorf("ending the process of %s: %v", p.runDir, err)
+		// A process that did not wait yet holds the other two locks alone, as after a test that failed.
+		for _, name := range []string{"waiter.lock", "work.lock", "lock"} {
+			path := filepath.Join(p.runDir, name)
+			if held, known := lock.HeldOrUnknown(path); !held || !known {
+				continue
+			}
+			data, _ := os.ReadFile(path)
+			fields := strings.Fields(string(data))
+			if len(fields) != 2 {
+				continue
+			}
+			if pid, err := strconv.Atoi(fields[0]); err == nil && ours(pid) && pid != os.Getpid() {
+				if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+					t.Errorf("ending the process of %s: %v", p.runDir, err)
+				}
 			}
 		}
 	}
@@ -429,6 +446,9 @@ func TestAWaitThatCannotBeginIsToldToTheCaller(t *testing.T) {
 	code := cmd.ProcessState.ExitCode()
 	if code != ExitStopped || !strings.Contains(string(out), "stopped at approval point design-gate") || !strings.Contains(string(out), "this run is not waited for") {
 		t.Errorf("exit %d, the caller read:\n%s", code, out)
+	}
+	if strings.Contains(string(out), waitsLine) {
+		t.Errorf("a wait that did not begin is told of:\n%s", out)
 	}
 	// No wait swept the two files of the answer's output away: the first process removed them.
 	if left, _ := filepath.Glob(filepath.Join(p.dir, ".factory", "runs", "*", "answer-*")); len(left) != 0 {

@@ -10,6 +10,8 @@ const NOW = Date.parse("2026-12-18T12:00:00Z");
 const MIN = 60000, HOUR = 3600000;
 
 // ---- Time and cost.
+assert.strictEqual(R.waitsUntil(undefined), "");
+assert.strictEqual(R.waitsUntil("2026-12-29T12:00:00.123456789Z"), "ygg waits for your answer until " + new Date("2026-12-29T12:00:00.123Z").toLocaleString() + ".");
 assert.strictEqual(R.span(0), "-");
 assert.strictEqual(R.span(8000), "8 s");
 assert.strictEqual(R.span(9 * MIN), "9m");

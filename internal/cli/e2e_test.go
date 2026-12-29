@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -26,8 +27,22 @@ func TestMain(m *testing.M) {
 	if value := os.Getenv(secondMarker); value != "" { // the second process of a ygg that stays
 		os.Exit(secondOfATest(value))
 	}
-	if os.Getenv("YGG_E2E_MAIN") == "waits" { // a ygg that stays for its run, as a terminal or --wait will have it
-		Detach, waitsFor, markerValue = true, func(*flags) bool { return true }, os.Getenv("YGG_E2E_SECOND")
+	// "waits" is a ygg that stays for its run as with a terminal; "detach" is the ygg program as it is. "input" counts
+	// every standard input that a command was given as a terminal, and "unmarked" is a system where no process is marked.
+	if mode := os.Getenv("YGG_E2E_MAIN"); mode == "waits" || mode == "detach" || mode == "input" || mode == "unmarked" {
+		Detach, markerValue = true, os.Getenv("YGG_E2E_SECOND")
+		if mode == "input" {
+			terminalIn = func(c *command) bool { return c.in != nil }
+		}
+		if mode == "unmarked" {
+			markToStay = func() error { return errors.New("made up: no process is marked here") }
+		}
+		if mode == "detach" { // and it takes the credentials out of its environment, as cmd/ygg does
+			Unsetenv = os.Unsetenv
+		}
+		if mode == "waits" {
+			terminalIn = func(*command) bool { return true }
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP) // as cmd/ygg
 		defer stop()
 		os.Exit(Main(ctx, os.Args[1:], os.Stdout, os.Stderr))
