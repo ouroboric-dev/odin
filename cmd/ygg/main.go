@@ -16,6 +16,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	// No program that ygg starts on the host inherits a credential.
 	cli.Unsetenv = os.Unsetenv
+	cli.Detach = true // only this program starts itself a second time, to stay for a run
 	code := cli.Main(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)

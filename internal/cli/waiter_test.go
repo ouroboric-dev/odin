@@ -432,7 +432,7 @@ func TestASecondWaiterSaysSo(t *testing.T) {
 		left:   &leftStop{id: w.id, place: runcopy.Place{Dir: w.dir, Project: w.dir}, wait: time.Hour},
 		holder: credentials.New(f, []string{"PATH=" + os.Getenv("PATH")}, io.Discard, false)}
 	defer c.closeCredentials()
-	c.stay()
+	c.stay(0)
 	// The command that stays runs no credential's command from then on.
 	if _, err := c.holder.Get(context.Background(), schema.CredentialClaude); !errors.Is(err, credentials.ErrSealed) || never.runs(t) != 0 {
 		t.Errorf("Get() = %v, %d run(s), want ErrSealed", err, never.runs(t))

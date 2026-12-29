@@ -101,7 +101,21 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		fmt.Fprint(stderr, usage)
 		return ExitRefused
 	}
+	var started *second
+	if Detach && os.Getenv(secondMarker) != "" {
+		var err error
+		if started, err = becomeSecond(); err != nil { // before anything is read
+			fmt.Fprintf(stderr, "ygg: %v\n", err)
+			return ExitFailed
+		}
+		started.stdout, started.stderr = &switched{w: stdout}, &switched{w: stderr}
+	}
 	c := newCommand(ctx, stdin, stdout, stderr)
+	c.argv = args
+	if started != nil {
+		c.second, c.waits = started, defaultWaits()
+		c.out, c.err = shell.NewScreen(started.stdout), shell.NewScreen(started.stderr)
+	}
 	defer c.flush()
 	defer c.closeCredentials() // a signal ends ctx and the command returns: no credential's command outlives ygg
 	if Unsetenv != nil {
@@ -124,7 +138,9 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		shell.Tell(c.err, "ygg: unknown command %q\n%s", args[0], shell.Own(usage))
 		return ExitRefused
 	}
-	return f(args[1:])
+	code := f(args[1:])
+	c.sendCode(code)
+	return code
 }
 
 // newCommand is a command that writes to stdout and stderr through a shell.Screen: a terminal acts on nothing that it prints.
@@ -169,6 +185,9 @@ type command struct {
 	build    string                     // tests only: in place of thisBuild
 	settled  map[string]*schema.Factory // the configs that a posted answer was asked about, by path
 	asked    func()                     // tests only: called by the waiting process once it asked its holder about a config
+
+	argv   []string // the arguments of ygg, which a second process is started with
+	second *second  // what this command has in the second process, nil in any other
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -244,6 +263,9 @@ func (c *command) parse(name string, args []string, want int, define func(*flag.
 	f.set = map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
 	f.command = commandLine(name, pos...)
+	if c.second != nil {
+		absolutePaths(f)
+	}
 	return f, pos, true
 }
 
@@ -346,6 +368,14 @@ func (c *command) runStart(args []string) int {
 			return c.refuse(fmt.Errorf("%w; %s", err, asItIs))
 		}
 		defer done()
+	}
+	if c.second != nil {
+		absolutePaths(f) // the config and the project that were found
+	}
+	if waitsFor(f) {
+		if code, done := c.toSecond(false); done {
+			return code
+		}
 	}
 	ws, err := c.runWorkspace(f) // before Start, which makes the run's folder
 	if err != nil {
@@ -523,6 +553,9 @@ func (c *command) resume(args []string) int {
 	if code, ok := c.resumeDelivery(f.place, pos[0]); ok {
 		return code
 	}
+	if code, done := c.handOn(f, pos[0]); done {
+		return code
+	}
 	if err := c.takeOver(f, pos[0], false, c.standsStill(f, pos[0])); err != nil {
 		return c.refuse(err)
 	}
@@ -608,8 +641,19 @@ func (c *command) decide(name string, args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	if code, sent := c.toWaiting(f, pos[0], q, text); sent {
-		return code
+	if c.second != nil && c.second.takeOver {
+		if err := c.takeOver(f, pos[0], false, func() error { return c.checkSeen(f, pos[0], q.gate) }); err != nil {
+			return c.refuse(err)
+		}
+	} else {
+		if code, sent := c.toWaiting(f, pos[0], q, text); sent {
+			return code
+		}
+		if waitsFor(f) {
+			if code, done := c.toSecond(false); done {
+				return code
+			}
+		}
 	}
 	return c.act(f, pos[0], q)
 }
@@ -787,6 +831,9 @@ func (c *command) retry(args []string) int {
 			return c.refuse(err)
 		}
 	}
+	if code, done := c.handOn(f, id); done {
+		return code
+	}
 	if err := c.takeOver(f, id, true, c.standsStill(f, id)); err != nil {
 		return c.refuse(err)
 	}
@@ -867,6 +914,10 @@ func (c *command) sayWarnings(warnings []string) {
 // advance walks the run and reports where it stopped. A run that is done, failed or paused gets its end line in the
 // run index; one that stops at a gate does not.
 func (c *command) advance(r *run.Run) int {
+	// The run is open, so its sources were asked: a second process leaves the terminal before the work.
+	if err := c.leaveTerminal(r.Dir); err != nil {
+		return c.refuse(err)
+	}
 	out, err := engine.Advance(c.ctx, r)
 	if err != nil {
 		c.sayWarnings(out.Warn)

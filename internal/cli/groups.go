@@ -85,7 +85,7 @@ func (c *command) runGroup(args []string) int {
 		"start": c.runStart, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review,
 		"grade": c.grade, "score": c.score, "record": c.record, "report": c.report, "push": c.runPush, "rm": c.runsRm, "clean": c.runClean,
 	}, c.runStart)
-	c.stay() // the command has returned: it closed the run and let go of its locks
+	c.stay(code) // the command has returned: it closed the run and let go of its locks
 	return code
 }
 

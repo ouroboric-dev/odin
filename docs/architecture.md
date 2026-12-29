@@ -1569,8 +1569,38 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 ## A run that waits
 
 How an answer reaches a process that stays at a run's stop (change a-run-that-waits, part B). `internal/waiter` holds the
-loop and the mailbox, and `internal/cli/waiting.go` what a command does with them. No command starts such a process yet:
-no flag and no terminal sets one, so no user can reach what follows.
+loop and the mailbox, `internal/cli/waiting.go` what a command does with them, and `internal/cli/detach.go` how the
+process comes to stay. No command begins such a wait yet: no flag and no terminal asks for one, so no user can reach
+what follows.
+
+- **Two processes.** A command that is to stay for its run starts `ygg` again: the first process follows the second one,
+  which runs the command. The first marks itself as not dumpable, with a soft core limit of 0, before it makes a pipe;
+  the second does so before it says anything. Where a process cannot be marked, no run is waited for, and `ygg` says so.
+  A command that takes a run over does the same.
+- **A socket and two pipes** are the second process's files 3, 4 and 5, which no program that it starts gets, and it
+  keeps no other file that the caller had open, but one that an argument names under `/dev/fd` or `/proc/self/fd`, as a
+  shell's `<(command)` does. It closes such a file when it leaves the terminal, so it holds neither the file nor a lock
+  on it through a wait. It moves the two pipes to numbers from 100 up, so that an argument that names a file which the
+  caller did not open names none of them. Over the socket the values of the environment go to the second process,
+  which was started with a marker variable and `TZ` alone, so no value is in an argument, a file or a first environment.
+  Another program of the user could open a pipe through `/proc` before the second process is marked, not a socket, and
+  the second process takes the socket only when the process that started it made it (on Linux; elsewhere no run waits).
+  It closes the socket before any credential's command runs. On the first pipe it says where it is: marked, gone from the
+  terminal with the names of its two files, and its exit code. On the second the first process says what it has done and
+  what to stop. A second process whose first one ends before it gave the values ends with an error, and so does `ygg`
+  started with the marker and not by `ygg`.
+- **Leaving the terminal.** The credentials' commands run in the second process while it has the caller's standard
+  streams and terminal. Once the run is open it makes `answer-<id>.out` and `.err` in the run's folder, seals its holder,
+  starts a session of its own, puts the null device in the place of the three streams and moves to `/`, so the paths of
+  the command are made absolute before. The graph reference stays as it was given, and a relative `YGG_HOME` or
+  `XDG_STATE_HOME` too, so each is taken as in one process. A closed terminal does not reach it, and the programs that it
+  starts hear a hangup as before. What one of the two files cannot take, on a full disk, goes to the first process over
+  the pipe.
+- **Following.** The first process copies the two files until the second one gives the exit code, which it does after
+  the run is closed, once the wait began or with why it did not. The second one removes nothing before the first has the files open. So a caller
+  reads to the end and finds no lock held. Killing or hanging up the first process leaves the second one at work.
+- **A lock that is released** by a process that is not dumpable loses its holder's entry. No other program can look at
+  the open files of such a process, so a reader of a long list of locks could not tell whether it still holds the lock.
 
 - **One waiting process for a run.** It holds `waiter.lock` in the run's folder, and writes until when it waits into
   `waiter.json`, which counts only while the lock is held. The time is over by the wall clock,

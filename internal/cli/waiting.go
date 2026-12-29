@@ -66,9 +66,22 @@ func (c *command) leaveAt(s *run.State, place runcopy.Place, setup *run.Setup) {
 	c.left = l
 }
 
+// handOn has a second process run resume or retry, when the run is waited for, or this command is to wait.
+func (c *command) handOn(f *flags, id string) (code int, done bool) {
+	held, err := waited(run.Dir(f.project, id))
+	if err != nil {
+		return c.refuse(err), true
+	}
+	if !held && !waitsFor(f) {
+		return 0, false
+	}
+	return c.toSecond(held)
+}
+
 // stay waits at the stop that the command left, when it is one that stays: it holds the credentials, runs no
-// credential's command any more, and runs each answer that is posted. It changes no exit code.
-func (c *command) stay() {
+// credential's command any more, and runs each answer that is posted. It changes no exit code, which is code: a second
+// process gives it to the first one once the wait began.
+func (c *command) stay(code int) {
 	w := c.waits
 	if w == nil && c.tookOver {
 		w = defaultWaits() // the command takes the place of the process that it ended
@@ -76,10 +89,14 @@ func (c *command) stay() {
 	if w == nil || c.left == nil || c.holder == nil {
 		return
 	}
+	dir := run.Dir(c.left.place.Dir, c.left.id)
+	if err := c.leaveTerminal(dir); err != nil {
+		shell.Tell(c.err, "ygg: warning: this run is not waited for: %v\n", err)
+		return
+	}
 	c.flush()
 	c.holder.Seal()
 	c.holder.Settle()
-	dir := run.Dir(c.left.place.Dir, c.left.id)
 	err := (&waiter.Waiter{Dir: dir, Poll: w.poll, Now: w.now,
 		Stop: func() (waiter.Stop, bool) {
 			s, err := run.LoadStateToRead(dir)
@@ -89,6 +106,8 @@ func (c *command) stay() {
 			return waiter.Stop{Code: s.Stop.Code, For: c.left.wait}, true
 		},
 		Do: c.answer,
+		// The first process gets its exit code, and its caller goes on, once an answer finds this process.
+		Ready: func() { c.sendCode(code) },
 	}).Wait(c.ctx)
 	switch {
 	case errors.Is(err, lock.ErrHeld): // one that began while this command took the run over
@@ -242,6 +261,9 @@ func (c *command) toWaiting(f *flags, id string, q answering, decisions []byte) 
 	case err != nil:
 		return c.refuse(err), true
 	case reply.GiveBack:
+		if code, done := c.toSecond(true); done {
+			return code, true
+		}
 		if err := c.takeOver(f, id, false, func() error { return c.checkSeen(f, id, q.gate) }); err != nil {
 			return c.refuse(err), true
 		}
