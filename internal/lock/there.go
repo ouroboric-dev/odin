@@ -32,5 +32,5 @@ func TakeThere(path string) (release func(), err error) {
 		return nil, err
 	}
 	_ = WriteHolder(f) // as Take: the lock is this process's with or without its entry
-	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+	return releaser(f), nil
 }

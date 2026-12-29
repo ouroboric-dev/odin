@@ -52,10 +52,31 @@ func Take(path string) (release func(), err error) {
 	// The lock is this process's with or without its entry: on a full disk ygg run clean must still work, and a reader
 	// that finds no entry looks into /proc/<pid>/fd.
 	_ = WriteHolder(f)
-	// Unlock before closing: closing alone releases the lock only when no copy of the file is open, and a
-	// child being forked in this process holds one until its exec.
-	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+	return releaser(f), nil
 }
+
+// releaser releases the lock of f. It unlocks before it closes: closing alone releases the lock only when no copy of
+// the file is open, and a child being forked in this process holds one until its exec.
+//
+// The entry of the holder stays, except that of a process that no other may look into: it lives on, so a reader of a
+// long list could not tell whether it still holds the lock. It empties its entry as the last thing before the unlock.
+// The order promises only that no other holder's entry is lost: between the two, a reader of a long list that misses the
+// lock may read "free". The holder's work is over then, and whoever wants the lock still has to take it.
+//
+// So a process marks itself as not dumpable before the first lock that a reader may ask about: an entry that it left
+// before would stay for as long as it lives.
+func releaser(f *os.File) func() {
+	return func() {
+		if unseen() {
+			_ = f.Truncate(0)
+		}
+		_ = unlock(f)
+		_ = f.Close()
+	}
+}
+
+// unlock is a variable for a test, which looks at the entry at that moment.
+var unlock = func(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }
 
 // procLocks is the kernel's list of the locks held now. A test points it at a file that is not there.
 var procLocks = "/proc/locks"
@@ -71,8 +92,8 @@ var entryPattern = regexp.MustCompile(`\A([1-9][0-9]{0,9}) ([1-9][0-9]{0,19})\n\
 const entryMax = 10 + 1 + 20 + 1
 
 // WriteHolder writes into the lock file f that this process holds it: the one line `<pid> <start>`, with the start of
-// ProcStart. Call it after f's lock is taken and never without it. The entry stays when the lock is released, so it
-// says who took the lock last, and only the kernel's list says whether it is held. When it fails it leaves no entry,
+// ProcStart. Call it after f's lock is taken and never without it. The entry stays when the lock is released
+// (releaser has the exception), so it says who took the lock last, and only the kernel's list says whether it is held. When it fails it leaves no entry,
 // as far as it can.
 func WriteHolder(f *os.File) error {
 	if err := f.Truncate(0); err != nil {
@@ -136,7 +157,8 @@ func readHolder(path string, st *syscall.Stat_t) (pid int, start uint64, ok bool
 // no holder, and the file's entry names a process that lives, that process's open files tell. Without that the list is
 // read again, up to looksMax times, until it shows the lock. So for a long list two answers of "not held" rest on
 // odds: for a lock whose file has no entry of its holder (an older ygg took it), and in the moment between the lock
-// and the entry.
+// and the entry. The same is so between the emptying of an entry and the unlock, by
+// a process that is not dumpable (releaser).
 //
 // The kernel leaves a lock out of the list when its holder is outside the reader's process id namespace: a reader in a
 // container does not see the lock of a process on the host.
