@@ -122,7 +122,7 @@ func TestDoctorOpensTodaysJournalFileForAppending(t *testing.T) {
 	b, _ := os.ReadFile(config)
 	os.WriteFile(config, append(b, []byte("  journal: "+journal+"\n")...), 0o644)
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
-	if code != ExitFailed || !strings.Contains(out, "ERROR budget: ") || !strings.Contains(out, files[0]) && !strings.Contains(out, files[1]) {
+	if code != ExitFailed || !strings.Contains(out, "ERROR budget: ") || !strings.Contains(out, files[0]) && !strings.Contains(out, daysFiles(journal)[0]) {
 		t.Errorf("doctor with today's journal file read-only: exit %d:\n%s", code, out)
 	}
 	for _, file := range files {
