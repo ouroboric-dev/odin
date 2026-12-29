@@ -53,6 +53,9 @@ var markerValue = "1"
 // none.
 var terminalIn = func(c *command) bool { return isTerminal(c.in) }
 
+// markToStay is mark, for a command that is to start a second process. A test says that it cannot.
+var markToStay = mark
+
 // waitsFor says whether a command with f, of the run id, is to leave a process that stays for the run: it was given a
 // terminal or --wait, and no --no-wait, and the config of the run does not say wait: 0. id is "" for a run that starts.
 func (c *command) waitsFor(f *flags, id string) bool {
@@ -67,7 +70,13 @@ func (c *command) waitsFor(f *flags, id string) bool {
 	}
 	cfg, _, err := credentials.Load(path, adapters.All)
 	// A config that does not load is for the command itself to refuse.
-	return err != nil || cfg.Wait == nil || *cfg.Wait != 0
+	if err != nil || cfg.Wait == nil || *cfg.Wait != 0 {
+		return true
+	}
+	if f.wait {
+		shell.Tell(c.err, "ygg: warning: --wait has no effect: the config says wait: 0, which leaves no process\n")
+	}
+	return false
 }
 
 // beforeAnswerActs is for a test: a waiting second process calls it for an answer, before the answer acts.
@@ -452,11 +461,13 @@ func namedFiles(argv []string) (args []string, keep map[int]bool) {
 // follow starts the second process, which runs the command, and follows it to its exit code. takeOver says that the
 // second one takes the run over from the process that waits for it. started is false when no second process can be.
 func (c *command) follow(takeOver bool) (code int, started bool) {
-	if err := mark(); err != nil {
+	if err := markToStay(); err != nil {
 		if takeOver {
 			return c.refuse(fmt.Errorf("the run's waiting process cannot be replaced: %w", err)), true
 		}
-		shell.Tell(c.err, "ygg: warning: this run is not waited for: %v\n", err)
+		if c.wait { // who only has a terminal asked for no wait
+			shell.Tell(c.err, "ygg: warning: this run is not waited for: %v\n", err)
+		}
 		return 0, false
 	}
 	code, err := c.followSecond(takeOver)

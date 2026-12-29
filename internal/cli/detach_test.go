@@ -20,6 +20,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engine"
+	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/waiter"
@@ -189,9 +190,21 @@ func (p *apart) kill(t *testing.T) {
 	// Also a run that the test never came to look for.
 	runs, _ := filepath.Glob(filepath.Join(p.dir, ".factory", "runs", "*"))
 	for _, p.runDir = range runs {
-		if held, _ := waiter.Held(p.runDir); held {
-			if err := syscall.Kill(p.pid(t), syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-				t.Errorf("ending the process of %s: %v", p.runDir, err)
+		// A process that did not wait yet holds the other two locks alone, as after a test that failed.
+		for _, name := range []string{"waiter.lock", "work.lock", "lock"} {
+			path := filepath.Join(p.runDir, name)
+			if held, known := lock.HeldOrUnknown(path); !held || !known {
+				continue
+			}
+			data, _ := os.ReadFile(path)
+			fields := strings.Fields(string(data))
+			if len(fields) != 2 {
+				continue
+			}
+			if pid, err := strconv.Atoi(fields[0]); err == nil && ours(pid) && pid != os.Getpid() {
+				if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+					t.Errorf("ending the process of %s: %v", p.runDir, err)
+				}
 			}
 		}
 	}

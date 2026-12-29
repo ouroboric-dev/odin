@@ -1,7 +1,13 @@
 package cli
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +21,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runview"
 	"github.com/ouroboric-dev/odin/internal/waiter"
 )
 
@@ -279,14 +286,14 @@ func TestRunStop(t *testing.T) {
 		p := detachedProject(t)
 		p.started(t, toyRealm(t))
 		p.pid(t)
-		if code, said := stop(p); code != ExitDone {
+		if code, said := stop(p); code != ExitDone || strings.Contains(said, "was stopped") {
 			t.Fatalf("exit %d:\n%s", code, said)
 		}
 		if held, known := waiter.Held(p.runDir); held || !known {
 			t.Error("a process still waits")
 		}
 		p.is(t, run.StatusStopped)
-		if code, said := stop(p); code != ExitRefused || !strings.Contains(said, "no ygg") {
+		if code, said := stop(p); code != ExitRefused || !strings.Contains(said, "no ygg waits for run "+p.id+" or works on it, so there is nothing to stop. This shows the run: ygg view status ") {
 			t.Errorf("again: exit %d:\n%s", code, said)
 		}
 	})
@@ -308,7 +315,8 @@ func TestRunStop(t *testing.T) {
 			p.building(t)
 			follower.signal(t, syscall.SIGKILL) // the work goes on with nobody following it
 			follower.ended(t)
-			if code, said := stop(p); code != ExitDone {
+			if code, said := stop(p); code != ExitDone || !strings.Contains(said, "The work on run "+p.id+" was stopped") ||
+				!strings.Contains(said, "This goes on with it: ygg run resume "+p.id) {
 				t.Fatalf("exit %d:\n%s", code, said)
 			}
 			if waiter.Working(p.runDir) {
@@ -327,7 +335,8 @@ func TestRunStop(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer release()
-		if code, said := stop(p); code != ExitRefused || !strings.Contains(said, "process "+strconv.Itoa(os.Getpid())) {
+		want := "process " + strconv.Itoa(os.Getpid()) + " works on run " + p.id + ", and ygg run stop does not reach it: stop it with Ctrl-C where it runs. This shows the run: "
+		if code, said := stop(p); code != ExitRefused || !strings.Contains(said, want) {
 			t.Errorf("exit %d:\n%s", code, said)
 		}
 	})
@@ -349,8 +358,8 @@ func TestStatusOfAWaitingRun(t *testing.T) {
 	if !ok {
 		t.Fatal("no time")
 	}
-	want := "waits:    a ygg waits for the answer until " + until.Local().Format(time.RFC3339)
-	if got := status(); !strings.Contains(got, want) || !strings.Contains(got, "status:   stopped") || !strings.Contains(got, "ygg run stop "+p.id) {
+	want := "waits:    ygg waits for the answer until " + until.Local().Format(time.RFC3339) + ". To end the wait: ygg run stop " + p.id
+	if got := status(); !strings.Contains(got, want) || !strings.Contains(got, "status:   stopped") {
 		t.Errorf("want %q in:\n%s", want, got)
 	}
 	if code, said := send("stop", p.id, "--project", p.dir); code != ExitDone {
@@ -470,4 +479,257 @@ func TestAnAnswerWithNoNewStopSaysNothingOfTheWait(t *testing.T) {
 	if err != nil || after.Stop.Code == s.Stop.Code {
 		t.Errorf("the answer was not taken: %v", err)
 	}
+}
+
+const takenBack = "ygg: the answer was taken back; the run still waits"
+
+// --wait=false says what --no-wait says.
+func TestWaitFalseIsNoWait(t *testing.T) {
+	t.Parallel()
+	p := detaching(t)
+	code, said, started := p.ran(t, openTerminal(t), p.start(t, "--wait=false")...)
+	if code != ExitStopped || started || p.waited(t) {
+		t.Errorf("exit %d, started %t:\n%s", code, started, said)
+	}
+}
+
+// --wait with wait: 0 says that it does nothing.
+func TestWaitWithAWaitOfZeroSaysSo(t *testing.T) {
+	t.Parallel()
+	p := detaching(t)
+	put(t, p.config, strings.Replace(read(t, p.config), "wait: 2m", "wait: 0", 1))
+	const want = "--wait has no effect: the config says wait: 0, which leaves no process"
+	_, said, _ := p.ran(t, nil, p.start(t, "--wait")...)
+	if !strings.Contains(said, want) {
+		t.Errorf("want %q in:\n%s", want, said)
+	}
+	p.found(t)
+	if _, said, _ := p.ran(t, openTerminal(t), "run", "resume", p.id, "--project", p.dir); strings.Contains(said, want) {
+		t.Errorf("with no --wait:\n%s", said)
+	}
+}
+
+// Where no run can be waited for, only who asked with --wait is told.
+func TestASystemThatCannotWaitSaysSoToWhoAsked(t *testing.T) {
+	t.Parallel()
+	for name, asked := range map[string]bool{"--wait": true, "a terminal": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := detaching(t)
+			for i, kv := range p.environ {
+				if kv == "YGG_E2E_MAIN=detach" {
+					p.environ[i] = "YGG_E2E_MAIN=unmarked"
+				}
+			}
+			var more []string
+			if asked {
+				more = []string{"--wait"}
+			}
+			code, said, _ := p.ran(t, openTerminal(t), p.start(t, more...)...)
+			if code != ExitStopped || strings.Contains(said, "this run is not waited for") != asked {
+				t.Errorf("exit %d:\n%s", code, said)
+			}
+		})
+	}
+}
+
+// The status says that a ygg waits only while the run is stopped, not while that ygg works on it.
+func TestStatusSaysNothingOfAWaitWhileTheRunWorks(t *testing.T) {
+	t.Parallel()
+	p := detachedWith(t, "script-hang.yaml")
+	p.started(t, toyRealm(t))
+	p.pid(t)
+	follower := p.begin(t, p.approve(t, "--mode", "unattended")...)
+	p.building(t)
+	_, out, errs := ygg(t, "view", "status", p.id, "--project", p.dir)
+	if !p.waited(t) || !strings.Contains(out, "status:   running") || strings.Contains(out, "waits:") {
+		t.Errorf("while it works:\n%s%s", out, errs)
+	}
+	if code, said := send("stop", p.id, "--project", p.dir); code != ExitDone {
+		t.Fatalf("exit %d:\n%s", code, said)
+	}
+	follower.ended(t)
+}
+
+// A request to stop that was there before the process left the terminal is nobody's.
+func TestAnOldRequestToStopIsNobodys(t *testing.T) {
+	t.Parallel()
+	p := detaching(t)
+	if code, said, _ := p.ran(t, nil, p.start(t)...); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s", code, said)
+	}
+	p.found(t)
+	halt := filepath.Join(p.runDir, "halt.json")
+	put(t, halt, "{}")
+	if code, said, _ := p.ran(t, nil, "run", "resume", p.id, "--project", p.dir, "--wait"); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s", code, said)
+	}
+	time.Sleep(time.Second) // several looks of the process
+	if !p.waited(t) {
+		t.Error("the old request ended the wait")
+	}
+	if _, err := os.Stat(halt); err == nil {
+		t.Error("the old request is still there")
+	}
+}
+
+// An answer with --no-wait that the waiting process refuses ends no wait. It is posted past the sender's own checks.
+func TestARefusedAnswerWithNoWaitEndsNoWait(t *testing.T) {
+	t.Parallel()
+	w := startWaiting(t, "")
+	a := waiter.Answer{Verb: "approve", Gate: w.state(t).WaitsAt(), Seen: "00000000", Build: thisBuild(), NoWait: true}
+	var said buffer
+	reply, err := waiter.Send(context.Background(), w.runDir, a, &said, &said, 5*time.Millisecond)
+	if err != nil || reply.Code != ExitRefused {
+		t.Fatalf("%+v, %v:\n%s", reply, err, &said)
+	}
+	time.Sleep(100 * time.Millisecond)
+	w.stillWaits(t)
+}
+
+// ygg bridge gives the run that it starts no standard input, so it leaves no process.
+func TestTheBridgeLeavesNoProcess(t *testing.T) {
+	t.Parallel()
+	_, config := project(t, "script.yaml", "mode: key-points\n")
+	tmp := t.TempDir()
+	names, work := filepath.Join(tmp, "names"), filepath.Join(tmp, "w")
+	cmd := exec.Command(os.Args[0], "bridge", "--config", config, "--graph", toyRealm(t), "--work", work)
+	cmd.Env = append(os.Environ(), "YGG_E2E_MAIN=input", "YGG_E2E_SECOND=names="+names)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := &buffer{}
+	cmd.Stderr = said
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	late := time.AfterFunc(60*time.Second, func() { _ = cmd.Process.Kill() })
+	defer late.Stop()
+	_, _ = fmt.Fprintln(in, bridgeStart("100"))
+	for lines := bufio.NewScanner(out); lines.Scan(); {
+		var req struct {
+			ID any    `json:"id"`
+			Op string `json:"op"`
+		}
+		if json.Unmarshal(lines.Bytes(), &req) != nil {
+			continue
+		}
+		reply, _ := json.Marshal(map[string]any{"id": req.ID, "ok": true, "passed": true})
+		_, _ = fmt.Fprintln(in, string(reply))
+		if req.Op == "done" {
+			break
+		}
+	}
+	_ = in.Close()
+	_ = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s", code, said)
+	}
+	if _, err := os.Stat(names); err == nil {
+		t.Errorf("a second process was started:\n%s", said)
+	}
+}
+
+// A ygg that the dashboard starts has no standard input, also when the dashboard's own is a terminal.
+func TestTheDashboardsCommandLeavesNoProcess(t *testing.T) {
+	t.Parallel()
+	p := detaching(t)
+	if code, said, _ := p.ran(t, nil, p.start(t)...); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s", code, said)
+	}
+	p.found(t)
+	server := p.command("graph", "--config", p.config, "--project", p.dir)
+	server.Stdin = openTerminal(t)
+	out := &buffer{}
+	server.Stdout, server.Stderr = out, out
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Process.Kill(); _ = server.Wait() })
+	var address string
+	until(t, "the address", out, func() bool {
+		address = regexp.MustCompile(`http://127\.0\.0\.1:[0-9]+/g/[0-9a-f]+/`).FindString(out.String())
+		return address != ""
+	})
+	v, err := runview.NewReader(1).View(p.runDir)
+	if err != nil || v.Waiting == nil {
+		t.Fatalf("no stop: %v", err)
+	}
+	body, err := json.Marshal(map[string]any{"gate": v.Waiting.Node, "stop": v.Waiting.Gate, "since": v.Waiting.Since, "seen": v.Waiting.Seen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.Post(address+"api/approve?run="+p.id, "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusAccepted {
+		text, _ := io.ReadAll(res.Body)
+		t.Fatalf("%d: %s", res.StatusCode, text)
+	}
+	until(t, "the next stop", out, func() bool {
+		s := p.state(t)
+		held, known := run.Locked(p.runDir)
+		return s.Status == run.StatusStopped && s.WaitsAt() != v.Waiting.Node && known && !held
+	})
+	if _, err := os.Stat(p.names); err == nil || p.waited(t) {
+		t.Error("the dashboard's command started a second process")
+	}
+}
+
+// A process that does not end in the time that ygg run stop looks for is told apart: one still works, one does not react.
+func TestRunStopOfAProcessThatDoesNotEnd(t *testing.T) {
+	t.Parallel()
+	ran := func(t *testing.T, p *apart) string {
+		t.Helper()
+		code, said := send("stop", p.id, "--project", p.dir)
+		if code != ExitFailed || !strings.Contains(said, "was asked to stop and has not ended yet. ") {
+			t.Fatalf("exit %d:\n%s", code, said)
+		}
+		return said
+	}
+	t.Run("it still works", func(t *testing.T) {
+		t.Parallel()
+		p := detaching(t)
+		hold := holding(t, p, "stepped=gate_approved:")
+		p.ran(t, nil, p.start(t, "--wait")...)
+		p.found(t)
+		p.pid(t)
+		follower := p.begin(t, p.approve(t)...)
+		heldAt(t, hold)
+		const want = "It is still ending its work, which can take some minutes, and ends by itself after that."
+		if said := ran(t, p); !strings.Contains(said, want) {
+			t.Errorf("want %q in:\n%s", want, said)
+		}
+		if err := os.Remove(hold); err != nil {
+			t.Fatal(err)
+		}
+		follower.ended(t)
+		p.noWait(t)
+	})
+	t.Run("it does not react", func(t *testing.T) {
+		t.Parallel()
+		p := detaching(t)
+		p.ran(t, nil, p.start(t, "--wait")...)
+		p.found(t)
+		pid := p.pid(t) // the test's own program
+		if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGCONT) })
+		const want = "It does not react: it may be suspended."
+		if said := ran(t, p); !strings.Contains(said, want) {
+			t.Errorf("want %q in:\n%s", want, said)
+		}
+		if err := syscall.Kill(pid, syscall.SIGCONT); err != nil {
+			t.Fatal(err)
+		}
+		p.noWait(t)
+	})
 }

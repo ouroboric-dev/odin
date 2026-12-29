@@ -37,24 +37,46 @@ func (c *command) runStop(args []string) int {
 	}
 	status := run.Command(f.named(), "view status", id)
 	if !held && !waiter.Working(dir) {
-		return c.refuse(errors.New("no ygg process of run " + id + " stays for it, so there is none to stop" + holderOfRun(dir) + ": " + status + " shows the run"))
+		why := "no ygg waits for run " + id + " or works on it, so there is nothing to stop"
+		if other := holderOfRun(dir); other != "" {
+			why = other + " works on run " + id + ", and ygg run stop does not reach it: stop it with Ctrl-C where it runs"
+		}
+		return c.refuse(errors.New(why + ". This shows the run: " + status))
 	}
+	working := waiter.Working(dir)
 	if err := waiter.Halt(dir); err != nil {
 		return c.refuse(err)
 	}
 	for until := time.Now().Add(stopTime); ; time.Sleep(defaultWaits().poll / 4) {
 		if held, known := waiter.Held(dir); known && !held && !waiter.Working(dir) {
-			shell.Tell(c.out, "The process that stayed for run %s has ended. This shows the run: %s\n", id, status)
+			if working && stoppedInWork(dir) {
+				shell.Tell(c.out, "The work on run %s was stopped, and the process that stayed for it has ended.\nThis goes on with it: %s\n",
+					id, run.Command(f.named(), "run resume", id))
+			} else {
+				shell.Tell(c.out, "The process that stayed for run %s has ended.\n", id)
+			}
+			shell.Tell(c.out, "This shows the run: %s\n", status)
 			return ExitDone
 		}
 		if c.ctx.Err() != nil || !time.Now().Before(until) {
-			shell.Tell(c.err, "ygg: the process that stays for run %s was asked to stop and has not ended. It may be suspended. This shows the run: %s\n", id, status)
+			why := "It does not react: it may be suspended."
+			if waiter.Working(dir) {
+				why = "It is still ending its work, which can take some minutes, and ends by itself after that."
+			}
+			shell.Tell(c.err, "ygg: the process that stays for run %s was asked to stop and has not ended yet. %s This shows the run: %s\n", id, why, status)
 			return ExitFailed
 		}
 	}
 }
 
-// holderOfRun names the process that holds the lock of the run in dir, "" when none does.
+// stoppedInWork says whether the run in dir, whose process was stopped while it worked, has work left to go on with: it
+// reached no stop and no end.
+func stoppedInWork(dir string) bool {
+	s, err := run.LoadStateToRead(dir)
+	return err == nil && (s.Status == run.StatusFailed || s.Status == run.StatusRunning)
+}
+
+// holderOfRun is the process that holds the lock of the run in dir, "" when none does.
 func holderOfRun(dir string) string {
 	if held, known := run.Locked(dir); !held || !known {
 		return ""
@@ -63,8 +85,8 @@ func holderOfRun(dir string) string {
 	fields := strings.Fields(string(data))
 	if err == nil && len(fields) == 2 {
 		if pid, err := strconv.Atoi(fields[0]); err == nil {
-			return "; process " + strconv.Itoa(pid) + " holds the run's lock, and ygg run stop does not reach it"
+			return "process " + strconv.Itoa(pid)
 		}
 	}
-	return "; a process holds the run's lock, and ygg run stop does not reach it"
+	return "a process"
 }

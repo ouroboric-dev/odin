@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -26,9 +27,16 @@ func TestMain(m *testing.M) {
 	if value := os.Getenv(secondMarker); value != "" { // the second process of a ygg that stays
 		os.Exit(secondOfATest(value))
 	}
-	// "waits" is a ygg that stays for its run as with a terminal; "detach" is the ygg program as it is.
-	if mode := os.Getenv("YGG_E2E_MAIN"); mode == "waits" || mode == "detach" {
+	// "waits" is a ygg that stays for its run as with a terminal; "detach" is the ygg program as it is. "input" counts
+	// every standard input that a command was given as a terminal, and "unmarked" is a system where no process is marked.
+	if mode := os.Getenv("YGG_E2E_MAIN"); mode == "waits" || mode == "detach" || mode == "input" || mode == "unmarked" {
 		Detach, markerValue = true, os.Getenv("YGG_E2E_SECOND")
+		if mode == "input" {
+			terminalIn = func(c *command) bool { return c.in != nil }
+		}
+		if mode == "unmarked" {
+			markToStay = func() error { return errors.New("made up: no process is marked here") }
+		}
 		if mode == "detach" { // and it takes the credentials out of its environment, as cmd/ygg does
 			Unsetenv = os.Unsetenv
 		}

@@ -191,6 +191,7 @@ type command struct {
 	asked    func()                     // tests only: called by the waiting process once it asked its holder about a config
 
 	noWait        bool   // --no-wait: this command leaves no process
+	wait          bool   // --wait
 	readDecisions []byte // the text of the file of --decisions, once read
 
 	argv   []string // the arguments of ygg, which a second process is started with
@@ -274,7 +275,8 @@ func (c *command) parse(name string, args []string, want int, define func(*flag.
 		shell.Tell(c.err, "ygg: give --wait or --no-wait, not both\n")
 		return nil, nil, false
 	}
-	c.noWait = f.noWait
+	f.noWait = f.noWait || f.set["wait"] && !f.wait // --wait=false
+	c.noWait, c.wait = f.noWait, f.wait
 	f.command = commandLine(name, pos...)
 	if c.second != nil {
 		absolutePaths(f)
@@ -1115,7 +1117,7 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 		if at, ok := waiter.Until(dir); ok {
 			until = " until " + at.Local().Format(time.RFC3339)
 		}
-		shell.Tell(c.out, "waits:    a ygg waits for the answer%s (%s ends the wait)\n", until, run.Command(named, "run stop", s.ID))
+		shell.Tell(c.out, "waits:    ygg waits for the answer%s. To end the wait: %s\n", until, run.Command(named, "run stop", s.ID))
 	}
 	if !c.noFolders {
 		shell.Tell(c.out, "project:  %s\nfolder:   %s\n", shown(place.Project), shown(dir))

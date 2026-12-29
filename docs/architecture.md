@@ -1573,11 +1573,11 @@ loop and the mailbox, `internal/cli/waiting.go` what a command does with them, a
 process comes to stay.
 
 - **Who waits.** `ygg run`, `resume`, `approve`, `reject` and `retry` leave a process that stays when their standard input
-  is a terminal or they have `--wait`. With `--no-wait`, or a config whose `wait` is 0, they leave none. `ygg bridge` and
-  the dashboard give their commands no terminal, so they start none. Once a process waits, it waits at each later stop,
-  until its time, `ygg run stop` or an answer with `--no-wait`, also when that answer comes from a command with no
-  terminal. A refused answer ends nothing. A command that takes the place of a waiting process leaves a new one, unless
-  it has `--no-wait`.
+  is a terminal or they have `--wait`. With `--no-wait` or `--wait=false`, or a config whose `wait` is 0, they leave
+  none; `--wait` with such a config says that it has no effect. `ygg bridge` and the dashboard give their commands no
+  terminal, so they start none. Once a process waits, it waits at each later stop, until its time, `ygg run stop` or an
+  answer with `--no-wait`, also when that answer comes from a command with no terminal. A refused answer ends nothing. A
+  command that takes the place of a waiting process leaves a new one, unless it has `--no-wait`.
 - **What shows it.** Once its wait began, and again at each new stop, the output says until when `ygg` waits and the command
   that ends the wait. `ygg view status` and the run page say so too. The run stays `stopped`.
 - **The decisions file** of `--decisions` is read once, by the command that was given it. The process that acts on the
@@ -1587,7 +1587,8 @@ process comes to stay.
 
 - **Two processes.** A command that is to stay for its run starts `ygg` again: the first process follows the second one,
   which runs the command. The first marks itself as not dumpable, with a soft core limit of 0, before it makes a pipe;
-  the second does so before it says anything. Where a process cannot be marked, no run is waited for, and `ygg` says so.
+  the second does so before it says anything. Where a process cannot be marked, no run is waited for, and `ygg` says so to a command
+  with `--wait`.
   A command that takes a run over does the same.
 - **A socket and two pipes** are the second process's files 3, 4 and 5, which no program that it starts gets, and it
   keeps no other file that the caller had open, but one that an argument names under `/dev/fd` or `/proc/self/fd`, as a
@@ -1623,8 +1624,9 @@ process comes to stay.
 - **`ygg run stop <run-id>`** ends the process that stays for a run. It writes `halt.json` in the run's folder, which
   that process looks for from the moment it leaves the terminal, so also before it first waits. The request stops work as
   `SIGINT` does and ends the wait. The command returns when `waiter.lock` and `work.lock` are free, and says after 10
-  seconds that the process has not ended. When no such process is there, it says so, and names the process that holds the
-  run's lock, if one does; it stops no other command.
+  seconds that the process has not ended: that it is still ending its work, or that it does not react. Where it stopped
+  work before the run reached a stop, it says so and names `ygg run resume`. When no such process is there, it says so,
+  or names the process that holds the run's lock; it stops no other command.
 - **A killed waiting process.** Its sender says that the answer was not taken when it had not taken it, and else that it
   may have been taken. It never sends again.
 - **A lock that is released** by a process that is not dumpable loses its holder's entry. No other program can look at

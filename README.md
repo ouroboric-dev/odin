@@ -65,8 +65,8 @@ branch gives 1, and the list of the tasks is printed all the same.
 
 A run that you start in a terminal, or with `--wait`, leaves a process behind at each stop. It holds the run's
 credentials, so an answer does not ask for them again, also an answer from a command with no terminal. It waits 12 hours
-from each stop, or the `wait:` of the config; `wait: 0` leaves none. `--no-wait` leaves none, and on an answer it ends the
-wait. `ygg run stop <run-id>` ends the process, and `ygg view status <run-id>` says whether one waits and until when. On
+from each stop, or the `wait:` of the config; `wait: 0` leaves none. `--no-wait` or `--wait=false` leaves none, and on an
+answer it ends the wait. `ygg run stop <run-id>` ends the process, and `ygg view status <run-id>` says whether one waits and until when. On
 a system other than Linux no run waits.
 
 `ygg run reject <run-id> <gate> --seen <code> --reason <text> --overrule <finding>[,<finding>]` sends the work back and overrules the

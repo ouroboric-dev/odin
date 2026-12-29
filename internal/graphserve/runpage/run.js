@@ -62,7 +62,7 @@ var YggRun = (function () {
 
   // waitsUntil is the line of a stop that a ygg waits at for its answer, "" when none does.
   function waitsUntil(until) {
-    return until ? 'A ygg process waits for your answer until ' + new Date(at(until)).toLocaleString() + '.' : '';
+    return until ? 'ygg waits for your answer until ' + new Date(at(until)).toLocaleString() + '.' : '';
   }
 
   function span(ms) {
