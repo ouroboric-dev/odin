@@ -26,6 +26,9 @@ This file only adds rules for this repo.
   Ouroboric's `scripts/impeccable-record.py` in the pull request of the work they measured. The rest of
   `.impeccable/` is Impeccable's local state, and `.gitignore` keeps it out.
 
+- Tasks: work starts with a tracker item. The lifecycle is in the umbrella's `docs/2-engineering/task-tracker.md`;
+  file and claim items with the `write-task` skill, through `scripts/beads.sh`.
+
 ## Standards
 
 This repo obeys these standards, merged from the top down. A lower one may add or tighten, never loosen.
