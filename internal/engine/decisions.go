@@ -32,32 +32,44 @@ const maxDecisionsFile = uireview.MaxFile
 // ReadDecisions reads the decisions file at path: a regular file, never a symbolic link, of at most 64 KiB, that holds
 // one ygg.decisions/v1 document. Whether it may hold a reason depends on the decision, which Approve and Reject check.
 func ReadDecisions(path string) (schema.Decisions, error) {
+	_, d, err := ReadDecisionsText(path)
+	return d, err
+}
+
+// ReadDecisionsText is ReadDecisions with the text of the file, which a command hands on to the process that waits.
+func ReadDecisionsText(path string) ([]byte, schema.Decisions, error) {
 	var d schema.Decisions
 	fi, err := os.Lstat(path)
 	switch {
 	case err != nil:
-		return d, err
+		return nil, d, err
 	case fi.Mode()&os.ModeSymlink != 0:
-		return d, fmt.Errorf("%s is a symbolic link; give the decisions file itself", path)
+		return nil, d, fmt.Errorf("%s is a symbolic link; give the decisions file itself", path)
 	case !fi.Mode().IsRegular():
-		return d, fmt.Errorf("%s is not a regular file; a decisions file is one", path)
+		return nil, d, fmt.Errorf("%s is not a regular file; a decisions file is one", path)
 	}
 	// O_NONBLOCK: a FIFO put in its place after the Lstat cannot block the open; the Stat below refuses it.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, syscall.ELOOP) {
-		return d, fmt.Errorf("%s is a symbolic link; give the decisions file itself", path)
+		return nil, d, fmt.Errorf("%s is a symbolic link; give the decisions file itself", path)
 	}
 	if err != nil {
-		return d, err
+		return nil, d, err
 	}
 	defer f.Close()
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return d, fmt.Errorf("%s is not a regular file; a decisions file is one", path)
+		return nil, d, fmt.Errorf("%s is not a regular file; a decisions file is one", path)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxDecisionsFile+1))
 	if err != nil {
-		return d, err
+		return nil, d, err
 	}
+	d, err = ParseDecisions(path, data)
+	return data, d, err
+}
+
+// ParseDecisions is ReadDecisions of the text data of the file at path, for a text that was read elsewhere.
+func ParseDecisions(path string, data []byte) (d schema.Decisions, err error) {
 	if len(data) > maxDecisionsFile {
 		return d, fmt.Errorf("%s is over 64 KiB; a decisions file is smaller", path)
 	}

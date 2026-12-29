@@ -174,7 +174,8 @@ var rawPlaces = map[string]bool{"newHolder": true, "bridge": true}
 
 // writers are the functions that take one of the two outputs. Those of this package print to it as w, which the test reads.
 var writers = map[string]bool{
-	"fs.SetOutput": true, "runShown": true, "c.sub": true, "printNews": true, "resendComment": true,
+	"fs.SetOutput": true, "runShown": true, "c.sub": true, "waiter.Send": true, // it writes what an answer printed, as it is
+	"printNews": true, "resendComment": true,
 	"tracker.started": true, "tracker.once": true, "t.once": true, "t.tell": true, "u.tracker.send": true,
 	"tracker.WriteAllNames": true, "tracker.WriteBoardNames": true,
 	"cmp.WriteText": true, "runs[0].WriteText": true, "runs[0].WriteTextWithCap": true, "metrics.WriteRepairPath": true,

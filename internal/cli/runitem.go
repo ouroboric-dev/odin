@@ -94,7 +94,13 @@ func (c *command) trackerConfig(project, folder, path string) (*backlog.Config, 
 			}
 		}
 	}
-	return backlog.Resolve(c.ctx, project, path, c.env(), loadFactory, c.trackerToken(path))
+	load := func(path string) (*schema.Factory, error) {
+		if f := c.settled[path]; f != nil {
+			return f, nil // the one that the answer was asked about: the file may be edited while the run works
+		}
+		return loadFactory(path)
+	}
+	return backlog.Resolve(c.ctx, project, path, c.env(), load, c.trackerToken(path))
 }
 
 // privateProject says whether a repository of project's tree is private. An umbrella that cannot be read counts as private.

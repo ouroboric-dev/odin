@@ -156,9 +156,25 @@ func lookup(environ []string, name string) (string, bool) {
 	return value, found
 }
 
+type matchKey struct{ project string }
+
+// WithMatchKey has every MatchKey of project under the context give key: a command that asked about the tracker entry of
+// a key goes on with that entry, also when the project's origin changes meanwhile.
+func WithMatchKey(ctx context.Context, project, key string) context.Context {
+	if abs, err := filepath.Abs(project); err == nil {
+		project = abs
+	}
+	return context.WithValue(ctx, matchKey{project}, key)
+}
+
 // MatchKey is the text a factory.yaml entry's project is compared with: the normalised origin remote, or
 // the project's absolute, cleaned path when it has none.
 func MatchKey(ctx context.Context, project string) string {
+	if abs, err := filepath.Abs(project); err == nil {
+		if key, ok := ctx.Value(matchKey{abs}).(string); ok {
+			return key
+		}
+	}
 	if _, err := os.Lstat(filepath.Join(project, ".git")); err == nil {
 		if url, err := git.Run(ctx, project, "config", "--get", "remote.origin.url"); err == nil && strings.TrimSpace(url) != "" {
 			return NormalizeRemote(strings.TrimSpace(url))
