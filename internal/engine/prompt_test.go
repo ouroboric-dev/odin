@@ -393,9 +393,12 @@ func TestTheDateComesFromOdin(t *testing.T) {
 		t.Errorf("the date is not Odin's, in UTC:\n%s", got)
 	}
 	r.Setup.Clock = nil
+	// The day is read on both sides of the call, since midnight may come between.
+	before := time.Now().UTC().Format("2006-01-02")
 	text, err := promptFor(r, r.Nodes()[0], nil, nil)
-	if today := time.Now().UTC().Format("2006-01-02"); err != nil || !strings.Contains(text, "## Input: date\n\n"+today+"\n") {
-		t.Errorf("with no clock set, promptFor() = %v, and the prompt lacks today, %s:\n%s", err, today, text)
+	after := time.Now().UTC().Format("2006-01-02")
+	if err != nil || !strings.Contains(text, "## Input: date\n\n"+before+"\n") && !strings.Contains(text, "## Input: date\n\n"+after+"\n") {
+		t.Errorf("with no clock set, promptFor() = %v, and the prompt lacks today, %s:\n%s", err, after, text)
 	}
 }
 
