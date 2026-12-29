@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -181,8 +182,166 @@ func TestHelperHoldsALock(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Println("holding")
+	if os.Getenv(helperEnv+"_RELEASE") != "" { // it releases when told, and lives on
+		if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		fmt.Println("released")
+		release = func() {}
+	}
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	release()
+}
+
+// A process that no other may look into releases a lock and lives on. Its entry would leave every reader of a long list
+// unable to tell, so it takes the entry back.
+func TestReleasedByAProcessThatIsNotSeen(t *testing.T) {
+	// serial: replaces openLocks
+	path := filepath.Join(t.TempDir(), "l")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperHoldsALock$", "-test.v")
+	cmd.Env = append(os.Environ(), helperEnv+"="+path, helperEnv+"_RELEASE=1")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close(); _, _ = io.Copy(io.Discard, out); _ = cmd.Wait() })
+	lines := bufio.NewScanner(out)
+	said := func(word string) {
+		t.Helper()
+		for lines.Scan() {
+			if lines.Text() == word {
+				return
+			}
+		}
+		t.Fatalf("the helper never said %s: %v", word, lines.Err())
+	}
+	said("holding")
+	if _, err := fmt.Fprintln(in); err != nil {
+		t.Fatal(err)
+	}
+	said("released")
+	longList(t)
+	if held, known := HeldOrUnknown(path); held || !known {
+		t.Errorf("HeldOrUnknown() = %t, %t; want false, true", held, known)
+	}
+}
+
+// The entry goes while the lock is still held: emptied after it, it could be the next holder's.
+func TestTheNextHoldersEntryIsNeverLost(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "l")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperTakesAndReleases$")
+	cmd.Env = append(os.Environ(), helperEnv+"_LOOP="+path)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close(); _ = cmd.Wait() })
+	mine := fmt.Sprintf("%d %d\n", os.Getpid(), ProcStart(os.Getpid()))
+	for took, until := 0, time.Now().Add(20*time.Second); took < 2000; {
+		if time.Now().After(until) {
+			t.Fatalf("took the lock %d times only", took)
+		}
+		release, err := Take(path)
+		if errors.Is(err, ErrHeld) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		took++
+		for range 3 {
+			if data, err := os.ReadFile(path); err != nil || string(data) != mine {
+				release()
+				t.Fatalf("while this process holds the lock, its entry is %q (%v)", data, err)
+			}
+		}
+		release()
+	}
+}
+
+// TestHelperTakesAndReleases is no test: a process that no other may look into takes and releases a lock in a loop,
+// until its standard input ends.
+func TestHelperTakesAndReleases(t *testing.T) {
+	path := os.Getenv(helperEnv + "_LOOP")
+	if path == "" {
+		t.Skip("only as another test's second process")
+	}
+	if _, _, errno := syscall.Syscall(syscall.SYS_PRCTL, syscall.PR_SET_DUMPABLE, 0, 0); errno != 0 {
+		t.Fatal(errno)
+	}
+	var ended atomic.Bool
+	go func() { _, _ = io.Copy(io.Discard, os.Stdin); ended.Store(true) }()
+	for !ended.Load() {
+		if release, err := Take(path); err == nil {
+			release()
+		}
+	}
+}
+
+// Between the emptying of the entry and the unlock the lock is held and has no entry: that is not "free".
+func TestAHeldLockWithNoEntry(t *testing.T) {
+	// serial: replaces openLocks and procRoot
+	path := filepath.Join(t.TempDir(), "l")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeLocks(t, lockLine(t, path, "FLOCK", 4242, false), t.TempDir())
+	if held, known := HeldOrUnknown(path); !held || !known {
+		t.Errorf("the list has it: HeldOrUnknown() = %t, %t; want true, true", held, known)
+	}
+	// On a file system whose device differs in the list, the holder's open files decide, and they can't be read.
+	fakeLocks(t, lockLine(t, path, "FLOCK", 4242, true), t.TempDir())
+	if held, known := HeldOrUnknown(path); held || known {
+		t.Errorf("another device: HeldOrUnknown() = %t, %t; want false, false", held, known)
+	}
+}
+
+// A process that is killed leaves its entry. When its number is another program's now, the start tells: the lock is free,
+// and nothing is asked of that program.
+func TestTheEntryOfAKilledProcess(t *testing.T) {
+	// serial: replaces openLocks
+	path := filepath.Join(t.TempDir(), "l")
+	stranger, _ := holdElsewhere(t, filepath.Join(t.TempDir(), "other")) // lives, and no other may look into it
+	if err := os.WriteFile(path, fmt.Appendf(nil, "%d %d\n", stranger, ProcStart(stranger)+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	longList(t)
+	if held, known := HeldOrUnknown(path); held || !known {
+		t.Errorf("HeldOrUnknown() = %t, %t; want false, true", held, known)
+	}
+}
+
+// A lock that a process holds that no other may look into, and that a long list misses, is never "free".
+func TestAHeldLockThatTheListMisses(t *testing.T) {
+	// serial: replaces openLocks
+	path := filepath.Join(t.TempDir(), "l")
+	holdElsewhere(t, path)
+	longList(t)
+	if held, known := HeldOrUnknown(path); held || known {
+		t.Errorf("HeldOrUnknown() = %t, %t; want false, false", held, known)
+	}
+}
+
+// longList gives a list of locks that is too long to be sure of, with none of them on a file of a test.
+func longList(t *testing.T) {
+	t.Helper()
+	was := openLocks
+	t.Cleanup(func() { openLocks = was })
+	openLocks = func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(strings.Repeat("1: POSIX  ADVISORY  WRITE 1 00:00:1 0 EOF\n", 100))), nil
+	}
 }
 
 // holdElsewhere takes the lock at path in another process and returns that process's id. The lock goes with stop, or
