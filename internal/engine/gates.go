@@ -435,6 +435,7 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 	if err := r.Log(gungnir.Event{Name: gungnir.EventGateApproved, Node: gateID, Gate: gateID, Note: noteOf(d), Seen: seen}); err != nil {
 		return err
 	}
+	reached("gate_approved")
 	switch {
 	case n.Kind == schema.KindGate:
 		// What a person gives at a gate is the product owner's word (spec §7.2); what they give at any other stop is

@@ -1599,6 +1599,17 @@ what follows.
 - **Following.** The first process copies the two files until the second one gives the exit code, which it does after
   the run is closed, once the wait began or with why it did not. The second one removes nothing before the first has the files open. So a caller
   reads to the end and finds no lock held. Killing or hanging up the first process leaves the second one at work.
+- **Signals.** `SIGINT` and `SIGTERM` to the first process or to a sender stop a run that works, as they stop any
+  command: the run is interrupted, and a resume starts its node again. They end no wait. The first process says it on the
+  pipe, so also when the second one already left the terminal's group. A sender whose answer is being worked on writes
+  `stop-<id>.json`, which the waiting process takes by the rules of the answer, and follows on to the result. A second
+  `SIGINT` or `SIGTERM` lets either of them go when the process does not react, and says that it may still be at work.
+  A first process that was told to stop before it listened starts no second one. `SIGHUP` ends the first process or the
+  sender alone. `SIGINT` or `SIGTERM` to the waiting process itself ends the work in hand and the wait, and with it the
+  credentials that the process holds. After an answer that a sender stopped, the process goes on waiting only when the
+  answer left the run at its stop.
+- **A killed waiting process.** Its sender says that the answer was not taken when it had not taken it, and else that it
+  may have been taken. It never sends again.
 - **A lock that is released** by a process that is not dumpable loses its holder's entry. No other program can look at
   the open files of such a process, so a reader of a long list of locks could not tell whether it still holds the lock.
 
@@ -1615,7 +1626,7 @@ what follows.
 - **The sender** copies what the answer prints (`answer-<id>.out` and `.err`) and reads `result-<id>.json`: an exit
   code, or that it has to take the run over. When no result can come it says that the answer was not taken, and
   withdraws it, or that it may have been taken. A sender that is cancelled withdraws a pending answer, and hears the
-  result of one that has ended. It never sends again by itself, and makes no file in the run's folder but its answer:
+  result of one that has ended; what it does with one that is being worked on is under **Signals**. It never sends again by itself, and makes no file in the run's folder but its answer:
   it takes `mailbox.lock` only when the file is there (`lock.TakeThere`).
 - **It ends** at the time, when the stop or the run is gone (`run.json`), when `waiter.lock` is gone, so that nothing could reach the process, or
   when a takeover asks. A takeover holds

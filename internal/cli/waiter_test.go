@@ -704,11 +704,21 @@ func TestCtrlCAtASenderSaysWhatBecameOfTheAnswer(t *testing.T) {
 	w2 := startWaitingAsked(t, func() { once.Do(func() { close(in); <-goOn }) })
 	c = stayFor(t, "", w2.answer(t, "approve")...)
 	<-in
+	// An answer that is worked on is stopped, and followed to what became of it.
 	c.stop()
-	if code := c.ended(t); code != ExitFailed || !strings.Contains(c.out.String(), "may have been taken: look first") {
+	until(t, "the word to stop", c.out, func() bool {
+		asked, _ := filepath.Glob(filepath.Join(w2.runDir, "stop-*.json"))
+		return len(asked) == 1
+	})
+	close(goOn)
+	// The sender hears the result of the answer: it was stopped before it acted, so it is a refusal.
+	if code := c.ended(t); code != ExitRefused || !strings.Contains(c.out.String(), "context canceled") {
 		t.Errorf("worked on: exit %d: %s", code, c.out)
 	}
-	close(goOn)
+	w2.stillWaits(t)
+	if left, _ := filepath.Glob(filepath.Join(w2.runDir, "stop-*")); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
 }
 
 // startWaitingAsked is startWaiting with a waiting process that calls asked once it has settled the config of an answer.

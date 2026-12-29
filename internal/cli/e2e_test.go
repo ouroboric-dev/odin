@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -26,7 +28,9 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv("YGG_E2E_MAIN") == "waits" { // a ygg that stays for its run, as a terminal or --wait will have it
 		Detach, waitsFor, markerValue = true, func(*flags) bool { return true }, os.Getenv("YGG_E2E_SECOND")
-		os.Exit(Main(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP) // as cmd/ygg
+		defer stop()
+		os.Exit(Main(ctx, os.Args[1:], os.Stdout, os.Stderr))
 	}
 	if os.Getenv("YGG_E2E_MAIN") == "1" {
 		os.Exit(Main(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
