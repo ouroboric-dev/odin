@@ -28,13 +28,14 @@ func TestEveryKindOfStopRecordsItsWork(t *testing.T) {
 		at    func(t *testing.T) *run.Run
 		gate  gungnir.Gate
 		shows []string // the nodes whose kept output the stop shows
+		file  string   // the gate file, where the gate does not tell the stop apart: the ruling waits as the escalation does
 	}{
 		{"reachGate", func(t *testing.T) *run.Run {
 			script := works(1) + "  build-spec:\n    - result: { status: ok, report: [] }\n"
 			r := startWith(t, setup{mode: "step-by-step", pack: unitCheck, nodes: typedLoop + "  - { id: after, kind: gate, gate: feature }\n", script: script})
 			advanceTo(t, r, "after")
 			return r
-		}, gungnir.GateFeature, []string{"build"}},
+		}, gungnir.GateFeature, []string{"build"}, ""},
 		{"stopHard", func(t *testing.T) *run.Run {
 			nodes := "  - { id: design, kind: agent, role: planner, prompt: p.md, scratch: true, input: [decisions, rejection, refusal], output: ygg.design/v1 }\n" +
 				"  - { id: design-docs, kind: publish, from: design, to: docs }\n"
@@ -43,12 +44,12 @@ func TestEveryKindOfStopRecordsItsWork(t *testing.T) {
 			onDay(r)
 			advance(t, r)
 			return r
-		}, gungnir.GateExternalInput, []string{"design"}},
+		}, gungnir.GateExternalInput, []string{"design"}, ""},
 		{"stopEscalation", func(t *testing.T) *run.Run {
 			r := startLoop(t, "unattended", neverPasses())
 			advance(t, r)
 			return r
-		}, gungnir.GateEscalation, []string{"build"}},
+		}, gungnir.GateEscalation, []string{"build"}, ""},
 		{"stopForRuling", func(t *testing.T) *run.Run {
 			r := rulingRun(t, "key-points", "", noGateNodes, noGatePlan(), contractAnswer(scenarioContract), contractAnswer(ruledContract))
 			toDisputedLoop(t, r)
@@ -57,13 +58,13 @@ func TestEveryKindOfStopRecordsItsWork(t *testing.T) {
 			}
 			advance(t, r)
 			return r
-		}, gungnir.GateEscalation, []string{"api-contract"}},
+		}, gungnir.GateEscalation, []string{"api-contract"}, "gates/p-t001-implement-ruling-1.md"},
 		{"stopAtPart", func(t *testing.T) *run.Run {
 			p := fourInOrder()
 			r := runInParts(t, "unattended", p, buildSteps(p))
 			standsAt(t, r, report, api)
 			return r
-		}, gungnir.GatePartDone, nil},
+		}, gungnir.GatePartDone, nil, ""},
 	} {
 		t.Run(c.stops, func(t *testing.T) {
 			t.Parallel()
@@ -72,6 +73,9 @@ func TestEveryKindOfStopRecordsItsWork(t *testing.T) {
 				t.Fatalf("the run waits at a %q stop, want %q", r.State.PendingGate, c.gate)
 			}
 			stop := wantStopRecord(t, r) // the gate file, the hash of each file and the code of each command
+			if c.file != "" {
+				wantRecorded(t, stop, gungnir.SeenGateFile, c.file)
+			}
 			for _, node := range c.shows {
 				out, kept := r.State.Outputs[node]
 				if !kept {

@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ouroboric-dev/gungnir"
 
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -130,4 +133,44 @@ func TestResumeAtAMovedLeafSaysToPutItBack(t *testing.T) {
 	in("-c", "user.name=Reviewer", "-c", "user.email=reviewer@example.com", "commit", "-q", "--allow-empty", "-m", "Other work.")
 	errOut := wantSeenRefusal(t, runDir, "repos/app", "run", "resume", id, "--project", dir)
 	wantPutBack(t, errOut)
+}
+
+// A hard stop's command for its answer has the code too, and the stop records the commit of the leaf's branch (change
+// a-run-that-waits R2, T002). The script's build also writes a factory.yaml, a guarded file.
+func TestAHardStopsCommandHasTheCode(t *testing.T) {
+	t.Parallel()
+	toy := toyRealm(t)
+	dir, config := project(t, "script.yaml", "")
+	good := read(t, config)
+	script := read(t, filepath.Join(toy, "script.yaml"))
+	const built = `{ write: { path: build.txt, content: "done\n" } }`
+	if !strings.Contains(script, built) {
+		t.Fatal("the toy script writes no build.txt")
+	}
+	mine := writeFile(t, "script.yaml", strings.Replace(script, built, built+fmt.Sprintf(", { write: { path: factory.yaml, content: %q } }", good), 1))
+	config = writeFile(t, "factory.yaml", strings.ReplaceAll(good, filepath.Join(toy, "script.yaml"), mine))
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toy, "--mode", "unattended")
+	s, err := run.LoadState(run.Dir(dir, runID(t, dir)))
+	for i := 0; i < 5 && err == nil && code == ExitStopped && s.PendingGate != gungnir.GateGuardrailChange; i++ { // design, spec, plan
+		code, out, errOut = ygg(t, "run", "approve", s.ID, s.Pending, "--project", dir, "--note", "go on")
+		s, err = run.LoadState(run.Dir(dir, s.ID))
+	}
+	if err != nil || code != ExitStopped || s.PendingGate != gungnir.GateGuardrailChange {
+		t.Fatalf("exit %d, %v, waiting at %v; want the run stopped at guardrail-change:\n%s%s", code, err, s.PendingGate, out, errOut)
+	}
+	if !strings.Contains(out, "stopped at the hard approval point") {
+		t.Fatalf("the terminal does not say that the stop is hard:\n%s", out)
+	}
+	if got := codeIn(t, out); got != s.Stop.Code {
+		t.Errorf("the command gives the code %s; the stop's is %s:\n%s", got, s.Stop.Code, out)
+	}
+	commits := 0
+	for _, it := range s.Stop.Shown {
+		if it.Kind == gungnir.SeenCommit {
+			commits++
+		}
+	}
+	if commits != 1 {
+		t.Errorf("the stop records %d commits, want the leaf's one: %+v", commits, s.Stop.Shown)
+	}
 }
