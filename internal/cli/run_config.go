@@ -33,12 +33,13 @@ func runProject(f *flags) (string, error) {
 	return dir, nil
 }
 
-// runConfig is the path of the factory.yaml a new run reads: the one --config names, else the current folder's, else
-// the work folder's. Only a file that is not there is passed over: a factory.yaml in the current folder that cannot be
-// read or does not load is the run's to refuse, and never a reason to read the other.
-func runConfig(f *flags) (string, error) {
-	if f.set["config"] {
-		return f.config, nil
+// foundConfig is the path of the factory.yaml a command reads: the one --config names, else the current
+// folder's, else the work folder's, as ygg run takes it (run-copy T007). Only a file that is not there is
+// passed over: a factory.yaml in the current folder that cannot be read or does not load is the command's
+// to refuse, and never a reason to read the other.
+func foundConfig(named bool, config string) (string, error) {
+	if named {
+		return config, nil
 	}
 	here, err := filepath.Abs("factory.yaml")
 	if err != nil {

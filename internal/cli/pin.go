@@ -12,7 +12,7 @@ import (
 // a commit of umbrella.yaml alone, and prints the old and the new commit. The commit is the full 40 hex digits.
 func (c *command) pin(args []string) int {
 	f, pos, ok := c.parse("library pin", args, -1, func(fs *flag.FlagSet, f *flags) {
-		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
+		fs.StringVar(&f.config, "config", "", "the factory config, the one `file` that is tried (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 	})
 	if !ok {
 		return ExitRefused
@@ -24,6 +24,10 @@ func (c *command) pin(args []string) int {
 	commit := ""
 	if len(pos) == 2 {
 		commit = pos[1]
+	}
+	var err error
+	if f.config, err = foundConfig(f.set["config"], f.config); err != nil {
+		return c.refuse(err)
 	}
 	project, err := filepath.Abs(f.project)
 	if err != nil {

@@ -27,7 +27,7 @@ func (c *command) sandbox(args []string) int {
 		return ExitRefused
 	}
 	f, _, ok := c.parse("sandbox build", args[1:], 0, func(fs *flag.FlagSet, f *flags) {
-		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
+		fs.StringVar(&f.config, "config", "", "the factory config, the one `file` that is tried (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 		fs.Func("realm", "a realm whose sandbox stack is built: a name found in factory.yaml's realms.dir, or a directory; repeat it for more", func(v string) error {
 			f.realms = append(f.realms, v)
 			return nil
@@ -39,6 +39,10 @@ func (c *command) sandbox(args []string) int {
 	}
 	if len(f.realms) == 0 && !f.all || len(f.realms) > 0 && f.all {
 		return c.refuse(errors.New("sandbox build needs --realm (once for each realm) or --all, not both"))
+	}
+	var err error
+	if f.config, err = foundConfig(f.set["config"], f.config); err != nil {
+		return c.refuse(err)
 	}
 	cfg, err := loadFactory(f.config)
 	if err != nil {

@@ -65,7 +65,7 @@ func (l leftover) owner() string {
 func (c *command) runClean(args []string) int {
 	var apply bool
 	f, _, ok := c.parse("run clean", args, 0, func(fs *flag.FlagSet, f *flags) {
-		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config whose sandbox engine holds the containers")
+		fs.StringVar(&f.config, "config", "", "the factory config whose sandbox engine holds the containers (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 		fs.StringVar(&f.workspace, "workspace", "", "clean the projects of this `workspace`; unassigned for the runs of none")
 		fs.BoolVar(&apply, "apply", false, "stop and remove what the plan lists: without it nothing changes")
 	})
@@ -161,7 +161,18 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		if err != nil {
 			return nil, err
 		}
+		if f.config, err = foundConfig(f.set["config"], f.config); err != nil {
+			return nil, err
+		}
 		p := &cleanProject{dir: dir, config: f.config}
+		if !f.set["config"] {
+			if done, err := run.CommittedConfig(c.ctx, f.config); err != nil {
+				p.skip = shown(err.Error()) + "; " + asItIs + ": " + p.named()
+				return []*cleanProject{p}, nil
+			} else {
+				defer done()
+			}
+		}
 		if err := p.load(); err != nil {
 			return nil, err
 		}

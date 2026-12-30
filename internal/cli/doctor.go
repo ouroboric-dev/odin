@@ -173,7 +173,13 @@ func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 func (c *command) checkProject(f *flags, project string, read configReader, report func(level, what, msg string), rootOnly bool) {
 	var factory *schema.Factory
 	if !rootOnly || f.set["config"] {
-		factory = checkConfig(f.config, read, report)
+		path := f.config
+		if !f.set["config"] {
+			if found, err := foundConfig(false, f.config); err == nil {
+				path = found // the work folder's, as ygg run takes it; a refusal here leaves f.config, and checkConfig says why
+			}
+		}
+		factory = checkConfig(path, read, report)
 	}
 	if factory != nil {
 		c.checkCredentials(factory, report)

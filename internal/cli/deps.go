@@ -42,7 +42,7 @@ func (c *command) deps(args []string) int {
 		return ExitRefused
 	}
 	f, pos, ok := c.parse("project deps bump", args[1:], 2, func(fs *flag.FlagSet, f *flags) {
-		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
+		fs.StringVar(&f.config, "config", "", "the factory config, the one `file` that is tried (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 		fs.StringVar(&f.canary, "canary", "", "the product that takes the bump first: a leaf of the project: a path from the project, or absolute")
 		fs.Func("rollout", "a product that takes the bump after the canary passes: a leaf of the project; repeat it for more", func(v string) error {
 			f.rollout = append(f.rollout, v)
@@ -55,6 +55,10 @@ func (c *command) deps(args []string) int {
 	}
 	if f.canary == "" {
 		return c.refuse(errors.New("deps bump needs --canary"))
+	}
+	var err error
+	if f.config, err = foundConfig(f.set["config"], f.config); err != nil {
+		return c.refuse(err)
 	}
 	cfg, err := loadFactory(f.config)
 	if err != nil {
