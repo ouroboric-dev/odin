@@ -548,22 +548,23 @@ func settleLands(ctx context.Context, l *leaf.Leaf, rec *run.LeafRecord, main st
 	return nil
 }
 
-// recordLand records in rec, whose lands are settled (settleLands), that a land of the leaf's task is about to move main from
-// base to head.
+// recordLand records in rec, whose lands are settled (settleLands), that a land is about to move main from base to head.
 func recordLand(ctx context.Context, l *leaf.Leaf, rec *run.LeafRecord, base, head string) error {
-	work := rec.Checkpoint // the task's work, before main was merged into it
+	work := rec.Checkpoint // the work, before main was merged into it
 	if base != head {
 		rec.TaskLands = append(rec.TaskLands, run.TaskLand{Base: base, Head: head})
 		return nil
 	}
-	// Main holds the branch already: by the lands above, or because somebody else put the task's work there.
-	past := []string{"^" + rec.TaskBase}
+	// Main holds the branch already: by the lands above, or because somebody else put the work there. Without a
+	// task, the run's start is where the work is looked back from.
+	from := cmp.Or(rec.TaskBase, rec.Base)
+	past := []string{"^" + from}
 	for _, t := range rec.TaskLands {
 		past = append(past, "^"+t.Head)
 	}
 	more, err := l.Git(ctx, append([]string{"rev-list", "--max-count=1", work}, past...)...)
 	if err == nil && more != "" {
-		rec.TaskLands = append(rec.TaskLands, run.TaskLand{Base: rec.TaskBase, Head: work, Found: true})
+		rec.TaskLands = append(rec.TaskLands, run.TaskLand{Base: from, Head: work, Found: true})
 	}
 	return err
 }

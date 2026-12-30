@@ -386,8 +386,9 @@ type LeafRecord struct {
 	// TaskBase is the leaf's main when the task working in it now started: a task given up after its merge landed puts main
 	// back to what it was before its lands (spec §7.3).
 	TaskBase string `json:"task_base,omitempty"`
-	// TaskLands is what the lands of that task do to main, in order. Each is recorded before main moves, so a land that
-	// was stopped is known: it moved main when its commits are on main. A run saved before the field was there has none.
+	// TaskLands is what the lands do to main, in order: of the task working in it, and of merge nodes outside one.
+	// Each is recorded before main moves, so a land that was stopped is known: it moved main when its commits are on
+	// main. A run saved before the field was there has none.
 	TaskLands []TaskLand `json:"task_lands,omitempty"`
 	// LandedBefore is Landed when that task started: Landed goes back to it when the task is taken back. Nil when no
 	// task works in the leaf, and in a run saved before the field was there.
