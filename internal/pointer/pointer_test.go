@@ -254,3 +254,70 @@ func TestMoveLooksAtStagedSubmodulesToo(t *testing.T) {
 		t.Errorf("Move() = %v, want a refusal naming the staged lib", err)
 	}
 }
+
+// A person commits to main after the landing: main is ahead of the leaf and holds the landed commit.
+// The move takes main as it is, runs the checks on its tip, and moves the pointer to it.
+func TestMoveTakesMainAheadOfTheLeaf(t *testing.T) {
+	_, parent, spec := landed(t)
+	if _, err := spec.Leaf.Git(ctx, "switch", "-q", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spec.Leaf.Dir(), "person.txt"), []byte("a person's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "person.txt"}, {"commit", "-q", "-m", "a person's person.txt"}} {
+		if _, err := spec.Leaf.Git(ctx, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tip, err := spec.Leaf.Rev(ctx, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := spec.Leaf.Git(ctx, "switch", "-q", "ygg/run1"); err != nil { // the leaf stands at the landed commit again
+		t.Fatal(err)
+	}
+	spec.To = tip
+	atCheck := ""
+	spec.Check = func(ctx context.Context) error {
+		head, err := spec.Leaf.Head(ctx)
+		if err != nil {
+			return err
+		}
+		atCheck = head
+		return nil
+	}
+	res, err := Move(ctx, spec)
+	if err != nil {
+		t.Fatalf("Move() = %v", err)
+	}
+	if atCheck != tip {
+		t.Errorf("the checks ran at %s, want main's tip %s", atCheck, tip)
+	}
+	if got := gitlink(t, parent.Dir, "repos/api"); got != tip || res.To != tip || res.Commit == "" {
+		t.Errorf("the gallery points at %s (result %+v), want %s", got, res, tip)
+	}
+	if head, _ := spec.Leaf.Head(ctx); head != tip {
+		t.Errorf("the leaf stands at %s, want main's tip %s", head, tip)
+	}
+}
+
+// Main no longer holds the leaf's commit: the move refuses and stands the leaf where it was.
+func TestMoveRefusesAHeadThatMainDoesNotHold(t *testing.T) {
+	_, parent, spec := landed(t)
+	landedCommit := spec.To
+	if _, err := spec.Leaf.Git(ctx, "update-ref", "refs/heads/main", landedCommit+"^"); err != nil { // main back to before the landing
+		t.Fatal(err)
+	}
+	spec.To = landedCommit + "^"
+	before := gitlink(t, parent.Dir, "repos/api")
+	if _, err := Move(ctx, spec); err == nil {
+		t.Error("Move() succeeded, want a refusal: main does not hold the leaf's commit")
+	}
+	if got := gitlink(t, parent.Dir, "repos/api"); got != before {
+		t.Error("the pointer moved although main does not hold the leaf's commit")
+	}
+	if head, _ := spec.Leaf.Head(ctx); head != landedCommit {
+		t.Errorf("the leaf stands at %s, want the landed commit %s", head, landedCommit)
+	}
+}
