@@ -23,7 +23,7 @@ import (
 type Spec struct {
 	Parent     tree.Node                       // the umbrella whose pointer moves
 	Child      string                          // the leaf's path in it
-	Leaf       *leaf.Leaf                      // the leaf, checked out at To
+	Leaf       *leaf.Leaf                      // the leaf, checked out at To, or at a commit To holds, which the move stands it at
 	To         string                          // the commit the pointer moves to
 	Lock       string                          // the parent's lock file
 	Check      func(ctx context.Context) error // the leaf's checks, at To; nil when they do not run again (land checked To)
@@ -54,7 +54,9 @@ func (r *Refused) Error() string { return fmt.Sprintf("pointer move refused (%s)
 func (r *Refused) Unwrap() error { return r.Err }
 
 // Move moves the pointer under the parent's lock. A generated file under half its rows is a
-// *shrink.Error unless SkipShrink is set; failed checks are a *Refused. Either way nothing moves.
+// *shrink.Error unless SkipShrink is set; failed checks are a *Refused. Either way nothing moves. When the leaf
+// stands at a commit To holds, main has moved forward from it: the move takes To as it is, stands the leaf at To
+// so the checks run on that commit, and moves the pointer to it. A leaf that To does not hold is refused.
 func Move(ctx context.Context, s Spec) (Result, error) {
 	release, err := lock.Take(s.Lock)
 	if err != nil {
@@ -70,8 +72,15 @@ func Move(ctx context.Context, s Spec) (Result, error) {
 	if res.From == s.To {
 		return res, nil
 	}
-	if head, err := s.Leaf.Head(ctx); err != nil || head != s.To {
-		return res, fmt.Errorf("the leaf %s is at %s, not %s; check it out at the commit the pointer moves to", s.Child, head, s.To)
+	if head, err := s.Leaf.Head(ctx); err != nil {
+		return res, err
+	} else if head != s.To {
+		if _, err := s.Leaf.Git(ctx, "merge-base", "--is-ancestor", head, s.To); err != nil {
+			return res, fmt.Errorf("the leaf %s is at %s, not %s, and %s does not hold it: check the leaf out at the commit the pointer moves to, or put main back to the leaf's commit and resume", s.Child, head, s.To, s.To)
+		}
+		if _, err := s.Leaf.Git(ctx, "switch", "-q", "--detach", s.To); err != nil {
+			return res, err
+		}
 	}
 	if err := nothingStaged(ctx, p); err != nil {
 		return res, err

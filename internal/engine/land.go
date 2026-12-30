@@ -397,10 +397,12 @@ func keptNote(commit string, kept []run.CheckRecord) string {
 
 // runPointer moves n's leaf pointer in the leaf's parent umbrella to the leaf's main, one level
 // (spec §3.4), under the parent's lock: n's pack checks run in the leaf at that commit, its
-// acceptance checks in the parent, and the shrink guard reads the parent's generated files. With n's
-// recheck: changed, the leaf's checks do not run when that commit is the one the leaf's last land
-// checked and landed (change checks-run-once); the acceptance checks always run. A shrunk file stops
-// the run at the hard approval point shrink-guard; failed checks fail the node.
+// acceptance checks in the parent, and the shrink guard reads the parent's generated files. When main
+// is ahead of the leaf and holds the landed commit, the move takes main as it is and runs the checks
+// on it; a main that does not hold the landed commit stops the node. With n's recheck: changed, the
+// leaf's checks do not run when that commit is the one the leaf's last land checked and landed
+// (change checks-run-once); the acceptance checks always run. A shrunk file stops the run at the hard
+// approval point shrink-guard; failed checks fail the node.
 func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	attempt, err := startAttempt(r, n)
 	if err != nil {
@@ -433,6 +435,17 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	if judged, ok := r.State.Judged[n.ID]; ok && judged != to {
 		// A pointer-contract gate judged the move to another commit; main moved on since (spec §3.4).
 		return &nodeFailure{fmt.Errorf("main of %s is at %.12s, but the pointer-contract gate judged the move to %.12s; no command runs the gate again: move main of %s back to that commit and resume, or start a new run", n.Repo, to, judged, n.Repo)}
+	}
+	if head, err := l.Head(ctx); err != nil {
+		return err
+	} else if head != to {
+		// Main is ahead of the leaf. The move takes main as it is only when main holds the landed commit: a main
+		// put back before the landing has the run's work off it, and the move must stop, not take main as it is.
+		if rec := r.State.Leaves[n.Repo]; rec.Landed != "" {
+			if _, err := l.Git(ctx, "merge-base", "--is-ancestor", rec.Landed, to); err != nil {
+				return &nodeFailure{fmt.Errorf("main of %s is at %.12s, which does not hold the landed commit %.12s; put main back to that commit and resume, or start a new run", n.Repo, to, rec.Landed)}
+			}
+		}
 	}
 	if err := shipRouting(r, n, attempt, parent); err != nil {
 		return err
