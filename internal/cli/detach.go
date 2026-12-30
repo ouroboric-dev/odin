@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -84,6 +85,10 @@ var beforeAnswerActs func()
 
 // beforeDetachedWord is for a test: the second process calls it once it left the terminal, before it says so.
 var beforeDetachedWord = func(c *command, runDir string) {}
+
+// openedWait is how long the second process waits for the first one to open the files of what it copied, before it
+// goes on to the wait, which sweeps them. A test gives it less.
+var openedWait = 10 * time.Second
 
 const (
 	wordMarked   = "marked"
@@ -364,7 +369,7 @@ func (c *command) leaveTerminal(runDir string) error {
 	}
 	_, _ = fmt.Fprintln(s.words, wordDetached+string(data)) // the first process may be gone: the run goes on
 	// The wait sweeps the files away as it begins: the first process has them open before that.
-	for timeout := time.After(10 * time.Second); ; {
+	for timeout := time.After(openedWait); ; {
 		select {
 		case word, ok := <-s.said:
 			if ok && word != wordOpened {
@@ -625,12 +630,18 @@ func followWords(words <-chan string, signals <-chan os.Signal, stops io.Writer,
 				if err := json.Unmarshal([]byte(strings.TrimPrefix(word, wordDetached)), &names); err != nil {
 					return 0, ended
 				}
-				paths = []string{string(names.Out), string(names.Err)}
-				for i, to := range []io.Writer{out, errw} {
-					t, err := waiter.OpenTail(paths[i], to)
+				for _, named := range []struct {
+					path string
+					to   io.Writer
+				}{{string(names.Out), out}, {string(names.Err), errw}} {
+					t, err := waiter.OpenTail(named.path, named.to)
 					if err != nil {
+						if errors.Is(err, fs.ErrNotExist) {
+							continue // the wait swept the file before this process opened it: the code is still to come
+						}
 						return 0, err
 					}
+					paths = append(paths, named.path)
 					tails = append(tails, t)
 				}
 				_, _ = fmt.Fprintln(stops, wordOpened)
