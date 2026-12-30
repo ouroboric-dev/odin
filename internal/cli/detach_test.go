@@ -53,6 +53,10 @@ func secondOfATest(value string) int {
 			}
 		case "hold":
 			beforeDetachedWord = func(*command, string) { holdWhile(path) }
+		case "wait":
+			if d, err := time.ParseDuration(path); err == nil {
+				openedWait = d
+			}
 		case "asked": // an answer is held before it acts
 			beforeAnswerActs = func() { holdWhile(path) }
 		case "stepped": // <step>:<path> holds the engine at the step
@@ -920,6 +924,31 @@ func TestASecondSignalLetsAFrozenProcessBe(t *testing.T) {
 		}
 		twice(t, first)
 	})
+}
+
+// A first process stopped while the second one leaves the terminal hears the code all the same: the second one
+// goes on to the wait without it, and the wait sweeps the files of what it copied, but the first one goes on to
+// the code, and does not end on a missing file.
+func TestAFirstProcessStoppedPastTheOpenedWaitStillHearsTheCode(t *testing.T) {
+	t.Parallel()
+	p := detachedProject(t)
+	hold := holding(t, p, "wait=50ms;hold=")
+	first := p.begin(t, p.startItem(t).Args[1:]...)
+	heldAt(t, hold) // the second process is between leaving the terminal and saying so
+	if err := syscall.Kill(first.cmd.Process.Pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(hold); err != nil { // the second one says so, and waits no longer for the first one
+		t.Fatal(err)
+	}
+	p.found(t)
+	until(t, "the wait", &buffer{}, func() bool { held, _ := waiter.Held(p.runDir); return held })
+	if err := syscall.Kill(first.cmd.Process.Pid, syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	if code := first.ended(t); code != ExitStopped || strings.Contains(first.said.String(), "no such file") {
+		t.Errorf("exit %d:\n%s", code, first.said)
+	}
 }
 
 // A first process that was told to stop before it listened starts no second one.
