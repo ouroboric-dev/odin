@@ -19,12 +19,16 @@ import (
 )
 
 func defineBacklog(fs *flag.FlagSet, f *flags) {
-	fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
+	fs.StringVar(&f.config, "config", "", "the factory config, the one `file` that is tried (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 	fs.BoolVar(&f.json, "json", false, "print JSON")
 }
 
 // backlogConfig resolves the project's tracker setup; a refusal comes before any adapter runs.
 func (c *command) backlogConfig(f *flags) (*backlog.Config, int) {
+	var err error
+	if f.config, err = foundConfig(f.set["config"], f.config); err != nil {
+		return nil, c.backlogFail(err)
+	}
 	cfg, err := c.trackerConfig(f.project, f.project, f.config)
 	if err != nil {
 		return nil, c.backlogFail(err)
@@ -330,7 +334,7 @@ func (c *command) backlogUpdate(args []string) int {
 // backlogDelete runs ygg backlog delete: removes one item, after the person says yes.
 func (c *command) backlogDelete(args []string) int {
 	f, pos, ok := c.parse("backlog delete", args, 1, func(fs *flag.FlagSet, f *flags) {
-		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
+		fs.StringVar(&f.config, "config", "", "the factory config, the one `file` that is tried (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 		fs.BoolVar(&f.yes, "yes", false, "delete without asking")
 	})
 	if !ok {

@@ -26,7 +26,7 @@ func (c *command) graph(args []string) int {
 	var config, project, runID string
 	fs := flag.NewFlagSet("ygg graph", flag.ContinueOnError)
 	fs.SetOutput(c.err)
-	fs.StringVar(&config, "config", "factory.yaml", "the factory config")
+	fs.StringVar(&config, "config", "", "the factory config, the one `file` that is tried (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 	fs.IntVar(&port, "port", 0, "the port on 127.0.0.1 to serve the page on; 0 takes a free one")
 	fs.StringVar(&project, "project", ".", "the project whose runs the page lists")
 	fs.StringVar(&runID, "run", "", "a run of the project for the page to open on")
@@ -44,6 +44,13 @@ func (c *command) graph(args []string) int {
 	if len(pos) > 1 {
 		shell.Tell(c.err, "ygg graph: want at most 1 argument, got %d\n%s", len(pos), shell.Own(usage))
 		return ExitRefused
+	}
+	named := false
+	fs.Visit(func(fl *flag.Flag) { named = named || fl.Name == "config" })
+	if found, err := foundConfig(named, config); err != nil {
+		return c.refuse(err)
+	} else {
+		config = found
 	}
 	if port < 0 || port > 65535 {
 		return c.refuse(fmt.Errorf("--port %d is no port", port))

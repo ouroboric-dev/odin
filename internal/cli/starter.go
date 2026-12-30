@@ -24,7 +24,7 @@ const (
 // stages nothing.
 func (c *command) starter(args []string) int {
 	f, pos, ok := c.parse("project init", args, -1, func(fs *flag.FlagSet, f *flags) {
-		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config, whose realms.dir holds the realms the umbrella pins")
+		fs.StringVar(&f.config, "config", "", "the factory config, whose realms.dir holds the realms the umbrella pins (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 		fs.BoolVar(&f.replace, "replace", false, "overwrite a file that differs from the render, when git tracks it with no change to commit (.gitignore is never overwritten: its missing lines are appended)")
 		fs.BoolVar(&f.dryRun, "dry-run", false, "write nothing; print what would be written")
 	})
@@ -42,6 +42,10 @@ func (c *command) starter(args []string) int {
 	refuse := func(err error) int {
 		shell.Tell(c.err, "ygg project init: %s\n", strings.TrimPrefix(err.Error(), "starter: ")) // Gungnir's renderer says starter: too
 		return starterRefused
+	}
+	var err error
+	if f.config, err = foundConfig(f.set["config"], f.config); err != nil {
+		return refuse(err)
 	}
 	cfg, err := loadFactory(f.config)
 	if err != nil {

@@ -375,7 +375,7 @@ func (c *command) runStart(args []string) int {
 		return c.refuse(err)
 	}
 	f.place = runcopy.Place{Dir: f.project, Project: f.project}
-	if f.config, err = runConfig(f); err != nil {
+	if f.config, err = foundConfig(f.set["config"], f.config); err != nil {
 		return c.refuse(err)
 	}
 	if !f.set["config"] {
