@@ -129,17 +129,24 @@ func (c *command) libraryGraphs(configPath string, f *schema.Factory, pins *sche
 	}
 	var graphs []namedGraph
 	var looked []string
+	which := "none, since the config names none"
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if !run.LibraryGraph(name, f) {
 			// A pack of the store has no slash in its name, and a run takes the name of an unknown library for a folder.
 			if lib, _, is := strings.Cut(name, "/"); is && f.Libraries[lib] == (schema.LibraryDir{}) {
+				which = "none"
 				report("WARN", "graphs", name+": not looked at: the config has no library "+lib+has)
 			}
 			continue
 		}
 		g, err := run.GraphOfLibrary(f, pins, project, name)
 		if err != nil {
-			report("WARN", "graphs", name+": not looked at: "+err.Error())
+			which = "none"
+			why := err.Error()
+			if c.noFolders && len(f.Params[name]) > 0 { // the reason can quote a value of params, which is free text
+				why = "it or its params are refused; ygg doctor says why"
+			}
+			report("WARN", "graphs", name+": not looked at: "+why)
 			continue
 		}
 		graphs, looked = append(graphs, namedGraph{name, g}), append(looked, name)
@@ -147,7 +154,6 @@ func (c *command) libraryGraphs(configPath string, f *schema.Factory, pins *sche
 	if len(f.Libraries) == 0 {
 		return nil
 	}
-	which := "none, since the config names none"
 	if len(looked) > 0 {
 		which = strings.Join(looked, ", ") + ", which the config names"
 	}
