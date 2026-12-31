@@ -243,6 +243,11 @@ func TestARunKeepsTheChoiceOfItsGraph(t *testing.T) {
 		t.Fatalf("Start() of a role with two models = %v", err)
 	}
 
+	// The same is said before the project is copied.
+	if err := CheckGraph(Options{Config: replaceConfig(t, flow, parts, ""), Graph: "flow/toy", Hooks: hooks}, nil); err == nil || !strings.Contains(err.Error(), "runs a role with one model") {
+		t.Errorf("CheckGraph() of a role with two models = %v", err)
+	}
+
 	r, o, err := start("replace:\n  flow/toy:\n    planner: { agent: claude-code, model: sonnet }\n")
 	if err != nil {
 		t.Fatal(err)
