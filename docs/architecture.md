@@ -1727,8 +1727,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`internal/cli/doctor_endpoints.go`). It warns when a `context` is above what the server runs with, when the price of an OpenRouter model
   differs from the public list or its `efforts` have `off` while the model always reasons, when an endpoint of the operator's own on another machine has a credential and says `paid: false`, and when
   its `url` there is `http`. A `SKIP` line says what it could not check: all of `claude`, which gives no list without a credential, and a
-  context that the list does not name. It warns of a model whose name at the operator's own server looks like the path of a file, by the rule with which a redacted report hides such a name (`pathOfModel`: a name with more than one slash is taken for a path too), since the ledger and
-  the views of a run show that name, and never prints the path. A server that wants a credential, and whose entry names none, is a warning. An endpoint that does not answer is a warning, never an error.
+  context that the list does not name. It speaks of a model whose name at the operator's own server looks like the path of a file, by the rule with which a redacted report hides such a name (`pathOfModel`: a name with more than one slash is taken for a path too), since the ledger and
+  the views of a run show that name, and never prints the path. That is a warning, and an `OK` line for a name with nothing of a path but its slashes, which can be the server's own (`clearlyPath`). A server that wants a credential, and whose entry names none, is a warning. An endpoint that does not answer is a warning, never an error.
 - What `ygg doctor` says of credentials, places, adapters and the gateway's image goes by the choices of `roles`, of `replace` and of the
   library graphs that the config names in `default_graph`, `params` or `replace`. Of those graphs and of the packs in `graphs.dir` it prints the
   remarks of the run's own table (`run.LookAt`), such as a step that may get pictures and whose model reads none, or why a
@@ -1897,7 +1897,8 @@ sandbox opens no host of a provider.
   the socket for a server on this machine, and what gives its credential, or nothing). A `url` that no gateway serves, a
   server on this machine without a socket, and `claude` or `openrouter` without a credential are refused before the
   credential's command runs.
-- **An endpoint that only done steps use** (change model-endpoints) never refuses, stops or fails a run. Its gateway is
+- **An endpoint that only done steps use** (change model-endpoints) never refuses, stops or fails a run, but for a realm that
+  opens the host of an endpoint of the config: that is refused at every start and resume, whatever is left to do. Its gateway is
   there for a rejection that sends the work back. When the choice of the run (`--serve`, a run file, `serve`) does not
   name it, it is not opened, and its credential is not asked for. Else it is opened as the others are. When its credential
   cannot be had, when its gateway does not start, or when the gateway is given up later, `ygg` says so once and the run
@@ -1966,7 +1967,8 @@ sandbox opens no host of a provider.
   a 429 that is still there after five minutes, pauses the run (exit code 4). Anything else stops it (exit code 1) and
   spends no attempt. The message names the endpoint, the model, the effort, the steps and the status, and what may help:
   another effort for a 400 or a 500, the model's name for a 404, the credential for a 401, and for no answer or a 503
-  of a server of the operator's own that the model may have to be loaded first. An error inside an answer is judged by
+  of a server of the operator's own that the model may have to be loaded first. After another 5xx it says to try again
+  later, and after a 200 that was no whole answer that the `url` of such a server may be wrong. An error inside an answer is judged by
   its code. An interrupt ends the wait at once, and the gateway drops its request when it ends with the run. After 15
   seconds the terminal says what `ygg` waits for.
 - **The engine's client** runs in a process group of its own, so an interrupt of the terminal does not end a removal.

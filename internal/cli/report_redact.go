@@ -264,9 +264,14 @@ func (c *command) foldersOf(dir, config string) []string {
 
 // pathOfModel reports whether an endpoint's own name of a model is the path of a file, by which llama-server and vLLM call
 // one that got no name. It can name a person. acme/model is no path; more folders than one are taken for one. The report hides such a
-// name, and doctor warns of it.
+// name, and doctor speaks of it.
 func pathOfModel(name string) bool {
-	return pathForm.MatchString(name) || strings.Count(name, "/") > 1 || strings.Contains(name, "/") && strings.Contains(strings.ToLower(name), ".gguf")
+	return clearlyPath(name) || strings.Count(name, "/") > 1
+}
+
+// clearlyPath is pathOfModel without a name that has folders and nothing else of a path: some providers name their models so.
+func clearlyPath(name string) bool {
+	return pathForm.MatchString(name) || strings.Contains(name, "/") && strings.Contains(strings.ToLower(name), ".gguf")
 }
 
 // pathForm is what a path has and no name: how it begins, with a drive too, or a backslash.

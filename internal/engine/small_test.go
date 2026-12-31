@@ -128,8 +128,9 @@ func TestHowASmallRequestFails(t *testing.T) {
 		"403":                 {gateway.Small{Status: 403}, nil, run.StatusFailed, []string{"it answered 403. This is"}, false},
 		"529":                 {gateway.Small{Status: 529}, nil, run.StatusFailed, []string{"it answered 529, at the last of 4 tries. " + later}, false},
 		"502 inside a 200":    {gateway.Small{Status: 200, Failed: code(502)}, nil, run.StatusFailed, []string{"its answer holds the error 502, at the last of 4 tries. " + later}, false},
-		"an error, no code":   {gateway.Small{Status: 200, Failed: &gateway.Failure{}}, nil, run.StatusFailed, []string{"its answer holds an error with no code"}, false},
-		"half an answer":      {gateway.Small{Status: 200}, nil, run.StatusFailed, []string{"not with one whole answer"}, false},
+		"an error, no code":   {gateway.Small{Status: 200, Failed: &gateway.Failure{}}, nil, run.StatusFailed, []string{"its answer holds an error with no code, at the last of 4 tries. " + later}, false},
+		"504":                 {gateway.Small{Status: 504}, nil, run.StatusFailed, []string{"it answered 504, at the last of 4 tries. " + later}, false},
+		"half an answer":      {gateway.Small{Status: 200}, nil, run.StatusFailed, []string{"it answered 200, and not with one whole answer, at the last of 4 tries. The url of endpoints.rack may be wrong: look whether it is that of a server which speaks openai."}, false},
 		"a refused name":      {gateway.Small{Refused: "a model's name that lets the provider choose"}, nil, run.StatusFailed, []string{"the gateway sent nothing, since it refuses a model's name that lets the provider choose"}, false},
 		"the gateway is lost": {gateway.Small{}, lostGateway{}, run.StatusFailed, []string{"the gateway ended 4 times in 10 minutes"}, true},
 		"the gateway is mute": {gateway.Small{}, errors.New("the gateway did not answer"), run.StatusFailed, []string{"the gateway did not answer. This is a fault of the factory, and no attempt was spent."}, false},
@@ -153,6 +154,9 @@ func TestHowASmallRequestFails(t *testing.T) {
 				if !strings.Contains(msg, want) {
 					t.Errorf("the message lacks %q: %s", want, msg)
 				}
+			}
+			if c.a.Status == 200 && c.a.Failed == nil && strings.Contains(msg, "again later") {
+				t.Errorf("the message says to wait: %s", msg)
 			}
 			if strings.Contains(msg, "sent-qwen") {
 				t.Errorf("the message holds the endpoint's own name of the model: %s", msg)

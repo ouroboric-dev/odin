@@ -340,6 +340,50 @@ func TestAResumeNeedsNoEndpointOfADoneTask(t *testing.T) {
 	}
 }
 
+// A realm that opens the host of an endpoint is no need of a step, so the resume is refused whatever is left to do.
+func TestARealmThatOpensAnEndpointIsRefusedAtAnyResume(t *testing.T) {
+	t.Parallel()
+	const host = "proxy.golang.org" // the realm of the toy opens it
+	for name, c := range map[string]struct {
+		position int
+		serve    string
+		url      string
+	}{
+		"one that a step left uses":   {2, "", "http://127.0.0.1:18081/v1"},
+		"one that no step uses":       {2, "", "http://127.0.0.1:18080/v1"},
+		"no step is left":             {3, "", "http://127.0.0.1:18080/v1"},
+		"and the choice names no one": {3, "home", "http://127.0.0.1:18081/v1"},
+	} {
+		s := newSpareRun(t, claudeAndRack)
+		st, err := LoadState(Dir(s.project, s.id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Position = c.position
+		text := strings.Replace(s.text, c.url, "https://"+host+"/v1", 1)
+		if err := errors.Join(st.Save(Dir(s.project, s.id)), os.WriteFile(s.config, []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		s.fresh()
+		var opts []OpenOption
+		if c.serve != "" {
+			opts = append(opts, WithServe(c.serve))
+		}
+		r, err := OpenWith(ctx, s.project, s.id, "", s.hooks, append(opts, WithCredentials(holderOf(t, s.config)))...)
+		if err == nil {
+			r.Close()
+			t.Errorf("%s: the run goes on", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "opens the host of endpoints.") || !strings.Contains(err.Error(), "start a new run") || strings.Contains(err.Error(), host) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Stat(s.asked); err == nil {
+			t.Errorf("%s: a credential was asked for", name)
+		}
+	}
+}
+
 // A run whose steps left ask no model needs no engine for a gateway either.
 func TestOnlySpareEndpoints(t *testing.T) {
 	t.Parallel()
