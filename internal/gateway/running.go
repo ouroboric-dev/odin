@@ -14,6 +14,8 @@ import (
 type Try interface {
 	// Gateway is what the session is given.
 	Gateway() *gungnir.SessionGateway
+	// Signed is closed when an answer to it held signed reasoning that its program would not send back.
+	Signed() <-chan struct{}
 	// Finish ends the try and returns what the gateway said of it.
 	Finish(ctx context.Context) Report
 }

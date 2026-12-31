@@ -92,13 +92,13 @@ func openAIKind(code int, lastTry bool) gungnir.FailureKind {
 
 // judge is judgeAt for claude.
 func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped, lastTry bool) (gungnir.Result, error) {
-	return judgeAt(schema.EndpointClaude, r, res, err, rep, capped, lastTry)
+	return judgeAt(run.Step{Endpoint: schema.EndpointClaude}, r, res, err, rep, capped, lastTry)
 }
 
-// judgeAt returns how a session at the endpoint at ended: the adapter's result and error, or a *gungnir.SessionError of its
+// judgeAt returns how a session of st ended: the adapter's result and error, or a *gungnir.SessionError of its
 // own when the report decides. The first row of R19 that fits decides. A session that succeeded is not judged. lastTry
 // says that no retry is left.
-func judgeAt(at string, r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped, lastTry bool) (gungnir.Result, error) {
+func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped, lastTry bool) (gungnir.Result, error) {
 	if err == nil && res.Status != gungnir.StatusFailed {
 		return res, nil
 	}
@@ -115,9 +115,13 @@ func judgeAt(at string, r *run.Run, res gungnir.Result, err error, rep gateway.R
 	if rep.Rejected {
 		return as(gungnir.FailureInfra, rejectedMessage(r, held), true)
 	}
+	if rep.Signed {
+		return as(gungnir.FailureInfra, signedMessage(r, held, st), true)
+	}
 	if capped {
 		return res, err
 	}
+	at := st.Endpoint
 	claude := at == schema.EndpointClaude || at == "" // "" is an agent that asks no model
 	var kind gungnir.FailureKind                      // of the table for openai, and what it says
 	var answer string
@@ -189,8 +193,9 @@ func judgeAt(at string, r *run.Run, res gungnir.Result, err error, rep gateway.R
 }
 
 // rejectedMessage is the proposal's message of the first row, the only one that says to replace the token. It names the
-// endpoint that rejected it, which need not be that of the session, and where the token comes from: the config's command, or else the variable. also is said before the command to run, which
-// ends the message: a full stop after it follows the run's id alone, never the path of --project.
+// endpoint that rejected it, which need not be that of the session, and where the token comes from: the config's command,
+// or else the variable. also is said before the command to run, which
+// ends the message.
 func rejectedMessage(r *run.Run, also string) string {
 	endpoint := r.Gateway.RejectedAt()
 	command, variable := credentials.SourceOf(r.Setup.Config, endpoint)
@@ -198,12 +203,7 @@ func rejectedMessage(r *run.Run, also string) string {
 	if len(command) > 0 {
 		from = "where the command " + filepath.Base(command[0]) + " gets it"
 	}
-	msg := "endpoints." + endpoint + ": the provider rejected the token (401), twice." + also + " Replace it " + from + ", then run: " +
-		r.State.Command("run resume")
-	if r.State.CommandProject == "" {
-		msg += "."
-	}
-	return msg
+	return "endpoints." + endpoint + ": the provider rejected the token (401), twice." + also + " Replace it " + from + ", then run: " + resumeCommand(r)
 }
 
 func inBrackets(s string) string {
@@ -282,15 +282,21 @@ func beginAtGateway(ctx context.Context, r *run.Run, sp sessionSpec) (run.Gatewa
 }
 
 // untilLost ends the context of a session of step when a provider rejects its token: every live session stops at once. One
-// with a gateway also ends when that one cannot be started again.
-func untilLost(ctx context.Context, g run.Gateway, step string) (context.Context, context.CancelFunc) {
+// with a gateway, gs, also ends when that one cannot be started again, or says that the session had signed reasoning.
+func untilLost(ctx context.Context, g run.Gateway, step string, gs run.GatewaySession) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
 	givenUp := g.GivenUp(step) // nil for a step with none
+	var signed <-chan struct{}
+	if gs != nil {
+		signed = gs.Signed()
+	}
 	go func() {
 		select {
 		case <-g.Rejected():
 			cancel()
 		case <-givenUp:
+			cancel()
+		case <-signed:
 			cancel()
 		case <-ctx.Done():
 		}
