@@ -151,7 +151,7 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 	if last := rep.Last; last != nil {
 		switch {
 		case last.Kind != "":
-			msg := "the gateway refused " + refusalText(*last) + "." + fault
+			msg := gatewayOf(st) + " refused " + refusalText(*last) + "." + fault
 			if slices.Contains(refusedAgain, last.Kind) {
 				return as(gungnir.FailureInfra, msg+notAgain, true)
 			}
@@ -190,16 +190,18 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 	case errors.Is(rep.Gone, gateway.ErrGivenUp): // its text is the whole message, so no hint follows it
 		return as(gungnir.FailureInfra, rep.Gone.Error(), true)
 	case rep.Gone != nil:
-		return transient("the gateway ended while the session ran: " + rep.Gone.Error() + ".")
+		return transient(gatewayOf(st) + " ended while the session ran: " + rep.Gone.Error() + ".")
 	case rep.Died != nil: // it was started again, and no answer of the session followed
-		return transient("the gateway ended while the session ran: " + rep.Died.Error() + ".")
+		return transient(gatewayOf(st) + " ended while the session ran: " + rep.Died.Error() + ".")
 	case kind == gungnir.FailureTransient:
 		return transient(answer + ".")
+	case rep.Cut && !claude:
+		return transient("the connection to the endpoint " + at + " broke, and no answer followed.")
 	case rep.Cut:
 		return transient("the connection to the provider broke, and no answer followed.")
 	case rep.NoReport:
 		// A machine that stalls for a while must not end an unattended run.
-		return transient("the gateway did not report the session's end in time.")
+		return transient(gatewayOf(st) + " did not report the session's end in time.")
 	case !claude && rep.Asked && rep.Last == nil && known == gungnir.FailureAgent:
 		// The session asked, and nothing answered. A reason of its own, such as its sandbox's end, comes first.
 		return transient("the endpoint " + at + " gave this session no answer. Look whether the server runs.")
@@ -233,6 +235,14 @@ func inBrackets(s string) string {
 	return " (" + s + ")"
 }
 
+// gatewayOf is the gateway of the endpoint of st in the words of a message: a run can have several.
+func gatewayOf(st run.Step) string {
+	if st.Endpoint == "" {
+		return "the gateway"
+	}
+	return "the gateway of " + st.Endpoint
+}
+
 // refusalText names what a refusal of the gateway refused. The gateway made a name that came from the session fit to
 // be written.
 func refusalText(a gateway.Answer) string {
@@ -250,7 +260,7 @@ const maxWarnings = 50
 // gatewayWarnings keeps a warning for each thing that a session was refused and still succeeded (succeeded), and for
 // each request to count tokens that was refused or failed, which decides nothing. Each is kept once in a run, and the
 // run ends with them.
-func gatewayWarnings(r *run.Run, rep gateway.Report, succeeded bool) {
+func gatewayWarnings(r *run.Run, st run.Step, rep gateway.Report, succeeded bool) {
 	kept := map[string]bool{}
 	for _, w := range r.State.GatewayWarnings {
 		kept[w] = true
@@ -267,11 +277,11 @@ func gatewayWarnings(r *run.Run, rep gateway.Report, succeeded bool) {
 	}
 	for _, a := range rep.Refused {
 		if succeeded || a.Path == countPath {
-			add("the gateway refused " + refusalText(a) + ", and the session still succeeded or went on. If sessions need it, update ygg or file this line")
+			add(gatewayOf(st) + " refused " + refusalText(a) + ", and the session still succeeded or went on. If sessions need it, update ygg or file this line")
 		}
 	}
 	for _, a := range rep.CountFailed {
-		add(fmt.Sprintf("a request to %s was answered %d%s. It decides nothing, and there is nothing to do unless it repeats", a.Path, a.Status, inBrackets(a.Type)))
+		add(fmt.Sprintf("a request to %s at %s was answered %d%s. It decides nothing, and there is nothing to do unless it repeats", a.Path, st.Endpoint, a.Status, inBrackets(a.Type)))
 	}
 	r.State.GatewayWarningsLeft += rep.CountFailedLeft
 	if succeeded {

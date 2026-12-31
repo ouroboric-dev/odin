@@ -51,7 +51,7 @@ func TestSignedReasoningEndsOneSession(t *testing.T) {
 		t.Fatalf("Advance() = %+v, %v; want the run stopped", out, err)
 	}
 	msg := out.Err.Error()
-	for _, want := range []string{"build-spec", "the model qwen", "endpoints.rack", "opencode does not send", "no attempt was spent", "ygg run resume"} {
+	for _, want := range []string{"build-spec", "the model qwen", "endpoints.rack", "opencode does not send", "no attempt was spent", "uncommitted work", "ygg run resume"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("the message lacks %q: %s", want, msg)
 		}
@@ -131,5 +131,8 @@ func TestTheWaysOn(t *testing.T) {
 	if want := signedMessage(r, "", st, r.Setup.Steps[1]); err != nil || out.Status != run.StatusFailed || len(f.begun) != 0 ||
 		!strings.Contains(fmt.Sprint(out.Err), want) || !strings.Contains(want, "the steps a, b:") {
 		t.Errorf("Advance() = %+v, %v; want %q", out, err, want)
+	}
+	if !NoResumeHint(out.Err) {
+		t.Error("the hint to resume follows a message of a small request that has it")
 	}
 }
