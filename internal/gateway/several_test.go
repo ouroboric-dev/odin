@@ -98,6 +98,33 @@ func TestSeveralGatewaysOnOneNetwork(t *testing.T) {
 	}
 }
 
+// The log is one for all, so what one gateway was asked can hold the credential of another.
+func TestTheLogHoldsNoCredentialOfAny(t *testing.T) {
+	t.Parallel()
+	w, file := newWorld(), filepath.Join(t.TempDir(), "gateway.jsonl")
+	all := openThree(t, w, func(o *Options) { o.Log = file })
+	s, err := all[2].Begin(t.Context(), "pi", []string{"glimmer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"claude", "openrouter", "home"} { // w.say is that of the last gateway, home's
+		w.say(`{"refused":{"name":` + quote(s.name) + `,"path":"/v1/made-up-credential-of-` + name + `","status":403,"kind":"a path","refused":"/v1/made-up-credential-of-` + name + `"}}`)
+	}
+	if _, err := s.End(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if err := CloseAll(all); err != nil {
+		t.Error(err)
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(b); strings.Contains(text, "made-up-credential") || !strings.Contains(text, "/v1/[removed]") {
+		t.Errorf("the log: %s", text)
+	}
+}
+
 func TestOneOfSeveralEnds(t *testing.T) {
 	t.Parallel()
 	w := newWorld()

@@ -22,6 +22,8 @@ type Engines struct {
 	OpenErr error
 	// OnOpen, if set, runs while a gateway is opened; what it returns is what Open returns.
 	OnOpen func() error
+	// OnClose, if set, runs while a gateway is closed.
+	OnClose func()
 	// Status, when not 0, is the status of the provider's last answer to each session; 401 also rejects the token.
 	Status int
 	// OnBegin, if set, sees each session that begins.
@@ -164,6 +166,9 @@ func (r *running) Close() error {
 	r.e.mu.Lock()
 	defer r.e.mu.Unlock()
 	r.e.Closed++
+	if r.e.OnClose != nil {
+		r.e.OnClose()
+	}
 	return nil
 }
 
