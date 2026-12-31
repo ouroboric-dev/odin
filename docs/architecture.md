@@ -879,8 +879,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   a run file: an argument that holds a `/` or ends in `.yaml` or `.yml` (`ReadServe`). A path is the caller's, also in the
   process that waits (`absolutePaths`). It takes the place of the config's `serve` whole.
   - The place of a step is its entry in the run file, else the first endpoint of `default` that serves its model in the
-    protocol of its agent (`Servers`). With neither, a model that one endpoint serves goes there, and one that several
-    serve is refused with their names. The steps without a place are all in one message, each with its model and what to add.
+    protocol of its agent (`Servers`). An endpoint that the choice does not name is never used, also when a run file has
+    entries and no `default`: a step that it does not reach is refused. With no choice at all, a model that one endpoint
+    serves goes there, and one that several serve is refused with their names. The steps without a place are all in one message, each with its model and what to add.
   - The endpoint is settled before its facts are looked at. One that then cannot give what the step asks for, such as an
     effort, refuses the run: the next one may be in the cloud.
   - Refused too are an entry for a step that the graph lacks or that asks no model; an own endpoint without the operator's

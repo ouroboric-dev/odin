@@ -166,3 +166,35 @@ func TestNoSecondEndpointIsTried(t *testing.T) {
 		t.Error("a step went to an endpoint that its choice does not name")
 	}
 }
+
+// As soon as the run has a choice of any kind, an endpoint that it does not name is never used, in silence least of
+// all: a step that no entry and no default reaches is refused by name, with what to write.
+func TestAnEndpointThatTheChoiceDoesNotNameIsNeverUsed(t *testing.T) {
+	t.Parallel()
+	build, read := step("build", "opencode", "glimmer", ""), step("read", "opencode", "qwen", "") // home alone serves qwen
+	for name, c := range map[string]struct {
+		config string
+		serve  *schema.Serve
+		want   []string
+	}{
+		"entries alone":                      {"", &schema.Serve{Steps: map[string]string{"build": "rack"}}, []string{"read: home under steps", "default: [home]"}},
+		"entries alone over a standing word": {"serve: { default: [home] }\n", &schema.Serve{Steps: map[string]string{"build": "rack"}}, []string{"read: home under steps", "default: [home]"}},
+		"the config's own word":              {"serve: { default: [rack] }\n", nil, []string{"the choice of this run, rack, does not name it", "add home to default"}},
+		"names":                              {"", &schema.Serve{Default: []string{"rack", "openrouter"}}, []string{"the choice of this run, rack and openrouter, does not name it", "add home to default"}},
+	} {
+		steps := []Step{build, read}
+		err := place(placeConfig(t, c.config), "factory.yaml", "flow/site", c.serve, steps)
+		if err == nil {
+			t.Errorf("%s: the step read went to %q", name, steps[1].Endpoint)
+			continue
+		}
+		for _, w := range append(c.want, "read: opencode with qwen. home serves it") {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: place() = %v\nwant %q in it", name, err, w)
+			}
+		}
+		if strings.Contains(err.Error(), "build: ") {
+			t.Errorf("%s: a step with a place is refused too: %v", name, err)
+		}
+	}
+}
