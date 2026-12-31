@@ -3,6 +3,8 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -152,6 +154,158 @@ func TestAReportThatSaysNothing(t *testing.T) {
 			o.endWait = 100 * time.Millisecond
 			r := begin(t, open(t, o)).Finish(context.Background())
 			if (r.Gone != nil) != c.unknown || r.NoReport != c.noone || r.Ended != nil {
+				t.Errorf("report %+v", r)
+			}
+		})
+	}
+}
+
+// sentLine is a line of an endpoint that is not claude; spent is its tokens and cost as JSON.
+func sentLine(kind, name string, status, size int, spent string) string {
+	return fmt.Sprintf(`{%q:{"name":%q,"path":"/v1/chat/completions","model":"m","status":%d,"size":%d,"spent":%s}}`, kind, name, status, size, spent)
+}
+
+const (
+	unknown  = `{"tokens":null,"cost":null}`
+	known    = `{"tokens":{"input":7,"cached":2,"cache_write":1,"output":3},"cost":0.5}`
+	confirms = `{"small":{"model":"m","program":"opencode","effort":"","passed":true,"status":200,"size":40,"spent":` + known + `,"confirms":true}}`
+	noSend   = `{"cut":{"name":"s1","path":"/v1/chat/completions","model":"m"}}`
+)
+
+// summed is all that was sent, in requests, bytes, tokens and dollars.
+func summed(all []Sent) (n, size int, tokens Tokens, cost float64) {
+	for _, s := range all {
+		n, size = n+s.N, size+s.Size
+		if s.Spent != nil && s.Spent.Tokens != nil {
+			tokens.Input += s.Spent.Tokens.Input
+			tokens.Cached += s.Spent.Tokens.Cached
+			tokens.CacheWrite += s.Spent.Tokens.CacheWrite
+			tokens.Output += s.Spent.Tokens.Output
+		}
+		if s.Spent != nil && s.Spent.Cost != nil {
+			cost += *s.Spent.Cost
+		}
+	}
+	return n, size, tokens, cost
+}
+
+// Each request is in one place of one report: a session's in its Sent, the gateway's own after a 401 in the Confirms of
+// the first session that finishes, and a small request that ygg asked for in none. Ended repeats the session's and adds
+// nothing to them.
+func TestEachRequestIsReportedOnce(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	w.reply = func(w *world, key string, value map[string]any, say func(string)) {
+		switch {
+		case key == "end" && value["name"] == "s1":
+			say(sentLine("answered", "s1", 200, 10, known))
+			say(sentLine("cut", "s1", 200, 20, unknown))
+			say(noSend)
+			say(`{"refused":{"name":"s1","path":"/v1/chat/completions","status":403,"kind":"a field","refused":"speed"}}`)
+			say(sentLine("answered", "s2", 401, 30, unknown))
+			say(confirms)
+			say(strings.Replace(confirms, `,"confirms":true`, "", 1)) // the answer to one that ygg asked for
+			say(`{"ended":{"name":"s1","counts":[{"path":"/v1/chat/completions","model":"m","status":200,"n":2}],` +
+				`"last":{"name":"s1","path":"/v1/chat/completions","model":"m","status":200,"size":20,"spent":` + unknown + `,"cut":true},"spent":` + known + `}}`)
+		default:
+			good(w, key, value, say)
+		}
+	}
+	g := open(t, w.options())
+	one, two := begin(t, g), begin(t, g)
+	first := one.Finish(t.Context())
+	second := two.Finish(t.Context())
+	n, size, tokens, cost := summed(first.Sent)
+	if n != 2 || size != 30 || tokens != (Tokens{Input: 7, Cached: 2, CacheWrite: 1, Output: 3}) || cost != 0.5 {
+		t.Errorf("the first session sent %+v", first.Sent)
+	}
+	if len(first.Confirms) != 1 || first.Confirms[0].Size != 40 || !first.Confirms[0].Confirms {
+		t.Errorf("its Confirms = %+v; want the gateway's own request alone", first.Confirms)
+	}
+	if n, size, _, _ := summed(second.Sent); n != 1 || size != 30 || len(second.Confirms) != 0 {
+		t.Errorf("the second session sent %+v, and Confirms = %+v", second.Sent, second.Confirms)
+	}
+	if first.Ended == nil || first.Ended.Spent == nil || *first.Ended.Spent.Cost != cost {
+		t.Errorf("ended = %+v; it repeats what is known of Sent", first.Ended)
+	}
+}
+
+// What was sent before the gateway ended stays, and the next one's is added to it.
+func TestWhatWasSentBeforeARestart(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	w.reply = func(w *world, key string, value map[string]any, say func(string)) {
+		good(w, key, value, say)
+		if key == "begin" {
+			say(sentLine("answered", "s1", 200, 10*w.started(), known))
+		}
+	}
+	g := open(t, w.options())
+	s := begin(t, g)
+	sent := func(n int) func() bool {
+		return func() bool { g.mu.Lock(); defer g.mu.Unlock(); return len(s.seen.Sent) == n }
+	}
+	until(t, "the first line", sent(1))
+	w.end(1)
+	until(t, "the line of the next gateway", sent(2))
+	r := s.Finish(t.Context())
+	if n, size, tokens, cost := summed(r.Sent); n != 2 || size != 30 || tokens.Input != 14 || cost != 1 {
+		t.Errorf("sent %+v; want the request of each gateway", r.Sent)
+	}
+}
+
+// A session of many thousand requests: past 200 they are added up, those of one status with the same figures known.
+func TestWhatWasSentIsBounded(t *testing.T) {
+	t.Parallel()
+	var lines []string
+	for range 1000 {
+		lines = append(lines, sentLine("answered", "s1", 200, 10, known), sentLine("cut", "s1", 200, 100, unknown),
+			sentLine("answered", "s1", 503, 1, unknown), sentLine("answered", "s1", 200, 1000, `{"tokens":null,"cost":0.25}`))
+	}
+	r, _ := finished(t, reporting(lines...))
+	if len(r.Sent) != 204 {
+		t.Fatalf("%d entries; want 200 and one sum for each kind", len(r.Sent))
+	}
+	n, size, tokens, cost := summed(r.Sent)
+	if n != 4000 || size != 1111000 || tokens != (Tokens{Input: 7000, Cached: 2000, CacheWrite: 1000, Output: 3000}) || cost != 750 {
+		t.Errorf("%d requests, %d bytes, %+v, %v dollars", n, size, tokens, cost)
+	}
+	for _, s := range r.Sent[200:] {
+		if s.N != 950 || s.Size%s.N != 0 {
+			t.Errorf("a sum of other kinds: %+v", s)
+		}
+	}
+	cost = 0.5
+	one := Answer{Status: 200, Size: 1, Spent: &Spent{Tokens: &Tokens{Input: 7}, Cost: &cost}} // it can be the last answer, too
+	if all := addSent(addSent(r.Sent[:200:200], one), one); all[200].N != 2 || one.Spent.Tokens.Input != 7 || cost != 0.5 {
+		t.Errorf("a sum changed the answer that began it: %+v, %v", one.Spent.Tokens, cost)
+	}
+}
+
+// A cut at an endpoint that is not claude says what the provider answered, so it is a last answer without a report too.
+func TestACutThatWasSentIsTheLastAnswer(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		lines []string
+		last  int // the status, 0 for none
+	}{
+		"after a good answer":    {[]string{sentLine("answered", "s1", 200, 10, known), sentLine("cut", "s1", 402, 10, unknown)}, 402},
+		"no connection was made": {[]string{sentLine("answered", "s1", 503, 10, unknown), noSend}, 503},
+		"at claude":              {[]string{answered200, `{"cut":{"name":"s1","path":"/v1/messages","model":"m","status":500}}`}, 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, _ := finished(t, func(w *world, key string, value map[string]any, say func(string)) {
+				if key == "end" {
+					for _, l := range c.lines {
+						say(l)
+					}
+					w.die(1, "made to end")
+					return
+				}
+				good(w, key, value, say)
+			})
+			if r.Last == nil || r.Last.Status != c.last || !r.Cut || r.Ended != nil {
 				t.Errorf("report %+v", r)
 			}
 		})
