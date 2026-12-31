@@ -208,7 +208,4 @@ func checkGraphChoices(configPath string, f *schema.Factory, name string, g *sch
 			report("WARN", "graphs", name+": the step "+r.Step+": "+remark)
 		}
 	}
-	if t.Refused != "" {
-		report("WARN", "graphs", name+": a run of it is refused: "+t.Refused)
-	}
 }

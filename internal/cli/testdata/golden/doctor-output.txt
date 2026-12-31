@@ -1,5 +1,4 @@
 OK    config: {TMP}/factory.yaml
-ERROR role planner: this build of ygg cannot reach the endpoint openrouter for opencode yet: use claude-code
 OK    endpoints.claude.credential: from the environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source
 OK    endpoints.openrouter.credential: from the environment (OPENROUTER_API_KEY), the weakest source
 WARN  endpoints.openrouter.credential: OPENROUTER_API_KEY is not set

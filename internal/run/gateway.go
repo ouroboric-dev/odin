@@ -64,9 +64,6 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	if !s.needsGateway {
 		return nil
 	}
-	if err := checkReached(s.gateways, s.Steps); err != nil {
-		return err
-	}
 	if s.Sandbox == nil {
 		return errors.New("a role needs the gateway, and the config has no sandbox section")
 	}

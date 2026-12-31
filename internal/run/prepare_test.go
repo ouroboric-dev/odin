@@ -8,7 +8,6 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gleipnir/skills"
-	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/skillfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -188,7 +187,7 @@ func TestRunJSONRecordsTheSkillSetAndAResumeNeedsTheSameSkills(t *testing.T) {
 	}
 }
 
-// A step that no endpoint serves, or that no gateway of this ygg reaches yet, stops the run before it starts and before
+// A step that no endpoint serves stops the run before it starts and before
 // any credential's command runs. A role that the graph does not use stops nothing.
 func TestAStepThatNoEndpointServesIsRefused(t *testing.T) {
 	t.Parallel()
@@ -196,21 +195,20 @@ func TestAStepThatNoEndpointServesIsRefused(t *testing.T) {
 	mine := "\n  mine:\n    url: https://models.example/v1\n    paid: false\n    models: { made-up: { context: 32768, output: 4096 } }\n"
 	for name, c := range map[string]struct {
 		implementer, endpoints string
-		engines                gateway.Engines
 		want                   string
 	}{
-		"opencode, and a gateway for it": {openCode, "endpoints:\n  claude: {}" + mine, &gatewayfake.Engines{}, ""},
-		"opencode, and none yet": {openCode, "endpoints:\n  claude: { credential: { command: [sh, -c, 'exit 1'] } }" + mine, gateway.Podman{},
-			"the step build: this build of ygg cannot reach the endpoint mine for opencode yet: use claude-code"},
-		"no endpoint claude": {claudeRole, "endpoints:" + mine, &gatewayfake.Engines{},
+		"opencode at an own endpoint": {openCode, "endpoints:\n  claude: {}" + mine, ""},
+		"opencode, and no endpoint for it": {openCode, "endpoints:\n  claude: { credential: { command: [sh, -c, 'exit 1'] } }",
+			"build: opencode with made-up. No endpoint of FILE serves it: add made-up, with its context and its output, and its price where the endpoint is paid, under endpoints.<name>.models, or change roles.implementer.model in FILE"},
+		"no endpoint claude": {claudeRole, "endpoints:" + mine,
 			"build: claude-code with sonnet. Only the endpoint claude serves claude-code, and FILE does not have it: add claude: {} under endpoints"},
-		"a spare role": {claudeRole + "\n  spare: " + openCode, "endpoints:\n  claude: {}\n", &gatewayfake.Engines{}, ""},
+		"a spare role": {claudeRole + "\n  spare: " + openCode, "endpoints:\n  claude: {}\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			config := sandboxConfig(t, c.implementer, c.endpoints)
 			o := Options{Project: treetest.Project(t, "repos/app"), Config: config, Graph: toySandbox(t),
-				Hooks: Hooks{Gateways: c.engines}, Credentials: holderOf(t, config, "CLAUDE_CODE_OAUTH_TOKEN=made-up")}
+				Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: holderOf(t, config, "CLAUDE_CODE_OAUTH_TOKEN=made-up")}
 			_, prepared := Prepare(ctx, o)
 			for who, err := range map[string]error{"Prepare": prepared, "CheckGraph": CheckGraph(o, nil)} {
 				if (err == nil) != (c.want == "") || err != nil && !strings.HasSuffix(err.Error(), strings.ReplaceAll(c.want, "FILE", config)) {

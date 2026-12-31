@@ -933,8 +933,6 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   - A `--serve` for a config that did not load when the credentials were taken is refused, also when it loads since.
   - The session's task has the endpoint's own name of the model, and the endpoint's path in `Task.Gateway.URL`. The ledger
     and `run.json` have the common name.
-  - The gateway of today serves the endpoint `claude` alone (`gateway.Engines.Serves`), so a run with a step elsewhere is
-    refused at the same point.
 - Prints a table of the steps after a run started, before its first session (`internal/run/table.go`): the agent, the
   model, the endpoint, the context and the longest answer there, the effort as it is sent, and whether its sessions are
   billed by use. Below it stands what a person should know: a step that may get pictures where its model reads none (the
