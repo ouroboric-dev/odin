@@ -1872,8 +1872,11 @@ the provider.
     0700. `socket` in it has mode 0666, since the container's user is not `ygg`'s, and gets its name once it has its
     mode. The socket is what is mounted, never the folder. A runtime folder that is not set, is a link, is another
     user's or can be written in by others is refused, and so is a path above 107 bytes, before anything is made.
-  - When one side ends, both are closed, also when it only sends no more. What the server sent before arrives first. A
-    server that is not there closes the connection, and the socket stays. A silence has no limit here.
+  - When one side ends, both are closed, also when it only sends no more. What the server sent before arrives first: when
+    it ended while the session was still sending, `ygg` reads and drops the rest for at most a second, since a client
+    whose write fails can lose an answer such as a 401. While a server reads nothing, `ygg` looks once a second whether
+    the session is still there. A server that is not there closes the connection, and the socket stays. A silence has no
+    limit here.
   - At most 128 connections are open at once, so that a container cannot use up the open files of `ygg`. More wait.
   - At its end `ygg` closes every connection and removes the folder. A `ygg` that goes on with a run, with the run's lock
     held, removes the folders that a dead one left of it. `ygg` also locks each folder, and the kernel ends that lock
