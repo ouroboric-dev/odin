@@ -322,7 +322,7 @@ func (s *Server) packDir(name string) (string, int, error) {
 	if s.cfg.Graphs == nil {
 		return "", http.StatusNotFound, fmt.Errorf("the store has no pack called %q", name)
 	}
-	packs, err := listPacks(s.cfg.Graphs.Dir)
+	packs, err := listPacks(s.cfg)
 	if err != nil {
 		return "", http.StatusInternalServerError, err
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +104,26 @@ func copyRun(t *testing.T, f runviewtest.Fixture, edit func(*run.State)) string 
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// The view has who does each step and where, by the step's name; that of a run of an older ygg has none.
+func TestTheViewHasWhoDoesEachStep(t *testing.T) {
+	t.Parallel()
+	f := fixture(t, "Gate")
+	paid := true
+	want := map[string]schema.StepChoice{"plan": {Agent: "opencode", Model: "glimmer", Effort: "high", Endpoint: "home", EndpointModel: "glimmer-q8", Paid: &paid}, "build": {Agent: "scripted", Model: "none"}}
+	v := build(t, copyRun(t, f, func(st *run.State) {
+		st.Steps = map[string]run.StepRecord{}
+		for name, c := range want {
+			st.Steps[name] = run.StepRecord{Role: "planner", StepChoice: c, Remarks: []string{"a remark."}}
+		}
+	}))
+	if !reflect.DeepEqual(v.Steps, want) {
+		t.Errorf("the steps are %+v, want %+v", v.Steps, want)
+	}
+	if v = build(t, copyRun(t, f, func(st *run.State) { st.Steps = nil })); v.Steps != nil {
+		t.Errorf("a run with roles alone has the steps %+v", v.Steps)
+	}
 }
 
 func TestTheViewOfEachFixtureRun(t *testing.T) {

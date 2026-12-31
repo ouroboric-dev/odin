@@ -226,7 +226,8 @@ before typed boundaries changes nothing in its `run.json` but the ledger's ancho
 refuses.
 
 `ygg view metrics --compare <runA> <runB>` prints what differed between two runs of one project (the factory build, the
-config hash, the agent and model of each role, the realm versions, the mode, the graph) and the deltas, B minus A.
+config hash, the agent, model and effort of each step, or the agent and model of each role when a run is of an older `ygg`,
+the realm versions, the mode, the graph) and the deltas, B minus A.
 Runs of another brief, task version, suite or mode are marked as not comparable, with the reason, and the deltas are
 still printed. A comparable pair names the metrics that improved and the ones that got worse, and says whether the
 hidden score held: a factory change counts only if it did (design doc §2.3, criterion 7). A pair that is not comparable
