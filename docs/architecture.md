@@ -1996,8 +1996,22 @@ interrupted. A session without a gateway is judged by its adapter alone. The fir
 | the session sent no request, and a request with an unknown placeholder came while it ran | fault of the factory | stops, exit code 1 |
 | nothing of these | what the adapter says | as without a gateway |
 
-- **The last answer** is the last one to a request other than `HEAD /api/hello` and `count_tokens`. A cut connection is
-  no answer. When the gateway's report did not come, the lines that it wrote before stand for it.
+The rows for the provider's 401, 403 and 429 are those of `claude`. At any other endpoint, which speaks the protocol
+`openai`, these stand in their place (change model-endpoints, R25; `openAIKind`):
+
+| Its last answer | Kind | The run |
+| --- | --- | --- |
+| 402 | quota | pauses at once, exit code 4 |
+| 429 | transient, and quota at the last try | tries again; then pauses, exit code 4 |
+| 400, 403, 404, 413 or 422, any other 3xx or 4xx, or a 401 that nothing confirmed | fault of the factory | the sessions beside it go on to their end; then the run stops, exit code 1 |
+| 408 or any 5xx | transient | tries again; then stops, exit code 1 |
+
+- **An answer that failed after it began well,** with an `error` in it, is judged by the code of that error, and as a 5xx
+  when it gave none. An answer that was cut is judged by its code too, and without one by its error status. Only a cut
+  with neither, or with a status of success, is a connection that broke. None of these spends a loop attempt, and the
+  message names the endpoint as the config does.
+- **The last answer** is the last one to a request other than `HEAD /api/hello` and `count_tokens`. At `claude` a cut
+  connection is no answer. When the gateway's report did not come, the lines that it wrote before stand for it.
 - **A fault of the factory** and a 429 spend no loop attempt. The message names what was refused, or the provider's
   status and error type. A message that stops or pauses the run says that the leaf holds the uncommitted work until
   the resume; that of a gateway given up says that a leaf may hold it. After the refusal of a path, query, field, type, value, model, encoding or upgrade, the same build would
