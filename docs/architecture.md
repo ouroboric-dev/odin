@@ -976,7 +976,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   graph and its places, and makes no copy, run folder or container, asks for no credential and leaves no process that
   waits. The project's pin of a graph or of libraries counts, as for a run, which is refused for it before the project is
   copied (`readGraph`). It refuses too what the gateways of the run would, by the functions of a run (`run.RefusedRealm`,
-  `run.RefusedServer`): a realm that the project pins, or the graph's own pack, which opens the host of an endpoint, and a server on this
+  `run.RefusedServer`): a realm that the project pins, or the graph's own pack, which opens the host of an endpoint, a service with such a name in the realm of a leaf, and a server on this
   machine when the runtime folder cannot hold its socket. It does not read the umbrellas below the project. It does not look at the brief, the item, the design, the resources, the prompts and repositories that
   the graph names, the rest of the realms or the credentials, and says so. With `--json` it also gives the
   other endpoints that could serve each step, and how many of its sessions may run side by side. A run that only this
