@@ -112,6 +112,7 @@ type Setup struct {
 	Mode         gungnir.Mode
 	Steps        []Step                   // the steps of the graph, each with its agent, its model and its place (planSteps)
 	Agents       map[string]gungnir.Agent // step: its adapter, which starts the step's sessions
+	serve        *ServeRecord             // which endpoints may serve them; nil when nothing said it
 	skills       []keptSkill              // each skill the graph names, as a session gets it
 	Skills       skills.Record            // every skill the graph names, with the set's hash
 	Sandbox      *SandboxSetup            // nil: no sandbox section, so leaf commands run on the host
@@ -245,6 +246,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	for _, st := range s.Steps {
 		s.Agents[st.Name] = st.adapter
 	}
+	s.serve = serveRecord(s.Config, s.ConfigPath, o.Serve)
 	if err := s.findProject(ctx, o.Project); err != nil {
 		return nil, err
 	}
@@ -1672,7 +1674,7 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		Realms: realmRecords(setup), GraphNamed: &setup.graphNamed, LocalLibraries: setup.localDirs, Set: setup.set, GraphSHA256: setup.GraphSHA256, ProcessSHA256: setup.procSHA256, Fingerprint: setup.fingerprint,
 		Factory:    version.Factory(),
 		ConfigPath: setup.ConfigPath, ConfigSHA256: setup.ConfigSHA256,
-		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: rolesOf(setup.Steps), Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
+		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: rolesOf(setup.Steps), Steps: setup.stepRecords(), Serve: setup.serve, Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
 		Root: setup.Root, ProjectPath: setup.ProjectPath, Leaves: map[string]LeafRecord{},
 		Attempts: map[string]int{}, Reasons: map[string]string{}, Rulings: map[string]string{}, ReasonsGiven: map[string]int{}, RulingsGiven: map[string]int{}, Summaries: map[string]string{},
 		Waived: map[string]bool{}, GuardWaived: map[string]bool{}, GuardShown: map[string]string{}, Judged: map[string]string{}, Warned: map[string]bool{}, Loops: map[string]*LoopRecord{}, Expanded: map[string]bool{}, NewLeaves: map[string]bool{}, Returns: map[string]int{}, Refusals: map[string]string{}, Outputs: map[string]OutputRef{}, Created: now, Updated: now,
@@ -1714,6 +1716,31 @@ func realmRecords(setup *Setup) map[string]RealmRecord {
 		out[name] = RealmRecord{Version: r.Version, Dir: r.Dir, SHA256: r.Hash}
 	}
 	return out
+}
+
+// stepRecords is what run.json keeps of each step.
+func (s *Setup) stepRecords() map[string]StepRecord {
+	out := map[string]StepRecord{}
+	for _, r := range s.Table().Steps {
+		rec := StepRecord{Role: r.Role, Context: r.Context, Output: r.Output, Private: r.Private, Remarks: r.Remarks,
+			StepChoice: schema.StepChoice{Agent: r.Agent, Model: r.Model, Effort: r.Effort}}
+		if r.Endpoint != "" {
+			rec.Endpoint, rec.EndpointModel, rec.Paid = r.Endpoint, r.SentModel, &r.Billed
+		}
+		out[r.Step] = rec
+	}
+	return out
+}
+
+// serveRecord is what run.json keeps of given, which is --serve, or else of the serve of the config.
+func serveRecord(f *schema.Factory, cfgPath string, given *schema.Serve) *ServeRecord {
+	switch {
+	case given != nil:
+		return &ServeRecord{By: "--serve", Default: given.Default, Steps: given.Steps}
+	case f.Serve != nil:
+		return &ServeRecord{By: cfgPath, Default: f.Serve.Default, Steps: f.Serve.Steps}
+	}
+	return nil
 }
 
 // rolesOf is the agent and the model of each role. A role whose steps have not the same ones is left out: State.Steps has
@@ -2052,7 +2079,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 			s.EarlierConfigs = append(s.EarlierConfigs, u) // a report hides the values of each
 		}
 		s.ConfigSHA256, s.ConfigPath = setup.ConfigSHA256, setup.ConfigPath
-		s.Roles = rolesOf(setup.Steps)
+		s.Roles, s.Steps, s.Serve = rolesOf(setup.Steps), setup.stepRecords(), setup.serve
 		r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventConfigChanged, ConfigHash: setup.ConfigSHA256})
 	}
 	if mode != s.Mode {
