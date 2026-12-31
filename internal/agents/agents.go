@@ -29,28 +29,33 @@ func New(name string, s agent.Settings, place agent.Place, o Options) (gungnir.A
 	return spec.Make(s, place, agent.Env{Privacy: o.Privacy, ConfigDir: o.ConfigDir, Getenv: func(string) string { return "" }})
 }
 
-// EndpointOf is the endpoint that serves the sessions of role: claude for the agent that speaks its protocol, and "" for
-// one that asks no model, or that no endpoint serves yet (PlaceOf refuses it).
-func EndpointOf(role schema.Role) string {
-	if spec, _ := adapters.All.Find(role.Agent); spec.API == schema.APIAnthropic {
+// EndpointOf is the endpoint that serves the sessions of the agent called name: claude for the one that speaks its
+// protocol, and "" for one that asks no model, or that no endpoint serves yet (PlaceOf refuses it).
+func EndpointOf(name string) string {
+	if spec, _ := adapters.All.Find(name); spec.API == schema.APIAnthropic {
 		return schema.EndpointClaude
 	}
 	return ""
 }
 
-// PlaceOf is where f serves the sessions of role, or the refusal of a role whose agent needs an endpoint that f does
-// not give it. The place of a role that asks no model is the empty one.
-func PlaceOf(role schema.Role, f *schema.Factory) (agent.Place, error) {
-	spec, ok := adapters.All.Find(role.Agent)
+// PlaceOf is where f serves the sessions of a choice, or the refusal of one whose agent needs an endpoint that f does
+// not give it. The place of an agent that asks no model is the empty one.
+func PlaceOf(c schema.Choice, f *schema.Factory) (agent.Place, error) {
+	spec, ok := adapters.All.Find(c.Agent)
 	if !ok || !spec.NeedsPlace() {
 		return agent.Place{}, nil
 	}
-	at := EndpointOf(role)
+	at := EndpointOf(c.Agent)
 	if at == "" {
-		return agent.Place{}, fmt.Errorf("this build of ygg has no endpoint for %s: use claude-code", role.Agent)
+		return agent.Place{}, fmt.Errorf("this build of ygg has no endpoint for %s: use claude-code", c.Agent)
 	}
-	if _, ok := f.Endpoints[at]; !ok {
-		return agent.Place{}, errors.New(role.Agent + " is served at the endpoint " + at + ", which the config does not have; add to it:\nendpoints:\n  " + at + ": {}")
+	e, ok := f.Endpoints[at]
+	if !ok {
+		return agent.Place{}, errors.New(c.Agent + " is served at the endpoint " + at + ", which the config does not have; add to it:\nendpoints:\n  " + at + ": {}")
 	}
-	return agent.Place{Kind: agent.KindOf(at), Model: role.Model}, nil
+	effort, err := e.Models[c.Model].Effort(c.Reasoning) // a model that lists none is sent none, whatever the choice asks for
+	if err != nil {
+		return agent.Place{}, err
+	}
+	return agent.Place{Kind: agent.KindOf(at), Model: c.Model, Efforts: e.Models[c.Model].Efforts, Effort: effort}, nil
 }

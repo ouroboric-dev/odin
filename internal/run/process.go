@@ -347,8 +347,8 @@ func (s *Setup) writeProcessRecord(rec schema.Process) error {
 	return nil
 }
 
-// CheckGraph refuses for a new run what its graph and the roles of its config alone tell: a graph that is not there or does not
-// resolve, and a role that a node names and the config does not define. ygg run asks it before it copies the project; Prepare
+// CheckGraph refuses for a new run what its graph and its config alone tell: a graph that is not there or does not
+// resolve, and a step with no agent and model (choose) or no endpoint. ygg run asks it before it copies the project; Prepare
 // refuses the same later. u is the project file of the commit that the run starts from, which pins the libraries.
 func CheckGraph(o Options, u *schema.Umbrella) error {
 	cfg, _, lib, err := libraryRun(o)
@@ -381,29 +381,21 @@ func CheckGraph(o Options, u *schema.Umbrella) error {
 		if pack.Pack.Graph == "" {
 			return noGraph(pack)
 		}
-		name = filepath.Join(pack.Dir, pack.Pack.Graph)
-		data, err := os.ReadFile(name)
+		name = pack.Name
+		file := filepath.Join(pack.Dir, pack.Pack.Graph)
+		data, err := os.ReadFile(file)
 		if err != nil {
 			return err
 		}
-		if graph, err = schema.ParseGraph(name, data); err != nil {
+		if graph, err = schema.ParseGraph(file, data); err != nil {
 			return err
 		}
 	}
-	for _, n := range graph.All() {
-		if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
-			continue
-		}
-		if err := checkRole(name, n.ID, n.Role, cfg, o.Config); err != nil {
-			return err
-		}
-		for _, rv := range n.Reviewers {
-			if err := checkRole(name, n.SessionKey(rv), rv.Role, cfg, o.Config); err != nil {
-				return err
-			}
-		}
+	steps, err := choose(cfg, o.Config, name, graph)
+	if err != nil {
+		return err
 	}
-	return nil
+	return checkPlaces(cfg, o.Config, steps)
 }
 
 func noGraph(pack *realm.Realm) error {
@@ -423,6 +415,13 @@ func startProcess(ctx context.Context, o Options, cfg *schema.Factory, cfgData [
 	}
 	rv, err := resolveProcess(o, cfg, u)
 	if err != nil {
+		return nil, "", err
+	}
+	steps, err := choose(cfg, o.Config, o.Graph, rv.res.Flat) // Prepare asks it too, once the run has its folder
+	if err != nil {
+		return nil, "", err
+	}
+	if err := checkPlaces(cfg, o.Config, steps); err != nil {
 		return nil, "", err
 	}
 	id, err := newDir(ctx, where.Project, o.ID)

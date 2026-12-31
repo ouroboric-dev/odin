@@ -64,7 +64,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   graph whose own `pack.yaml` holds a recipe for it. It is made on this machine, inside the project, with no remote:
   Odin creates none on GitHub or any other host. A graph with no `init` node and no such recipe creates none.
 - Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; `ygg run` calls it through `command.beginCopy` before `run.Start`). `Spec.Begin` is told the branch, the start
-  commit and the project file before a folder is made: `ygg run` prints them there, and refuses a graph or a role that is not there (`run.CheckGraph`).
+  commit and the project file before a folder is made: `ygg run` prints them there, and refuses a graph that is not there and a step with no agent and model (`run.CheckGraph`).
   With `--disposable-clone`, and for `ygg bridge`, which makes a project of its own, the run works in place. `runcopy.Start`
   is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
   remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts
@@ -861,12 +861,23 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     there, with each finding as its text and the folder of the pictures. `ygg run review` and its export name the shells
     in the page's header and mark the shell there (`uireview.Review.Shells`). No screen is marked for the fault of
     its shell. The gate stops, and is approved and rejected, as before.
+- Says which agent and model each step of a graph has, and with which effort, in one function (`choose`,
+  `internal/run/choice.go`). A step is an agent or a loop node, by its id, or a loop's reviewer, by `<node>-<reviewer>`.
+  `replace` of the config for the graph that is run goes first, in the steps of included graphs too; then what a graph
+  chose for its steps, which the resolver writes at each step of the run's own copy; then `roles` of the config. A choice
+  is taken whole: an effort that it leaves out does not come from another one. An entry of `roles` may hold limits alone,
+  and its `inactivity` counts whoever chose; its `options` belong to its own agent, and no other agent gets them. A run is
+  refused before its copy of the project and its folder for: steps that nobody gives an agent and a model, all in one
+  message with the lines to add; an entry of `replace` for a role that the graph lacks; and an agent of a graph that this
+  `ygg` does not know, or that needs a sandbox where the config has none. A run says each role that `replace` changed, with
+  what it was, and which words of an entry in `roles` it does not use. Only the graph of a process pack is read with a
+  choice at a step (`schema.ParseRunGraph`, `graphmap.Parse`); in a pack that a person writes, it stands under `roles`.
+  The sessions still find their adapter by the role, so a role whose steps have two models is refused.
 - Builds each role's adapter in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
   role's agent and calls its `Make` with the role's settings, the place that serves it (`PlaceOf`), the factory's privacy
   and the config folder, and names no adapter itself. An adapter is given no credential and no variable of `ygg`'s
   environment. The place of Claude Code is the endpoint `claude`; a config without it is refused, with the lines to add,
-  and so is a role on `opencode` or `pi`, which no endpoint serves yet. Both refusals come before the run is recorded, for
-  a role that the graph uses. `ReadsImages` comes from the same specs, and so do the warnings of `ygg doctor` (an
+  and so is a step on `opencode` or `pi`, which no endpoint serves yet. Both refusals come before the run is recorded. `ReadsImages` comes from the same specs, and so do the warnings of `ygg doctor` (an
   `ANTHROPIC_API_KEY` that a claude-code session never receives), which names each role that no endpoint serves; the loader of factory.yaml (`cli.loadFactory`) takes the registry too. A role's optional `inactivity` (a Go duration
   from 30s to 1h; gungnir checks it when factory.yaml loads) is the time a session may print no event before the adapter
   ends it, for opencode and for claude-code. Unset keeps the adapter's default: 5 minutes for opencode, none for

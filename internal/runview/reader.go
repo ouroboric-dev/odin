@@ -348,7 +348,7 @@ func (p *packRead) fresh() bool {
 	return true
 }
 
-// loadPack reads the pack in dir through the graph editor's reader: graphmap.GraphText and schema.ParseGraph for the
+// loadPack reads the pack in dir through the graph editor's reader: graphmap.GraphText and graphmap.Parse for the
 // graph, and graphmap.Build for the map (spec §3.7). files are the pack's files as the last read gave them, or nil:
 // they are looked at before the read, and the answer is kept while they do not change. A test replaces it to count
 // the reads.
@@ -364,7 +364,7 @@ func readPackDir(dir string, files []string) *packRead {
 		case text == nil:
 			files = packFiles(pk.Graph, nil)
 		default:
-			g, _ := schema.ParseGraph(filepath.Join(dir, pk.Graph), text)
+			g, _ := graphmap.Parse(dir, filepath.Join(dir, pk.Graph), text)
 			files = packFiles(pk.Graph, g)
 		}
 	}
@@ -388,7 +388,7 @@ func readPackDir(dir string, files []string) *packRead {
 	p.file, p.version = pk.Graph, pk.Version
 	sum := sha256.Sum256(text)
 	p.sha = hex.EncodeToString(sum[:])
-	g, err := schema.ParseGraph(filepath.Join(dir, pk.Graph), text)
+	g, err := graphmap.Parse(dir, filepath.Join(dir, pk.Graph), text)
 	if err != nil {
 		p.refusal = err
 		return keep(packFiles(pk.Graph, nil))

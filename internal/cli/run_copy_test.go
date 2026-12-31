@@ -252,7 +252,7 @@ func TestAMistakeCostsNoCopy(t *testing.T) {
 	noRole := writeFile(t, "factory.yaml", strings.Replace(read(t, config), "  implementer:", "  other:", 1))
 	for name, c := range map[string]struct{ config, graph, word string }{
 		"a graph that is not there": {config, filepath.Join(t.TempDir(), "nowhere"), "nowhere"},
-		"a role that is missing":    {noRole, toyRealm(t), "uses role implementer"},
+		"a role that is missing":    {noRole, toyRealm(t), "no agent and no model: build (role implementer)"},
 	} {
 		code, out, errOut := ygg(t, "run", "--project", dir, "--config", c.config, "--graph", c.graph)
 		if code != ExitRefused || !strings.Contains(errOut, c.word) || !strings.HasPrefix(out, "project: "+dir+"\n") {

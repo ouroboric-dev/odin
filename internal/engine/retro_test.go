@@ -300,7 +300,7 @@ func TestAFailingRetroFailsTheRunAndTheGradeStaysInTheRecord(t *testing.T) {
 func TestAFactoryWithoutTheRetrospectiveRoleIsRefused(t *testing.T) {
 	t.Parallel()
 	_, err := startGradedWith(t, gradedRun{nodes: gradedNodes + retroNode, results: tasktest.Results(nil), script: retroScript})
-	if err == nil || !strings.Contains(err.Error(), "node retro uses role retrospective") || !strings.Contains(err.Error(), "doesn't define") {
+	if err == nil || !strings.Contains(err.Error(), "no agent and no model: retro (role retrospective)") {
 		t.Fatalf("run.Start() = %v, want a refusal naming the role retrospective", err)
 	}
 }

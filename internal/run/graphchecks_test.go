@@ -70,7 +70,7 @@ func TestGraphChecksSameWords(t *testing.T) {
 		"a role factory.yaml lacks": {
 			pack: leadPack(t, nil),
 			cfg:  writeConfig(t, t.TempDir(), "roles:\n  planner: { agent: scripted, model: none, options: { script: SCRIPT } }\n"+fullCaps),
-			says: "node implement uses role implementer",
+			says: "no agent and no model: implement (role implementer)",
 		},
 		"a missing prompt file": {
 			pack: loopRealm(t, map[string]func(string) string{"graph.yaml": func(s string) string {

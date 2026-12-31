@@ -1,0 +1,220 @@
+package run
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/ouroboric-dev/gleipnir/adapters"
+	"github.com/ouroboric-dev/gungnir/agent"
+	"github.com/ouroboric-dev/gungnir/schema"
+)
+
+// Step is one step of a graph as it is run, and who does it: an agent or a loop node, or a reviewer of a loop. A step of
+// a foreach or of a fanout runs many sessions, with one choice for all of them.
+type Step struct {
+	Name    string // the node's id, or <node>-<reviewer> for a reviewer, as a run file names it
+	Role    string
+	Screens bool // its sessions declare the input screens, so they may get pictures
+	Choice  schema.Choice
+	Graph   string // the graph that chose, or that replace took the choice from; "" when roles of the config did
+	// Replaced says that replace of the config chose. Was is then what it took the place of, nil for nothing.
+	Replaced bool
+	Was      *schema.Choice
+}
+
+// settings is what the adapter of the step's sessions gets from the config's entry for the role: its limits, whoever
+// chose, and its options only when the entry chose, since they belong to the entry's agent.
+func (st Step) settings(f *schema.Factory) agent.Settings {
+	entry := f.Roles[st.Role]
+	s := agent.Settings{Inactivity: entry.Inactivity}
+	if st.byEntry() {
+		s.Options = entry.Options
+	}
+	return s
+}
+
+// byEntry says that the config's entry for the role chose.
+func (st Step) byEntry() bool { return st.Graph == "" && !st.Replaced }
+
+// stepsOf lists the steps of g in its order, each with the choice of a graph, if one made it.
+func stepsOf(g *schema.Graph) []Step {
+	var steps []Step
+	add := func(name, role string, input []string, by *schema.Chosen) {
+		st := Step{Name: name, Role: role, Screens: slices.Contains(input, schema.SourceScreens)}
+		if by != nil {
+			st.Choice, st.Graph = by.Choice, by.Graph
+		}
+		steps = append(steps, st)
+	}
+	for _, n := range g.All() {
+		if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
+			continue
+		}
+		add(n.ID, n.Role, n.Input, n.Choice)
+		for _, rv := range n.Reviewers {
+			add(n.SessionKey(rv), rv.Role, rv.Input, rv.Choice)
+		}
+	}
+	return steps
+}
+
+// choose says which agent and model each step of g has, and with which effort. replace of the config for the graph that
+// is run goes first, in the steps of included graphs too; then what a graph chose for its steps; then roles of the
+// config. A choice is taken whole: an effort that it leaves out is not taken from another one. cfgPath is for the
+// messages, and graph is the name of g as it is run: <library>/<graph>, or that of a graph pack.
+func choose(f *schema.Factory, cfgPath, graph string, g *schema.Graph) ([]Step, error) {
+	steps := stepsOf(g)
+	has := map[string]bool{}
+	for _, st := range steps {
+		has[st.Role] = true
+	}
+	for _, role := range slices.Sorted(maps.Keys(f.Replace[graph])) {
+		if !has[role] {
+			return nil, fmt.Errorf("%s: replace.%s.%s: the graph has no step with this role; its roles are %s",
+				cfgPath, graph, role, strings.Join(slices.Sorted(maps.Keys(has)), ", "))
+		}
+	}
+	var none []Step
+	for i := range steps {
+		st := &steps[i]
+		if st.Graph == "" {
+			entry := f.Roles[st.Role]
+			st.Choice = schema.Choice{Agent: entry.Agent, Model: entry.Model, Reasoning: entry.Reasoning}
+		}
+		if by, ok := f.Replace[graph][st.Role]; ok {
+			if was := st.Choice; was.Agent != "" {
+				st.Was = &was
+			}
+			st.Choice, st.Replaced = by, true
+		}
+		if st.Choice.Agent == "" {
+			none = append(none, *st)
+			continue
+		}
+		if st.Graph != "" && !st.Replaced { // the config's own words were checked when it was read
+			if err := checkAgent(st.Choice.Agent, f); err != nil {
+				return nil, fmt.Errorf("the step %s of the graph %s: the graph %s chose its agent: %w", st.Name, graph, st.Graph, err)
+			}
+		}
+	}
+	if len(none) > 0 {
+		return nil, noChoice(none, cfgPath, graph)
+	}
+	return steps, nil
+}
+
+// checkAgent refuses an agent that this ygg does not have, or that needs a sandbox where the config has none.
+func checkAgent(name string, f *schema.Factory) error {
+	switch {
+	case !adapters.All.Known(name):
+		return fmt.Errorf("%q is not one of %s", name, strings.Join(adapters.All.Names(), ", "))
+	case f.Sandbox == nil && adapters.All.SandboxOnly(name):
+		return fmt.Errorf("%s runs only in a sandbox, and the config has no sandbox section", name)
+	}
+	return nil
+}
+
+// noChoice is the refusal of the steps that nobody gave an agent and a model, all in one message, with what to add.
+func noChoice(steps []Step, cfgPath, graph string) error {
+	var names, lines []string
+	for _, st := range steps {
+		names = append(names, fmt.Sprintf("%s (role %s)", st.Name, st.Role))
+		if line := "\n  " + st.Role + ": {agent: <agent>, model: <model>}"; !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	return fmt.Errorf("these steps of the graph %s have no agent and no model: %s. The graph does not choose them, and neither does %s. Add to it:\nroles:%s",
+		graph, strings.Join(names, ", "), cfgPath, strings.Join(lines, ""))
+}
+
+// choiceNotes are the lines in which a run says what replace changed, and which words of roles it does not use.
+func choiceNotes(f *schema.Factory, cfgPath, graph string, steps []Step) []string {
+	var notes []string
+	byRole := map[string][]Step{}
+	for _, st := range steps {
+		if !st.byEntry() {
+			byRole[st.Role] = append(byRole[st.Role], st)
+		}
+	}
+	for _, role := range slices.Sorted(maps.Keys(byRole)) {
+		all := byRole[role]
+		replaced := all[0].Replaced // an entry of replace reaches every step of the role
+		if replaced {
+			was := groups(all, "%[1]s %[2]s", func(st Step) string {
+				switch {
+				case st.Was == nil:
+					return "chosen by nobody"
+				case st.Graph == "":
+					return choiceText(*st.Was) + " (roles." + role + ")"
+				}
+				return choiceText(*st.Was) + " (the graph " + st.Graph + ")"
+			})
+			notes = append(notes, fmt.Sprintf("The role %s is %s, by replace.%s in %s. It was %s.", role, choiceText(all[0].Choice), graph, cfgPath, was))
+		}
+		entry := f.Roles[role]
+		if entry.Agent == "" {
+			continue // limits alone, or no entry
+		}
+		unused := []string{"agent", "model"}
+		if entry.Reasoning != "" {
+			unused = append(unused, "reasoning")
+		}
+		if len(entry.Options) > 0 {
+			unused = append(unused, "options")
+		}
+		last := len(unused) - 1
+		note := fmt.Sprintf("roles.%s in %s: its %s and %s are not used", role, cfgPath, strings.Join(unused[:last], ", "), unused[last])
+		if replaced {
+			note += " " + stepNames(all) + ", where replace." + graph + " chose."
+		} else {
+			note += " " + groups(all, "%[2]s, %[1]s", func(st Step) string { return "where the graph " + st.Graph + " chose " + choiceText(st.Choice) }) + "."
+		}
+		if entry.Inactivity != "" {
+			note += " Its inactivity counts."
+		}
+		notes = append(notes, note)
+	}
+	return notes
+}
+
+// choiceText is a choice as a person reads it.
+func choiceText(c schema.Choice) string {
+	text := c.Agent + " with " + c.Model
+	if c.Reasoning != "" {
+		text += ", effort " + c.Reasoning
+	}
+	return text
+}
+
+// stepNames is "in the step a", or "in the steps a, b".
+func stepNames(steps []Step) string {
+	var names []string
+	for _, st := range steps {
+		names = append(names, st.Name)
+	}
+	if len(names) == 1 {
+		return "in the step " + names[0]
+	}
+	return "in the steps " + strings.Join(names, ", ")
+}
+
+// groups writes the steps of a role in groups, one for each text that says something of a step: format has the text as
+// its first word and the group's steps as its second.
+func groups(steps []Step, format string, text func(Step) string) string {
+	var texts []string
+	of := map[string][]Step{}
+	for _, st := range steps {
+		t := text(st)
+		if of[t] == nil {
+			texts = append(texts, t)
+		}
+		of[t] = append(of[t], st)
+	}
+	var out []string
+	for _, t := range texts {
+		out = append(out, fmt.Sprintf(format, t, stepNames(of[t])))
+	}
+	return strings.Join(out, "; ")
+}

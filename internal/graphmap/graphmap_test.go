@@ -741,3 +741,21 @@ func TestBuildPackYamlThatCannotBeRead(t *testing.T) {
 		t.Errorf("contract = %+v, want the refusal of LoadPack", v.Verdict.Contract)
 	}
 }
+
+// The graph that a run keeps has the choice of an agent and a model at each step, which the resolver wrote. In a pack
+// that a person writes, the choice stands under roles.
+func TestAChoiceAtAStepIsReadInARunsPackAlone(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"pack.yaml":    "name: small\nversion: 0.1.0\ngraph: graph.yaml\n",
+		"graph.yaml":   "name: small\nversion: 0.1.0\nschema: 2\nnodes:\n  - { id: a, kind: agent, role: planner, prompt: prompts/a.md, repo: repos/app, output: ygg.implement/v1,\n      choice: { agent: claude-code, model: opus, graph: flow/small } }\n",
+		"prompts/a.md": "Do it.\n",
+	}
+	if v := build(t, writePack(t, files)); v.Verdict.Contract.OK || !strings.Contains(v.Verdict.Contract.Refusal, "choice") {
+		t.Errorf("a pack with a choice at a step: %+v", v.Verdict.Contract)
+	}
+	files["process.json"] = "{}\n"
+	if v := build(t, writePack(t, files)); !v.Verdict.Contract.OK {
+		t.Errorf("the pack of a run: %+v", v.Verdict.Contract)
+	}
+}

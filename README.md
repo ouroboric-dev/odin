@@ -147,7 +147,7 @@ part of the verdict. The
 editor runs until interrupted (Ctrl-C). The verdict has
 two parts. The contract part says whether the pack follows the graph contract. The machine part says whether this
 machine has what the graph names. What a person meets first is the pack's commit state and links, a prompt file that is
-missing and a node that names no repo. After these come the roles `factory.yaml` defines, the sandbox section a grade
+missing and a node that names no repo. After these come the steps that neither the graph nor `factory.yaml` gives an agent and a model, the sandbox section a grade
 node needs, and the skills in the libraries. A pack can
 pass both and a project may still refuse the graph, since a project's own checks run only in a run.
 

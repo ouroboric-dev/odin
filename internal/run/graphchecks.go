@@ -16,15 +16,23 @@ import (
 // GraphChecks are the checks of Prepare that need the graph pack, factory.yaml and the skills library, and
 // nothing of a project (graph editor spec §3.4). pack is realm.Load's; cfgPath is for the messages.
 //
-// They are, in Prepare's order: for every node, that it names a repo when it works in one, and, for an agent, a
-// loop and each reviewer, that the graph pack holds its prompt file and factory.yaml defines its role; a grade
+// They are, in Prepare's order: that every step has an agent and a model (choose), and a place; for every node, that it
+// names a repo when it works in one, and, for an agent, a loop and each reviewer, that the graph pack holds its prompt
+// file; a grade
 // node's need of the sandbox section; checkEarlierUI; checkPublish; checkPartsGate; checkScenarios; and that the libraries hold every skill the
 // graph names. A node of the realm "leaf" takes its prompt from the realm of the task's leaf, so no file is
 // looked for here: RealmChecks holds it to a realm. What Prepare checks beyond these needs a project or a run:
-// that the repo a node names is one of the project's, and the making of an agent from its role (agents.New),
+// that the repo a node names is one of the project's, and the making of an agent for its step (agents.New),
 // among others.
 func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *schema.Graph) error {
 	graphPath := filepath.Join(pack.Dir, pack.Pack.Graph)
+	steps, err := choose(cfg, cfgPath, pack.Name, g)
+	if err != nil {
+		return err
+	}
+	if err := checkPlaces(cfg, cfgPath, steps); err != nil {
+		return err
+	}
 	// sessions checks the sessions of n, an agent or a loop: its own, then its reviewers', each named by key.
 	sessions := func(n schema.Node, key func(schema.Reviewer) string) error {
 		if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
@@ -35,14 +43,8 @@ func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *sche
 				return err
 			}
 		}
-		if err := checkRole(graphPath, n.ID, n.Role, cfg, cfgPath); err != nil {
-			return err
-		}
 		for _, rv := range n.Reviewers {
 			if err := checkPrompt(graphPath, key(rv), pack, rv.Prompt); err != nil {
-				return err
-			}
-			if err := checkRole(graphPath, key(rv), rv.Role, cfg, cfgPath); err != nil {
 				return err
 			}
 		}
@@ -173,19 +175,16 @@ func checkPrompt(graphPath, node string, pack *realm.Realm, prompt string) error
 	return nil
 }
 
-// checkRole checks that factory.yaml defines the role of a session of node (a node, or a loop's reviewer), and has the
-// endpoint that serves it.
-func checkRole(graphPath, node, role string, cfg *schema.Factory, cfgPath string) error {
-	r, ok := cfg.Roles[role]
-	if !ok {
-		return fmt.Errorf("%s: node %s uses role %s, which %s doesn't define", graphPath, node, role, cfgPath)
-	}
-	if _, err := agents.PlaceOf(r, cfg); err != nil {
-		return fmt.Errorf("%s: role %s: %w", cfgPath, role, err)
-	}
-	if at := agents.EndpointOf(r); at != "" {
-		if err := checkPrivacy(cfg, at); err != nil {
-			return fmt.Errorf("%s: %w", cfgPath, err)
+// checkPlaces checks that the config has the endpoint that serves each step, and that a strict run may use it.
+func checkPlaces(cfg *schema.Factory, cfgPath string, steps []Step) error {
+	for _, st := range steps {
+		if _, err := agents.PlaceOf(st.Choice, cfg); err != nil {
+			return fmt.Errorf("%s: role %s: %w", cfgPath, st.Role, err)
+		}
+		if at := agents.EndpointOf(st.Choice.Agent); at != "" {
+			if err := checkPrivacy(cfg, at); err != nil {
+				return fmt.Errorf("%s: %w", cfgPath, err)
+			}
 		}
 	}
 	return nil

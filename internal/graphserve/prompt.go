@@ -100,7 +100,7 @@ func parsedGraph(dir string) (*schema.Graph, int, error) {
 	case err != nil:
 		return nil, http.StatusUnprocessableEntity, err
 	}
-	g, err := schema.ParseGraph(filepath.Join(dir, pack.Graph), text)
+	g, err := graphmap.Parse(dir, filepath.Join(dir, pack.Graph), text)
 	if err != nil {
 		return nil, http.StatusNotFound, err
 	}
