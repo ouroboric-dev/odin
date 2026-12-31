@@ -59,9 +59,11 @@ func realProgram(t *testing.T, socket string) (func(context.Context, gleipnir.En
 	}, address
 }
 
-// A request that its session left before any answer came is sent, and is no answer: what the server said to another one,
-// beside it or before it, stays the last. All of it through the gateway's own program.
-func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
+// aServer is a stand-in at a socket that answers "say N" with the status N, and "say 0" never: then it tells silent. begin
+// starts a session at it through the gateway's own program, with what asks for one answer in it. down ends the server: then
+// nothing listens at the socket, or, with hangsUp, each connection is closed at once, as the relay does that finds no server.
+func aServer(t *testing.T) (begin func(*testing.T) (*Session, func(context.Context, int) error), silent chan struct{}, down func(t *testing.T, hangsUp bool)) {
+	t.Helper()
 	folder, err := os.MkdirTemp("", "s") // a socket's path has to be short
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +74,7 @@ func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	silent := make(chan struct{}, 9)
+	silent = make(chan struct{}, 9)
 	server := &http.Server{ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		_, asked, _ := strings.Cut(string(b), "say ")
@@ -84,23 +86,18 @@ func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
+		if status == 200 {
+			fmt.Fprint(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`)
+			return
+		}
 		fmt.Fprint(w, `{"error":{"message":"made up"}}`)
 	})}
 	go server.Serve(l) //nolint:errcheck // it ends with the test
 	t.Cleanup(func() { server.Close() })
 	start, address := realProgram(t, socket)
 
-	for _, c := range []struct {
-		name  string
-		first int // answered before the request that gets none, 0 for none
-		then  int // answered while that one is open
-		last  int
-	}{
-		{"402 beside it", 0, 402, 402}, {"400 beside it", 0, 400, 400}, {"503 beside it", 0, 503, 503},
-		{"402 before it", 402, 0, 402}, {"400 before it", 400, 0, 400}, {"503 before it", 503, 0, 503},
-		{"no answer at all", 0, 0, 0},
-	} {
-		t.Run(c.name, func(t *testing.T) {
+	return func(t *testing.T) (*Session, func(context.Context, int) error) {
+			t.Helper()
 			w := newWorld()
 			o := w.options()
 			o.beat = 100 * time.Millisecond
@@ -119,7 +116,7 @@ func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ask := func(ctx context.Context, status int) error {
+			return s, func(ctx context.Context, status int) error {
 				r, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+address+"/v1/chat/completions",
 					strings.NewReader(fmt.Sprintf(`{"model":"m","max_tokens":9,"messages":[{"role":"user","content":"say %d"}]}`, status)))
 				r.Header.Set("Authorization", "Bearer "+s.Gateway().Placeholder)
@@ -135,6 +132,46 @@ func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
 				}
 				return nil
 			}
+		}, silent, func(t *testing.T, hangsUp bool) {
+			server.Close()
+			if !hangsUp {
+				return
+			}
+			os.Remove(socket)
+			l, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { l.Close() })
+			go func() {
+				for {
+					c, err := l.Accept()
+					if err != nil {
+						return
+					}
+					c.Close()
+				}
+			}()
+		}
+}
+
+// A request that its session left before any answer came is sent, and is no answer: what the server said to another one,
+// beside it or before it, stays the last. All of it through the gateway's own program.
+func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
+	begin, silent, _ := aServer(t)
+	for _, c := range []struct {
+		name  string
+		first int // answered before the request that gets none, 0 for none
+		then  int // answered while that one is open
+		last  int
+	}{
+		{"402 beside it", 0, 402, 402}, {"400 beside it", 0, 400, 400}, {"503 beside it", 0, 503, 503},
+		{"402 before it", 402, 0, 402}, {"400 before it", 400, 0, 400}, {"503 before it", 503, 0, 503},
+		{"no answer at all", 0, 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, ask := begin(t)
+			g := s.g
 			sent := 1
 			for _, status := range []int{c.first, c.then} {
 				if status != 0 {
@@ -179,6 +216,98 @@ func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
 				t.Errorf("the last answer is %+v, want none", *r.Last)
 			case c.last != 0 && (r.Last == nil || r.Last.Status != c.last):
 				t.Errorf("the last answer is %+v, want %d", r.Last, c.last)
+			}
+		})
+	}
+}
+
+// A session that is ended while its server is silent has a request open that no answer came to. Its line comes with the
+// session's end, so Finish has it, whether the program that asked was ended first or not.
+func TestARequestThatIsOpenAtTheEnd(t *testing.T) {
+	begin, silent, _ := aServer(t)
+	for _, c := range []struct {
+		name  string
+		first []int
+		open  bool
+		kill  bool // the program that asked is ended first, as the guard of its session does
+		then  int  // answered after it
+	}{
+		{"before the first answer", nil, true, true, 0},
+		{"after two good answers", []int{200, 200}, true, true, 0},
+		{"the session ends first", []int{200}, true, false, 0},
+		{"a tool that hangs", []int{200, 200}, false, false, 0},
+		{"one that was left before a good answer", nil, true, true, 200},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, ask := begin(t)
+			for _, status := range c.first {
+				if err := ask(t.Context(), status); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, kill := context.WithCancel(t.Context())
+			defer kill()
+			left := make(chan error, 1)
+			if c.open {
+				go func() { left <- ask(ctx, 0) }()
+				select {
+				case <-silent:
+				case err := <-left:
+					t.Fatalf("the request did not reach the server: %v", err)
+				}
+				if c.kill {
+					kill()
+					<-left
+				}
+			}
+			if c.then != 0 {
+				for range 500 {
+					s.g.mu.Lock()
+					n := len(s.seen.Sent)
+					s.g.mu.Unlock()
+					if n > 0 {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				if err := ask(t.Context(), c.then); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := s.Finish(t.Context()) // at once: nothing waits for the line
+			if want := c.open && c.then == 0; r.Ended == nil || r.Left != want {
+				t.Errorf("Left is %v, want %v: %+v", r.Left, want, r)
+			}
+			if len(c.first) > 0 && (r.Last == nil || r.Last.Status != 200) {
+				t.Errorf("the last answer is %+v, want the good one", r.Last)
+			}
+		})
+	}
+}
+
+// With no server to connect to, each try of the session's program is a connection that broke, whatever was answered before.
+func TestAServerThatIsGone(t *testing.T) {
+	begin, _, down := aServer(t)
+	for _, c := range []struct {
+		name    string
+		good    int // answered before
+		hangsUp bool
+	}{{"after two good answers", 2, false}, {"from the start", 0, false}, {"behind the relay", 0, true}} { // in this order: the server ends in the first
+		t.Run(c.name, func(t *testing.T) {
+			s, ask := begin(t)
+			for range c.good {
+				if err := ask(t.Context(), 200); err != nil {
+					t.Fatal(err)
+				}
+			}
+			down(t, c.hangsUp)
+			for range 2 {
+				if err := ask(t.Context(), 502); err != nil { // the gateway's own
+					t.Fatal(err)
+				}
+			}
+			if r := s.Finish(t.Context()); r.Ended == nil || !r.Cut || r.Left || c.good > 0 && (r.Last == nil || r.Last.Status != 200) {
+				t.Errorf("%+v", r)
 			}
 		})
 	}
