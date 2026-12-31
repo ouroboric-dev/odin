@@ -97,22 +97,22 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 	}
 
 	data := out.Bytes()
-	if c.Token != "" {
-		data = bytes.ReplaceAll(data, []byte(c.Token), []byte("[REDACTED]"))
+	for _, secret := range c.secretsOrToken() {
+		data = bytes.ReplaceAll(data, []byte(secret), []byte("[REDACTED]"))
 	}
 	bad := func(detail string) error {
 		// The detail may quote the adapter's own text.
-		return fmt.Errorf("the answer of the adapter %s to %s is missing or does not parse: %s", c.Entry.Command, req.Op, Tame(redact(detail, c.Token)))
+		return fmt.Errorf("the answer of the adapter %s to %s is missing or does not parse: %s", c.Entry.Command, req.Op, Tame(c.redactSecrets(detail)))
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		if runErr != nil {
-			return gungnir.TrackerAnswer{}, bad(redact(runErr.Error(), c.Token))
+			return gungnir.TrackerAnswer{}, bad(c.redactSecrets(runErr.Error()))
 		}
 		return gungnir.TrackerAnswer{}, bad("the adapter printed nothing")
 	}
 	// Every rule of the protocol on an answer holds here, those on the news and on the version among them.
 	if err := schema.ValidateTrackerAnswer(data); err != nil {
-		return gungnir.TrackerAnswer{}, bad(shownFaults(data, c.Token, err))
+		return gungnir.TrackerAnswer{}, bad(shownFaults(data, c.secretsOrToken(), err))
 	}
 	var ans gungnir.TrackerAnswer
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -153,7 +153,7 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 // redactText takes the token out of the decoded texts of an answer's error, news and items: in the bytes it may be
 // written with escapes, which the first pass does not see.
 func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
-	ans.NotSent, ans.Stale = redact(ans.NotSent, c.Token), redact(ans.Stale, c.Token)
+	ans.NotSent, ans.Stale = c.redactSecrets(ans.NotSent), c.redactSecrets(ans.Stale)
 	item := func(it *gungnir.TrackerWireItem) {
 		texts := []*string{&it.Ref, &it.Key, &it.Title, &it.Body, &it.State, &it.URL, &it.Parent, &it.Priority, &it.Type}
 		for i := range it.DependsOn {
@@ -169,7 +169,7 @@ func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
 			texts = append(texts, &it.Approved.By, &it.Approved.At)
 		}
 		for _, t := range texts {
-			*t = redact(*t, c.Token)
+			*t = c.redactSecrets(*t)
 		}
 	}
 	if ans.Item != nil {
@@ -179,17 +179,17 @@ func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
 		item(&ans.Items[i])
 	}
 	if e := ans.Error; e != nil {
-		e.Message, e.State = redact(e.Message, c.Token), redact(e.State, c.Token)
+		e.Message, e.State = c.redactSecrets(e.Message), c.redactSecrets(e.State)
 		for i := range e.States {
-			e.States[i] = redact(e.States[i], c.Token)
+			e.States[i] = c.redactSecrets(e.States[i])
 		}
 	}
 }
 
 // shownFaults is faults for an answer the schema refused. A fault quotes names and values of the answer, in a form in
-// which redact may not know the token again, so the faults are those of the answer with its texts redacted first.
-func shownFaults(data []byte, token string, err error) string {
-	if token == "" {
+// which redact may not know a secret again, so the faults are those of the answer with its texts redacted first.
+func shownFaults(data []byte, secrets []string, err error) string {
+	if len(secrets) == 0 {
 		return faults(err)
 	}
 	var doc any
@@ -205,7 +205,7 @@ func shownFaults(data []byte, token string, err error) string {
 	if namedTwice(json.NewDecoder(bytes.NewReader(data))) {
 		return "a name appears twice in one object"
 	}
-	redacted, merr := json.Marshal(redactAll(doc, token))
+	redacted, merr := json.Marshal(redactAll(doc, secrets))
 	if merr != nil {
 		return merr.Error()
 	}
@@ -242,22 +242,44 @@ func namedTwice(dec *json.Decoder) bool {
 }
 
 // redactAll is v, a decoded JSON value, with every name and text in it redacted.
-func redactAll(v any, token string) any {
+func redactAll(v any, secrets []string) any {
 	switch v := v.(type) {
 	case string:
-		return redact(v, token)
+		return redactSecrets(v, secrets)
 	case []any:
 		for i := range v {
-			v[i] = redactAll(v[i], token)
+			v[i] = redactAll(v[i], secrets)
 		}
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for name, x := range v {
-			out[redact(name, token)] = redactAll(x, token)
+			out[redactSecrets(name, secrets)] = redactAll(x, secrets)
 		}
 		return out
 	}
 	return v
+}
+
+// secretsOrToken is the credential values to redact: those Resolve recorded, or the token of a Config made by hand.
+func (c *Config) secretsOrToken() []string {
+	if len(c.secrets) > 0 {
+		return c.secrets
+	}
+	if c.Token != "" {
+		return []string{c.Token}
+	}
+	return nil
+}
+
+// redactSecrets puts [REDACTED] for every secret in s.
+func (c *Config) redactSecrets(s string) string { return redactSecrets(s, c.secretsOrToken()) }
+
+// redactSecrets puts [REDACTED] for every secret in s.
+func redactSecrets(s string, secrets []string) string {
+	for _, secret := range secrets {
+		s = redact(s, secret)
+	}
+	return s
 }
 
 // faults is the text of a failed check of an answer. The faults at a field come first: the protocol is one schema of
@@ -402,7 +424,7 @@ func (c *Config) Describe(ctx context.Context) (gungnir.TrackerAnswer, error) {
 		return ans, err
 	}
 	if ans.Tracker != c.Tracker.Type {
-		return ans, refuse("the adapter %s serves the tracker %s, but umbrella.yaml's tracker block says %s", c.Entry.Command, Tame(redact(ans.Tracker, c.Token)), c.Tracker.Type)
+		return ans, refuse("the adapter %s serves the tracker %s, but umbrella.yaml's tracker block says %s", c.Entry.Command, Tame(c.redactSecrets(ans.Tracker)), c.Tracker.Type)
 	}
 	return ans, nil
 }

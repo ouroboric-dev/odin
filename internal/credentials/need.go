@@ -47,14 +47,17 @@ func (h *Holder) NeedVariables(ctx context.Context, f *schema.Factory, roles []s
 		}
 	}
 	for _, t := range trackers {
-		if t.TokenEnv == "" {
-			continue
-		}
-		if _, _, err := h.Tracker(ctx, t); errors.Is(err, ErrNotSet) {
-			if !h.set(t.TokenEnv) {
-				return noSource("trackers."+t.Project+".token", err)
+		if t.TokenEnv != "" {
+			if _, _, err := h.Tracker(ctx, t); errors.Is(err, ErrNotSet) {
+				if !h.set(t.TokenEnv) {
+					return noSource("trackers."+t.Project+".token", err)
+				}
+			} else if err != nil {
+				return err
 			}
-		} else if err != nil {
+		}
+		// An auth: env entry needs every named variable set: TrackerEnv names only the variable, never a value.
+		if _, err := h.TrackerEnv(ctx, t); err != nil {
 			return err
 		}
 	}

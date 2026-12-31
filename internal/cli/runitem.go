@@ -119,7 +119,7 @@ func (c *command) trackerConfig(project, folder, path string) (*backlog.Config, 
 		}
 		return loadFactory(path)
 	}
-	return backlog.Resolve(c.ctx, project, path, c.env(), load, c.trackerToken(path))
+	return backlog.Resolve(c.ctx, project, path, c.env(), load, c.trackerToken(path), c.trackerEnvValues(path))
 }
 
 // privateProject says whether a repository of project's tree is private. An umbrella that cannot be read counts as private.

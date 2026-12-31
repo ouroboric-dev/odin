@@ -91,6 +91,21 @@ func (c *command) trackerToken(path string) func(context.Context, schema.Factory
 	}
 }
 
+// trackerEnvValues is the auth: env values of a tracker entry from the holder of the config at path, as trackerToken
+// is for the token. The holder is made when the values are asked for, so that a refusal of backlog.Resolve comes first.
+func (c *command) trackerEnvValues(path string) func(context.Context, schema.FactoryTracker) ([]string, error) {
+	return func(ctx context.Context, t schema.FactoryTracker) ([]string, error) {
+		h, err := c.holderFor(path)
+		if err != nil {
+			return nil, err
+		}
+		if h == nil {
+			return nil, fmt.Errorf("%s no longer loads", path)
+		}
+		return h.TrackerEnv(ctx, t)
+	}
+}
+
 // hiddenValues is every credential that a report of run id must hide: those of each config that the run used, and of
 // config when it names another. A file with the bytes of one that the run used stands for it. The current one is an error
 // when what it names is unknown: it does not load, a command of it fails, it lies in a project and changed or is gone, or

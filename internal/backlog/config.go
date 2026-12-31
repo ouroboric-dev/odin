@@ -30,14 +30,18 @@ type Config struct {
 	Entry   schema.FactoryTracker
 	Env     []string // the adapter's environment
 	Token   string   // the credential, or "" when the entry names none
+	// secrets are the credential values the adapter was handed, the token and the auth: env values, for redaction.
+	secrets []string
 	// versions is what the adapter's describe listed; nil until it was asked.
 	versions []int
 }
 
 // Resolve checks the setup and builds the config. Each refusal comes before an adapter could run. token gives the
-// entry's token, as credentials.Holder.Tracker does; it is asked for once every other check has passed.
+// entry's token, as credentials.Holder.Tracker does; envValues gives the "NAME=value" lines of an auth: env entry,
+// as credentials.Holder.TrackerEnv does. Both are asked for once every other check has passed.
 func Resolve(ctx context.Context, projectDir, configPath string, environ []string, load func(string) (*schema.Factory, error),
-	token func(context.Context, schema.FactoryTracker) (string, bool, error)) (*Config, error) {
+	token func(context.Context, schema.FactoryTracker) (string, bool, error),
+	envValues func(context.Context, schema.FactoryTracker) ([]string, error)) (*Config, error) {
 	project, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, err
@@ -111,6 +115,21 @@ func Resolve(ctx context.Context, projectDir, configPath string, environ []strin
 	if named {
 		c.Token = value
 		c.Env = append(c.Env, gungnir.TrackerTokenEnv+"="+value)
+		if value != "" {
+			c.secrets = append(c.secrets, value)
+		}
+	}
+	if envValues != nil {
+		lines, err := envValues(ctx, *entry)
+		if err != nil {
+			return nil, &Refusal{Msg: err.Error()}
+		}
+		for _, kv := range lines {
+			c.Env = append(c.Env, kv)
+			if _, v, ok := strings.Cut(kv, "="); ok && v != "" {
+				c.secrets = append(c.secrets, v)
+			}
+		}
 	}
 	return c, nil
 }
