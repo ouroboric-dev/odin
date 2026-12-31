@@ -74,6 +74,7 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 			model("w", ", as: made-up/model, price: { input: 1, output: 2, cache_write: 3 }") + ", " + model("z", ", as: openrouter/auto, price: { input: 1, output: 2 }") + ", " +
 			model("r", ", as: made-up/model, price: { input: 1.0000000001, output: 2 }") + " } }",
 			[]string{
+				"WARN  endpoints.openrouter.models.z.as: lets the endpoint pick the model, so the run would not know which one answers: name the model itself. A run that takes the model there is refused",
 				"WARN  endpoints.openrouter.models.w: its price differs from the public list, so its cost and the caps would be wrong (dollars for a million tokens): cache_write is 3, and 1 in the list",
 				"SKIP  endpoints.openrouter.models.z: its price is not checked: the public list has none above 0",
 				"OK    endpoints.openrouter: its list has the models of its entry (3)",
@@ -281,6 +282,10 @@ func TestDoctorChecksThePlaceOfARole(t *testing.T) {
 			"WARN  graphs: flow/site: not looked at: the config has no library flow, only flows"},
 		{"with no libraries at all", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\nreplace: { flow/site: { reviewer: { agent: opencode, model: blind } } }\n",
 			"WARN  graphs: flow/site: not looked at: the config has no library flow\n"},
+		{"a name that is one byte too long", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { as: 'acme-merger" + strings.Repeat("x", 190) + "', context: 8192, output: 1024 } } } }\n",
+			"ERROR role reviewer: opencode with blind: endpoints.home.models.blind.as: the name has 201 bytes, and a gateway takes at most 200: "},
+		{"such a name, and a second endpoint that serves the model", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { as: 'acme-merger" + strings.Repeat("x", 190) + "', context: 8192, output: 1024 } } }, own: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\n",
+			"WARN  endpoints.home.models.blind.as: the name has 201 bytes, and a gateway takes at most 200: give the model a shorter name at the server. A run that takes the model there is refused\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
