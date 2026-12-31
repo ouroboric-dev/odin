@@ -44,6 +44,10 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 		return "WARN  endpoints.home.models." + model + ".as: it looks like the path of a file, which the ledger and the views of a run then show: " +
 			"give the model a name of its own at the server (--alias of llama-server, --served-model-name of vLLM), and write that"
 	}
+	folders := func(model string) string {
+		return "OK    endpoints.home.models." + model + ".as: it has the form of a file's path, so a redacted report hides it. If it is the server's own name for the model, nothing is to be done. " +
+			"If it is a path: give the model a name of its own at the server (--alias of llama-server, --served-model-name of vLLM), and write that"
+	}
 	for _, c := range []struct {
 		name, entry string
 		want        []string
@@ -70,8 +74,9 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 			}},
 		{"names that are paths", "home: { url: '" + gone + "', paid: false, models: { " + strings.Join([]string{model("a", ", as: /srv/made-up/a.gguf"), model("b", ", as: weights/b.GGUF"),
 			model("c", `, as: 'C:\\made-up\\c'`), model("d", ", as: ./d"), model("e", ", as: made-up/e"), model("f", ", as: f.gguf"), model("g", ", as: ~/g"),
-			model("i", ", as: 'C:/made-up/i'"), model("j", ", as: models/made-up/j-safetensors")}, ", ") + " } }",
-			[]string{path("a"), path("b"), path("c"), path("d"), path("g"), path("i"), path("j"),
+			model("i", ", as: 'C:/made-up/i'"), model("j", ", as: models/made-up/j-safetensors"),
+			model("k", ", as: '@cf/made-up/k'"), model("l", ", as: models/made-up/l.gguf:latest")}, ", ") + " } }",
+			[]string{path("a"), path("b"), path("c"), path("d"), path("g"), path("i"), folders("j"), folders("k"), path("l"),
 				"WARN  endpoints.home: its models are not checked: its answer is no list of models: is its url that of a server which speaks openai?"}},
 		{"a name of openrouter's that looks like one", "openrouter: { models: { " + model("a", ", as: made-up/a.gguf, price: { input: 1, output: 2 }") + " } }",
 			[]string{"WARN  endpoints.openrouter.models.a: the list of the endpoint does not have it, so nothing of it is checked: its as must be the name in the list, which ygg endpoint models openrouter --config CONFIG prints"}},

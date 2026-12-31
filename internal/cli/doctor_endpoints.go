@@ -25,9 +25,13 @@ func (c *command) checkEndpoints(configPath string, f *schema.Factory, report fu
 			if err := run.CheckSentName(agent.KindOf(name), e.Models[model].As); err != nil {
 				report("WARN", what+".models."+model+".as", err.Error()+". A run that takes the model there is refused")
 			}
-			if _, known := schema.KnownEndpoint(name); !known && pathOfModel(e.Models[model].As) {
-				report("WARN", what+".models."+model+".as", "it looks like the path of a file, which the ledger and the views of a run then show: "+
-					"give the model a name of its own at the server (--alias of llama-server, --served-model-name of vLLM), and write that")
+			const itsOwn = "give the model a name of its own at the server (--alias of llama-server, --served-model-name of vLLM), and write that"
+			switch _, known := schema.KnownEndpoint(name); {
+			case known:
+			case clearlyPath(e.Models[model].As):
+				report("WARN", what+".models."+model+".as", "it looks like the path of a file, which the ledger and the views of a run then show: "+itsOwn)
+			case pathOfModel(e.Models[model].As):
+				report("OK", what+".models."+model+".as", "it has the form of a file's path, so a redacted report hides it. If it is the server's own name for the model, nothing is to be done. If it is a path: "+itsOwn)
 			}
 		}
 		answer, err := askList(c.ctx, name, e)

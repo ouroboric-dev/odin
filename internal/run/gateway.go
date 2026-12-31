@@ -63,7 +63,14 @@ func gatewayModels(st Step) ([]string, error) {
 // the kind of its endpoint: the command of the credential inherits the limit. resumed says that the run goes on, with the realms and the graph that
 // it kept.
 func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
-	s.needsGateway = len(s.Endpoints()) > 0
+	if s.needsGateway = len(s.Endpoints()) > 0; !s.needsGateway {
+		return nil
+	}
+	for _, x := range s.realmList() { // no need of a step: also when the endpoints are spare, or none is left to open
+		if err := RefusedRealm(s.Config, x); err != nil {
+			return orNewRun(err, resumed)
+		}
+	}
 	needed, spare := s.toOpen()
 	for _, name := range slices.Concat(needed, spare) {
 		if err := RefusedServer(s.Config.Endpoints[name]); err != nil {
@@ -76,7 +83,7 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	if needed, spare = s.toOpen(); len(needed)+len(spare) == 0 {
 		return nil
 	}
-	if err := s.checkEngine(ctx, resumed); err != nil {
+	if err := s.checkEngine(ctx); err != nil {
 		if len(needed) > 0 || ctx.Err() != nil {
 			return err
 		}
@@ -92,14 +99,9 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 }
 
 // checkEngine is the part of checkGateway that is no endpoint's own.
-func (s *Setup) checkEngine(ctx context.Context, resumed bool) error {
+func (s *Setup) checkEngine(ctx context.Context) error {
 	if s.Sandbox == nil {
 		return errors.New("a role needs the gateway, and the config has no sandbox section")
-	}
-	for _, x := range s.realmList() {
-		if err := RefusedRealm(s.Config, x); err != nil {
-			return orNewRun(err, resumed)
-		}
 	}
 	byUmbrella := s.byUmbrella(sortedUnique(slices.Concat(s.projectLeaves(), s.Create)))
 	for _, u := range s.umbrellas() { // each alone: two of them may have different services of one name
