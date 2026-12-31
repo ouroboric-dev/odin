@@ -986,7 +986,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   credential's variable. `ReadsImages` comes from the same specs, and so do the warnings of `ygg doctor` (an
   `ANTHROPIC_API_KEY` that a claude-code session never receives), which names each role that no endpoint serves; the loader of factory.yaml (`cli.loadFactory`) takes the registry too. The `inactivity` of the endpoint, else of the role (a Go duration
   from 30s to 1h; gungnir checks it when factory.yaml loads) is the time a session may print no event before the adapter
-  ends it, for opencode and for claude-code. Unset keeps the adapter's default: 5 minutes for opencode, none for
+  ends it. Unset keeps the adapter's default: 5 minutes for opencode and pi, none for
   claude-code; a scripted role ignores it.
 - Gives a UI design stage the product's earlier designs (change screen-model, spec §4.2,
   `internal/engine/earlierui.go`). The input `earlier_ui` is a scratch agent's only, and a graph that declares it
@@ -1855,10 +1855,13 @@ sandbox opens no host of a provider.
   that begins with `ygg-gateway`.
 - **Refused before a session starts,** and before the credential's command runs: a role whose model the gateway's lists
   lack (the message names the role, the known models and what to change in `factory.yaml`), a realm that opens
-  `api.anthropic.com` or `openrouter.ai` to a sandbox, a service with the name of a gateway, no sandbox section, a
+  the host of an endpoint to a sandbox, a service with the name of such a host or of a gateway, no sandbox section, a
   runtime folder that cannot hold the socket to a server on this machine, and an engine without the gateway's image (the
   message names `ygg sandbox build`). `ygg doctor` reports each role with a model that the lists lack. A paused run goes
   on after the model is changed in `factory.yaml`, since a resume takes a changed config.
+  The hosts are those of `claude`, of `openrouter` and of every endpoint of the config, also of one that serves no step, at
+  any port, for each realm of the run and the services of each umbrella. A message names the operator's own server as
+  `endpoints.<name>`, never by its address. It is the name that is compared: another name of the same machine is not seen.
 
 - **For each `ygg` that works on the run, and only when a step needs one.** Without such a step nothing is looked up and
   the engine is not asked. `gateway.Open` opens all of them in one call, before the first sandbox that can hold a
