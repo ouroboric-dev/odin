@@ -100,10 +100,11 @@ func (g *goingOn) settle(f *schema.Factory, cfgPath, graph string, given *schema
 
 // again is a --serve that gives each step that has a good place that place again, and one that has none an endpoint that
 // serves it: names in an order that does so, or entries for the steps when no order does. A step without a place goes
-// where its sessions are billed by use only when nothing else serves it. An endpoint that the run would refuse for a step,
-// as in a strict run, does not serve it. It is nil when no endpoint serves one of the steps.
+// where its sessions are billed by use only when nothing else serves it, and never to an endpoint that the run would refuse
+// for it, as in a strict run or for its effort. The order counts those too, since --serve is read by all that serve a step.
+// It is nil when the run would take no endpoint for one of the steps.
 func (g *goingOn) again(f *schema.Factory) *schema.Serve {
-	serves, at := map[string][]string{}, map[string]string{}
+	serves, takes, at := map[string][]string{}, map[string][]string{}, map[string]string{}
 	var lost []string
 	for _, st := range g.now {
 		if spec, _ := adapters.All.Find(st.Choice.Agent); !spec.NeedsPlace() {
@@ -119,12 +120,12 @@ func (g *goingOn) again(f *schema.Factory) *schema.Serve {
 		case !kept:
 			lost = append(lost, st.Name)
 		}
-		serves[st.Name] = servers
+		serves[st.Name], takes[st.Name] = all, servers
 	}
 	for _, step := range lost {
-		servers := slices.DeleteFunc(slices.Clone(serves[step]), func(name string) bool { return f.Endpoints[name].Paid })
+		servers := slices.DeleteFunc(slices.Clone(takes[step]), func(name string) bool { return f.Endpoints[name].Paid })
 		if len(servers) == 0 {
-			servers = serves[step]
+			servers = takes[step]
 		}
 		for _, name := range append(slices.Clone(servers), servers[0]) { // the first one when none lets the others stay by an order
 			if at[step] = name; inOrder(serves, at) != nil {

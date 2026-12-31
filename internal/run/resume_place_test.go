@@ -424,6 +424,8 @@ sandbox: { engine: 'unix:///tmp/none.sock' }
 	f := placeConfig(t, "")
 	f.Endpoints["openrouter"].Models["both"], f.Endpoints["rack"].Models["both"] = schema.EndpointModel{}, schema.EndpointModel{}
 	f.Endpoints["openrouter"].Models["wide"], f.Endpoints["home"].Models["wide"] = schema.EndpointModel{}, schema.EndpointModel{}
+	f.Endpoints["home"].Models["vary"] = schema.EndpointModel{Efforts: []string{"low"}}
+	f.Endpoints["rack"].Models["vary"] = schema.EndpointModel{Efforts: []string{"high"}}
 	at := func(places ...string) map[string]StepRecord {
 		out := map[string]StepRecord{}
 		for i := 0; i < len(places); i += 2 {
@@ -445,6 +447,8 @@ sandbox: { engine: 'unix:///tmp/none.sock' }
 		"where another step is":          {at("a", "rack", "b", "gone"), []Step{a, b}, "rack", nil},
 		"two that lost their place":      {at("a", "gone", "q", "gone"), []Step{a, q}, "home", nil},
 		"free, though no order does it":  {at("a", "openrouter", "b", "gone"), []Step{step("a", "opencode", "wide", ""), step("b", "pi", "wide", "")}, "", map[string]string{"a": "openrouter", "b": "home"}},
+		"home refuses the effort":        {at("d", "rack", "q", "gone"), []Step{step("d", "opencode", "vary", "high"), q}, "rack,home", nil},
+		"each refuses the other's":       {at("d", "rack", "e", "gone"), []Step{step("d", "opencode", "vary", "high"), step("e", "pi", "vary", "low")}, "", map[string]string{"d": "rack", "e": "home"}},
 		"no order does it":               {at("a", "home", "b", "rack", "c", "gone"), []Step{a, b, c, s}, "", map[string]string{"a": "home", "b": "rack", "c": "home"}},
 	} {
 		left := map[string]bool{}
