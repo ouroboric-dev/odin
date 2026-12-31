@@ -167,6 +167,29 @@ func Look(o Options, u *schema.Umbrella) (*Table, error) {
 	return t, nil
 }
 
+// GraphOfLibrary is the library graph name as a new run would run it: with the parameters of the config f alone, and the
+// libraries as the project file u pins them.
+func GraphOfLibrary(f *schema.Factory, u *schema.Umbrella, name string) (*schema.Graph, error) {
+	rv, err := resolveProcess(Options{Graph: name}, f, u)
+	if err != nil {
+		return nil, err
+	}
+	return rv.res.Flat, nil
+}
+
+// LookAt is Look for the graph g, which is run as graph, with no --serve and without the notes: what the config f, which was read at cfgPath, tells of any run of it.
+func LookAt(f *schema.Factory, cfgPath, graph string, g *schema.Graph) (*Table, error) {
+	steps, err := planSteps(f, cfgPath, graph, nil, g)
+	if err != nil {
+		return nil, err
+	}
+	t := newTable(f, graph, steps)
+	if err := checkReached(nil, steps); err != nil {
+		t.Refused = err.Error()
+	}
+	return t, nil
+}
+
 // ProjectFile is the project file of the project in dir, for Look at a run that works in the project itself.
 func ProjectFile(ctx context.Context, dir string) (*schema.Umbrella, error) {
 	s := &Setup{Repos: map[string]tree.Node{}}

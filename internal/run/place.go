@@ -62,16 +62,16 @@ func Servers(f *schema.Factory, c schema.Choice) []string {
 	return out
 }
 
-// CheckServed says why no run could use the entry of roles for role: no endpoint of f serves it, or none that this ygg can
-// reach does.
-func CheckServed(f *schema.Factory, cfgPath, role string) error {
-	c := schema.Choice{Agent: f.Roles[role].Agent, Model: f.Roles[role].Model}
+// CheckServed says why no run of graph could use the choice of st: no endpoint of f serves it, or none that this ygg can
+// reach does. graph is "" for an entry of roles, which is for every graph.
+func CheckServed(f *schema.Factory, cfgPath, graph string, st Step) error {
+	c := schema.Choice{Agent: st.Choice.Agent, Model: st.Choice.Model}
 	if spec, _ := adapters.All.Find(c.Agent); !spec.NeedsPlace() {
 		return nil
 	}
 	at := Servers(f, c)
 	if len(at) == 0 {
-		return fmt.Errorf("%s. %s", choiceText(c), servedNowhere(f, cfgPath, c, Step{Role: role}.change("model", cfgPath, "")))
+		return fmt.Errorf("%s. %s", choiceText(c), servedNowhere(f, cfgPath, c, st.change("model", cfgPath, graph)))
 	}
 	if !slices.ContainsFunc(at, func(name string) bool { return gateway.Podman{}.Serves(agent.KindOf(name)) }) {
 		return notReached(c.Agent, at[0])
