@@ -1,6 +1,7 @@
 package run
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,6 +29,7 @@ func placeConfig(t *testing.T, more string) *schema.Factory {
       glimmer: { as: glimmer-q8, context: 32768, output: 8192, images: true, efforts: [low] }
       qwen: { context: 65536, output: 4096 }
       preset: { as: "@preset/mine", context: 1000, output: 100 }
+      sonnet: { context: 1000, output: 100 }
   rack:
     url: https://models.example/v1
     paid: false
@@ -105,7 +107,7 @@ func TestWhereAStepIsServed(t *testing.T) {
 	}{
 		"nobody chose": {nil, two, []string{"flow/site",
 			"build: opencode with glimmer. home, openrouter and rack serve it, and nothing says which one does",
-			"review: pi with missing. No endpoint of factory.yaml serves it: add missing", "endpoints.<name>.models",
+			"review: pi with missing. No endpoint of factory.yaml serves it: add missing, with its context and its output, and its price where the endpoint is paid, under endpoints.<name>.models",
 			"look: claude-code with gpt.", "sonnet"}, "read:"},
 		"the choice serves some": {&schema.Serve{Default: []string{"rack", "claude"}, Steps: map[string]string{"build": "claude"}}, two, []string{
 			"build: opencode with glimmer. The run file has claude for this step, which does not serve it. home, openrouter and rack do",
@@ -137,6 +139,24 @@ func TestWhereAStepIsServed(t *testing.T) {
 	}
 }
 
+// A name that has the endpoint pick the model, or search the web, is refused before a run, by the rule of the gateway,
+// which would refuse the first request (ruling 62).
+func TestANameThatLetsTheEndpointChooseIsRefused(t *testing.T) {
+	t.Parallel()
+	for as, refused := range map[string][]string{
+		"auto": {"own", "openrouter"}, "OpenRouter/Auto": {"own", "openrouter"}, "~openai/gpt-latest": {"own", "openrouter"},
+		"openrouter/fusion": {"openrouter"}, "x:online": {"own", "openrouter"}, "x:online:free": {"own", "openrouter"},
+		"x@preset/mine": {"own", "openrouter"}, "x:onlinefoo": nil, "z/automatic": nil,
+	} {
+		for _, kind := range []string{agent.OwnEndpoint, schema.EndpointOpenRouter} {
+			err := checkSentName(kind, as)
+			if want := slices.Contains(refused, kind); (err != nil) != want || want && !strings.Contains(err.Error(), as) {
+				t.Errorf("%s at %s: %v, want a refusal: %v", as, kind, err, want)
+			}
+		}
+	}
+}
+
 func samePlace(a, b agent.Place) bool {
 	x, y := strings.Join(a.Efforts, ","), strings.Join(b.Efforts, ",")
 	return x == y && a.Kind == b.Kind && a.Model == b.Model && a.Context == b.Context && a.Output == b.Output && a.Images == b.Images && a.Effort == b.Effort
@@ -160,6 +180,10 @@ func TestNoSecondEndpointIsTried(t *testing.T) {
 	// openrouter would have taken the effort.
 	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"openrouter"}}, steps); err != nil {
 		t.Errorf("at openrouter: %v", err)
+	}
+	// Claude Code goes to no server of the operator's own, though one lists a model by the name it asks for.
+	if at := []Step{step("build", "claude-code", "sonnet", "")}; place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"home"}}, at) == nil {
+		t.Errorf("claude-code went to %s", at[0].Endpoint)
 	}
 	// Nor is another one tried when the named one does not serve the model at all.
 	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"rack"}}, []Step{step("read", "opencode", "qwen", "")}); err == nil {

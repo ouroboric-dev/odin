@@ -330,14 +330,16 @@ func TestTwoStepsOfOneRoleAtTwoPlaces(t *testing.T) {
 	store := sandboxedStore(t)
 	cfg := replaceConfig(t, flow, parts, "realms:\n  dir: "+store+"\n")
 	text := strings.Replace(string(mustRead(t, cfg)), "endpoints:\n  claude: {}\n", "endpoints:\n  claude: {}\n"+
-		"  home: { url: 'http://127.0.0.1:18080/v1', api: openai, paid: false, private: true, models: { glimmer: { as: glimmer-q8, context: 65536, output: 4096 } } }\n", 1)
+		"  home: { url: 'http://127.0.0.1:18080/v1', api: openai, paid: false, private: true, models: { glimmer: { as: glimmer-q8, context: 65536, output: 4096 } } }\n"+
+		"  rack: { url: 'http://127.0.0.1:18081/v1', api: openai, paid: false, models: { glimmer: { context: 65536, output: 4096 } } }\n", 1) // so that --serve alone gives the place
 	if err := os.WriteFile(cfg, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	engines := &gatewayfake.Engines{}
+	hooks := Hooks{Gateways: engines, NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return &sandboxfake.Sandbox{}, nil }}
 	r, err := Start(ctx, Options{Project: libraryProject(t), Config: cfg, Graph: "flow/toy", Credentials: holderOf(t, cfg, "CLAUDE_CODE_OAUTH_TOKEN=made-up"),
 		Serve: &schema.Serve{Default: []string{"claude"}, Steps: map[string]string{"review--look": "home"}},
-		Hooks: Hooks{Gateways: engines, NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return &sandboxfake.Sandbox{}, nil }}})
+		Hooks: hooks})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,6 +382,22 @@ func TestTwoStepsOfOneRoleAtTwoPlaces(t *testing.T) {
 		if got := engines.Sessions[len(engines.Sessions)-1]; !slices.Equal(got, []string{want}) {
 			t.Errorf("a session of %s may ask for %q, want %s", step, got, want)
 		}
+	}
+
+	// A run that is opened to run no session opens though no endpoint serves its model any more; to go on it is refused.
+	project, id := r.Setup.Project.Dir, r.State.ID
+	r.Close()
+	if err := os.WriteFile(cfg, []byte(strings.ReplaceAll(text, "models: { glimmer:", "models: { other:")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if read, err := OpenForExport(ctx, project, id, hooks); err != nil {
+		t.Errorf("to read it: %v", err)
+	} else {
+		read.Close()
+	}
+	if on, err := OpenWith(ctx, project, id, "", hooks, WithCredentials(holderOf(t, cfg, "CLAUDE_CODE_OAUTH_TOKEN=made-up"))); err == nil {
+		on.Close()
+		t.Error("the run goes on with a model that no endpoint serves")
 	}
 }
 
