@@ -426,6 +426,52 @@ func TestHowAFailedSessionAtOpenAIIsJudged(t *testing.T) {
 			t.Errorf("Advance() = %+v, attempt %d", out, attempt(r))
 		}
 	})
+	// The guard ends a session that is silent for long. When a request had no answer then, the server was silent, and else
+	// the program itself stood still (ruling 87).
+	stalled := "opencode: no output for 10m0s: the session was ended as stalled"
+	left := silent
+	left.Left = true
+	leftAfter := answered(200, "")
+	leftAfter.Left = true
+	leftAfter402 := answered(402, "")
+	leftAfter402.Left = true
+	const noAnswer = "the endpoint home gave no answer to a request of this session"
+	for name, c := range map[string]struct {
+		kind, said string
+		at         func(*run.Run)
+		report     gateway.Report
+		status     run.Status
+		says       string // in the ledger; "" for the limit's own words alone
+		spent      int
+	}{
+		"at a silent server":                           {"agent", stalled, atHome, left, run.StatusDone, noAnswer, 1},
+		"at a server that is silent after two answers": {"agent", stalled, atHome, leftAfter, run.StatusDone, noAnswer, 1},
+		"with no request open":                         {"agent", stalled, atHome, answered(200, ""), run.StatusDone, "", 2},
+		"its tokens, with a request open":              {"token-limit", "over its limit", atHome, leftAfter, run.StatusDone, "", 2},
+		"at claude":                                    {"agent", stalled, func(*run.Run) {}, leftAfter, run.StatusDone, "", 2},
+		// The program waited for its next try.
+		"no connection":                      {"agent", stalled, atHome, refused, run.StatusDone, "the connection to the provider broke", 1},
+		"no connection, after a good answer": {"agent", stalled, atHome, afterGood, run.StatusDone, "the connection to the provider broke", 1},
+		"a 503":                              {"agent", stalled, atHome, answered(503, ""), run.StatusDone, "answers this session with 503", 1},
+		"a 429":                              {"agent", stalled, atHome, answered(429, ""), run.StatusDone, "answers this session with 429", 1},
+		"a 402":                              {"agent", stalled, atHome, answered(402, ""), run.StatusPaused, "answers this session with 402", 1},
+		"a 402, and then a request open":     {"agent", stalled, atHome, leftAfter402, run.StatusPaused, "answers this session with 402", 1},
+		"a 400":                              {"agent", stalled, atHome, answered(400, ""), run.StatusDone, "", 2},
+		"no connection, at claude":           {"agent", stalled, func(*run.Run) {}, afterGood, run.StatusDone, "", 2},
+		"its tokens, after a 503":            {"token-limit", "over its limit", atHome, answered(503, ""), run.StatusDone, "", 2},
+	} {
+		t.Run("stalled: "+name, func(t *testing.T) {
+			t.Parallel()
+			r, f, out, _ := judgedAt(t, c.at, failStep(c.kind, c.said), c.report)
+			if out.Status != c.status || attempt(r) != c.spent {
+				t.Errorf("Advance() = %+v after %d tries, attempt %d; want %s in attempt %d", out, f.begun["build"], attempt(r), c.status, c.spent)
+			}
+			text := ledgerText(t, r)
+			if c.says == "" && strings.Contains(text, "the endpoint home ") || !strings.Contains(text, c.says) {
+				t.Errorf("the ledger lacks %q, or blames the server:\n%s", c.says, text)
+			}
+		})
+	}
 	t.Run("a cap is before an answer", func(t *testing.T) {
 		t.Parallel()
 		r, _, out, _ := judgedAt(t, atHome, failStep("token-limit", "over its limit"), answered(402, ""))

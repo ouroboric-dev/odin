@@ -59,7 +59,12 @@ func atItsCap(tctx context.Context, res gungnir.Result, err error) bool {
 	kind, _ := jormungandr.Classify(res, err)
 	return kind == gungnir.FailureTokenLimit || kind == gungnir.FailureTurnLimit ||
 		errors.Is(tctx.Err(), context.DeadlineExceeded) ||
-		err != nil && strings.HasSuffix(err.Error(), ": the session was ended as stalled")
+		stalled(err)
+}
+
+// stalled says whether err is that of a session that Gleipnir's guard ended for its silence.
+func stalled(err error) bool {
+	return err != nil && strings.HasSuffix(err.Error(), ": the session was ended as stalled")
 }
 
 // failed is what the last answer of a session at an endpoint of protocol openai failed with: its HTTP status, or the code
@@ -119,16 +124,29 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 	if rep.Signed {
 		return as(gungnir.FailureInfra, signedMessage(r, held, st), true)
 	}
-	if capped {
-		return res, err
-	}
 	at := st.Endpoint
 	claude := at == schema.EndpointClaude || at == "" // "" is an agent that asks no model
-	var kind gungnir.FailureKind                      // of the table for openai, and what it says
+	transient := func(msg string) (gungnir.Result, error) {
+		if lastTry {
+			msg += held
+		}
+		return as(gungnir.FailureTransient, msg, false)
+	}
+	var kind gungnir.FailureKind // of the table for openai, and what it says
 	var answer string
 	if rep.Last != nil && !claude {
 		code, said := failed(*rep.Last)
 		kind, answer = openAIKind(code, lastTry), "the endpoint "+at+" answers this session with "+said+toDo(code, st)
+	}
+	switch {
+	case !capped:
+	case claude || !stalled(err):
+		return res, err
+	case rep.Cut || kind == gungnir.FailureTransient || kind == gungnir.FailureQuota: // the program waited for its next try
+	case rep.Left: // it was the server that was silent, and not the program
+		return transient("the endpoint " + at + " gave no answer to a request of this session, which was ended for its silence. Look whether the server runs.")
+	default:
+		return res, err
 	}
 	if last := rep.Last; last != nil {
 		switch {
@@ -168,12 +186,6 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 		}
 	}
 	known, _ := jormungandr.Classify(res, err)
-	transient := func(msg string) (gungnir.Result, error) {
-		if lastTry {
-			msg += held
-		}
-		return as(gungnir.FailureTransient, msg, false)
-	}
 	switch {
 	case errors.Is(rep.Gone, gateway.ErrGivenUp): // its text is the whole message, so no hint follows it
 		return as(gungnir.FailureInfra, rep.Gone.Error(), true)

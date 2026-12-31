@@ -877,6 +877,7 @@ type Report struct {
 	Stranger                     bool  // a request with no live placeholder came while the session ran
 	Signed                       bool  // an answer held signed reasoning that its program does not send back
 	Rejected                     bool  // the token was rejected
+	Left                         bool  // a request had no answer when the session left it, and no other one was answered after. Never at claude
 	NoReport                     bool  // the gateway lives, and its report did not come in time
 	Gone                         error // why the gateway ended or does not know the session
 	Died                         error // the gateway ended while the session ran, and no later answer followed
@@ -996,6 +997,7 @@ func (g *Gateway) keep(l Line) {
 		s.seen.Refused, s.seen.RefusedLeft = bounded(s.seen.Refused, s.seen.RefusedLeft, *a)
 	}
 	if !refused && !cut && a.left() {
+		s.seen.Left = true
 		return
 	}
 	if a.Path == countPath {
@@ -1006,6 +1008,7 @@ func (g *Gateway) keep(l Line) {
 	}
 	if !cut {
 		s.seen.Died = nil // the session went on after the gateway ended
+		s.seen.Left = false
 	}
 	s.seen.Cut = cut
 	if !cut || a.Size > 0 { // a cut with a size says what the provider answered

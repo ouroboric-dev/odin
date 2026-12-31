@@ -2033,8 +2033,14 @@ The rows for the provider's 401, 403 and 429 are those of `claude`. At any other
   with neither, or with a status of success, is a connection that broke. None of these spends a loop attempt, and the
   message names the endpoint as the config does.
 - **A silent server.** The last row above is for a session whose requests all had no answer, when nothing else says why it
-  ended. A session that reached a cap, its time or its silence limit, or whose sandbox ended, keeps that
+  ended. A session that reached a cap, its time or (but for the next point) its silence limit, or whose sandbox ended, keeps that
   reason. So does one that asked nothing, or had an answer and worked on without a request: that server was not silent.
+- **A server that falls silent**, away from `claude`. When the silence limit ends a session, and the last that the gateway says
+  of it is a request that got no answer (`Report.Left`), the server was silent: the session is tried again, and spends no
+  attempt, also when earlier requests had answers. The gateway gives the line of such a request before it says that the
+  session ended, so `Finish` has it. When the last answer was a passing fault, a 402 or a connection that broke, the program
+  only waited for its next try, and the row of that answer decides. With neither the program stood still, and the limit is its own. A server that
+  begins an answer and then stops cannot be told from a program that stands still, and counts as that.
 - **What to do.** After a 402 the message says that the credit is used up, and after a 404 that the model's name or the path
   may be wrong, as for a small request. For a 401 at an endpoint with no credential it says where the config takes one.
 - **Signed reasoning.** A session that succeeded before it was ended is kept, since nothing had to be sent back after its
