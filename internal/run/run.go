@@ -266,10 +266,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 			s.serve = was.serve
 		}
 		if !o.noSessions {
-			ends, err := s.endpointRecords(false)
-			if err != nil {
-				return nil, refusalBeforeSessions{err}
-			}
+			ends, _ := s.endpointRecords(false, was.ends)
 			s.stepsChanged = was.changes(s.Config, s.ConfigPath, s.graphName(), o.Serve, s.stepRecords(), ends)
 		}
 	}
@@ -1705,11 +1702,9 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		unlock()
 		return nil, err
 	}
-	ends, err := setup.endpointRecords(true)
-	if err != nil {
-		l.Close()
-		unlock()
-		return nil, err
+	ends, trouble := setup.endpointRecords(true, nil)
+	if trouble != "" {
+		setup.notes = append(setup.notes, trouble)
 	}
 	now := time.Now().UTC()
 	r := &Run{Project: project, Dir: dir, Setup: setup, Ledger: l, unlock: unlock, State: &State{
@@ -2136,11 +2131,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	// What a step uses from now on; the ledger has what each session used. The steps of a run that has ended, or that is only
 	// exported, stay as they were: none runs.
 	if ready && !ended {
-		ends, err := setup.endpointRecords(true)
-		if err != nil {
-			l.Close()
-			return nil, err
-		}
+		ends, trouble := setup.endpointRecords(true, s.Endpoints)
 		s.Roles, s.Steps, s.Serve, s.Endpoints = rolesOf(setup.Steps), setup.stepRecords(), setup.serve, ends
 		r.Moved = append(r.Moved, setup.stepsChanged...)
 		if note := strings.Join(setup.stepsChanged, " "); note != "" {
@@ -2148,6 +2139,9 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 				r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventConfigChanged, ConfigHash: setup.ConfigSHA256})
 			}
 			r.changes[0].Note = note
+		}
+		if trouble != "" { // for the person alone: the ledger has what changed
+			r.Moved = append(r.Moved, trouble)
 		}
 	}
 	if mode != s.Mode {
