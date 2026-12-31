@@ -222,7 +222,7 @@ func (c *command) answered(l *leftStop, a waiter.Answer) (code int, giveBack boo
 			trackers = run.TrackerOf(cfg, key)
 		}
 		// A config with which the run has no place is refused by the sender, who has the terminal.
-		endpoints, err := l.setup.EndpointsWith(cfg, path)
+		endpoints, err := l.setup.EndpointsWith(cfg, path, state)
 		if err != nil || !c.holder.CanGive(cfg, endpoints, trackers...) { // asked before the holder is asked for anything else
 			return 0, true
 		}
@@ -365,7 +365,7 @@ func (c *command) takeOver(f *flags, id string, goesOn bool, check func() error)
 	var setup *run.Setup
 	holder, err := c.holderFor(f.config)
 	if err == nil {
-		setup, err = run.ReadyCredentials(c.ctx, f.project, id, goesOn, run.WithOperator(operatorOf(f.place)), run.WithCredentials(holder), run.WithConfig(f.config))
+		setup, err = run.ReadyCredentials(c.ctx, f.project, id, goesOn, c.hooks, run.WithOperator(operatorOf(f.place)), run.WithCredentials(holder), run.WithConfig(f.config), run.WithServe(f.serve), run.WithCommandProject(f.named()))
 	}
 	notice := waiter.Notice{After: defaultWaits().notice, Say: func(bool) {
 		shell.Tell(c.err, "ygg: The process that waits for run %s has not ended yet. Ctrl-C stops this command.\n", id)

@@ -227,7 +227,7 @@ func TestASessionAsksForTheEndpointsOwnName(t *testing.T) {
 	}
 	f := placeConfig(t, "")
 	s := &Setup{Config: f, Steps: []Step{step("far", "opencode", "glimmer", ""), step("near", "pi", "qwen", ""), step("plan", "claude-code", "opus", ""), step("build", "scripted", "none", "")}}
-	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"openrouter", "home", "claude"}}, s.Steps); err != nil {
+	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"openrouter", "home", "claude"}}, nil, s.Steps); err != nil {
 		t.Fatal(err)
 	}
 	g := &sessions{running, s}
