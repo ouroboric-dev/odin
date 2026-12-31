@@ -248,11 +248,11 @@ func placeAt(f *schema.Factory, at string, c schema.Choice, change string) (agen
 }
 
 // checkSentName refuses a name of a model that the gateway refuses in a request (choosesModel there), so that no run
-// fails at its first one, and every other name that moves: with one, nobody knows which model answers.
+// fails at its first one. A leading ~ is dropped first, as there: it marks a name that moves within one maker's models.
 func checkSentName(kind, as string) error {
-	name := strings.ToLower(as)
+	name := strings.TrimLeft(strings.ToLower(as), "~")
 	switch {
-	case strings.HasPrefix(name, "~"), name == "auto", name == "openrouter/auto", kind == schema.EndpointOpenRouter && strings.HasPrefix(name, "openrouter/"):
+	case name == "auto", name == "openrouter/auto", kind == schema.EndpointOpenRouter && strings.HasPrefix(name, "openrouter/"):
 		return fmt.Errorf("%q lets the endpoint pick the model, so the run would not know which one answers: name the model itself", as)
 	case strings.Contains(name+":", ":online:"):
 		return fmt.Errorf("%q has :online, which has the endpoint search the web with what is in the prompt: leave it out", as)
