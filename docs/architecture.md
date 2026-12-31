@@ -1898,13 +1898,15 @@ sandbox opens no host of a provider.
   and cost nothing. `Report.Sent` has each request of the session that was sent, also from before a restart and when no
   report of the gateway came. Past 200 they are added up, by their status and by what is known of them, so none is lost.
   `Report.Confirms` has the gateway's own requests after a 401. Their line names no session, so the first session that
-  finishes at that gateway after one has it, and no other. A cut that was sent is a last answer too. A line
+  finishes at that gateway after one has it, and no other. A cut that was sent is a last answer too.
+  `Report.Restarted` says that the gateway ended while the session ran, so a request may be missing from these. A line
   `signed-reasoning` says that an answer held reasoning which the program would not send back (`Report.Signed`), and
   that session ends at once (`Session.Signed`).
 - **The small request** (`Gateway.Small`; change model-endpoints, R20) is one of the gateway's own, for a program, a model and
   an effort; `off` goes as `none`. `ygg` asks a gateway for one at a time and waits six minutes, since the gateway gives it
   five. A small request that the gateway sent by itself after a 401 is not the answer to it. A gateway that ends meanwhile
-  is started again and asked again.
+  is started again and asked again. `Small.Lost` counts what was asked and had no answer, also beside an error, since it may
+  have cost something.
 - **Before the first session** of each `ygg` that works on a run, it asks for one small request for each model, endpoint,
   program and effort of the steps that are left (R24; `internal/engine/small.go`): those to one endpoint one after the
   other, the endpoints side by side. The first that fails ends the wait for the others, and no session starts. A 402, or

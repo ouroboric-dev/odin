@@ -183,6 +183,7 @@ type Gateway struct {
 	ran       bool                // a session was begun
 	stuck     map[string]*process // whose containers could not be removed, by name
 	asked     smallLine           // the small request that was asked for
+	asks      int                 // how often, since a gateway that is started again is asked too
 	answer    chan *Small         // and where its answer goes; nil when none is
 	confirms  []Small             // its own requests after a 401 that no session's report has yet, one a minute at most
 
@@ -661,7 +662,8 @@ func (g *Gateway) serves(program string) bool {
 // Small has the gateway send one small request of its own (change model-endpoints, R20): model is its name at the
 // endpoint, and effort the config's word, "" for none. It can take five minutes, since a server may load the model first.
 // The error is that of a gateway that gave no answer; what the endpoint said is in Small. A gateway that ends meanwhile is
-// started again, and asked again.
+// started again, and asked again. Small.Lost counts the times without an answer. With an error after it was asked, Small
+// holds it alone.
 func (g *Gateway) Small(ctx context.Context, program, model, effort string) (*Small, error) {
 	if effort == "off" {
 		effort = "none" // as the server gets it
@@ -676,7 +678,7 @@ func (g *Gateway) Small(ctx context.Context, program, model, effort string) (*Sm
 		return nil, fmt.Errorf("waiting for another small request: %w", ctx.Err())
 	}
 	answer, line := make(chan *Small, 1), smallLine{Model: model, Program: program, Effort: effort}
-	expect := func(c chan *Small) { g.mu.Lock(); defer g.mu.Unlock(); g.asked, g.answer = line, c }
+	expect := func(c chan *Small) { g.mu.Lock(); defer g.mu.Unlock(); g.asked, g.asks, g.answer = line, 1, c }
 	defer expect(nil)
 	g.in.Lock()
 	expect(answer) // from here on a gateway that is started again is asked too (spawn)
@@ -685,10 +687,12 @@ func (g *Gateway) Small(ctx context.Context, program, model, effort string) (*Sm
 	g.in.Unlock()
 	limit := time.NewTimer(g.o.smallWait)
 	defer limit.Stop()
+	asks := func() int { g.mu.Lock(); defer g.mu.Unlock(); return g.asks }
 	var why error
 	for why == nil {
 		select {
 		case a := <-answer:
+			a.Lost = asks() - 1
 			return a, nil
 		case <-g.givenUp:
 			why = g.lost
@@ -710,9 +714,10 @@ func (g *Gateway) Small(ctx context.Context, program, model, effort string) (*Sm
 	}
 	select {
 	case a := <-answer: // it came at the same moment
+		a.Lost = asks() - 1
 		return a, nil
 	default:
-		return nil, why
+		return &Small{Lost: asks()}, why
 	}
 }
 
@@ -881,6 +886,7 @@ type Report struct {
 	NoReport                     bool  // the gateway lives, and its report did not come in time
 	Gone                         error // why the gateway ended or does not know the session
 	Died                         error // the gateway ended while the session ran, and no later answer followed
+	Restarted                    bool  // it did so once at least, also when answers followed: a request may have no line
 }
 
 // Sent is a request that was sent. Past the first 200 of a session it is the sum of N of them, with one status and with
@@ -1024,6 +1030,7 @@ func (s *Session) Finish(ctx context.Context) Report {
 	g.mu.Lock()
 	r, restarted := s.seen, s.restarted
 	r.Confirms, g.confirms = g.confirms, nil
+	r.Restarted = restarted
 	g.mu.Unlock()
 	select {
 	case <-g.rejected:

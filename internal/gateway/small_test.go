@@ -29,7 +29,7 @@ func TestASmallRequest(t *testing.T) {
 	g := open(t, o)
 	for range 2 {
 		a, err := g.Small(t.Context(), "pi", "m", "off")
-		if err != nil || a.Model != "m" || a.Effort != "none" || !a.Passed || a.Status != 200 || a.Confirms || a.Spent == nil || a.Spent.Tokens != nil || a.Spent.Cost != nil {
+		if err != nil || a.Lost != 0 || a.Model != "m" || a.Effort != "none" || !a.Passed || a.Status != 200 || a.Confirms || a.Spent == nil || a.Spent.Tokens != nil || a.Spent.Cost != nil {
 			t.Errorf("Small() = %+v, %v", a, err)
 		}
 	}
@@ -59,22 +59,28 @@ func TestASmallRequestWithoutAnAnswer(t *testing.T) {
 		return w, open(t, o)
 	}
 	asked := func(w *world) func() bool { return func() bool { return slices.Contains(w.keys(), "small") } }
-	call := func(ctx context.Context, g *Gateway) chan error {
+	call := func(ctx context.Context, g *Gateway, lost int) chan error {
 		out := make(chan error, 1)
-		go func() { _, err := g.Small(ctx, "pi", "m", ""); out <- err }()
+		go func() {
+			a, err := g.Small(ctx, "pi", "m", "")
+			if a == nil && lost > 0 || a != nil && a.Lost != lost {
+				t.Errorf("Small() = %+v; want %d lost", a, lost)
+			}
+			out <- err
+		}()
 		return out
 	}
 	t.Run("in time", func(t *testing.T) {
 		t.Parallel()
 		_, g := none(t, func(o *oneOptions) { o.smallWait = 20 * time.Millisecond })
-		if err := <-call(t.Context(), g); err == nil || !strings.Contains(err.Error(), "within 20ms") {
+		if err := <-call(t.Context(), g, 1); err == nil || !strings.Contains(err.Error(), "within 20ms") {
 			t.Errorf("Small() = %v", err)
 		}
 	})
 	again := func(t *testing.T, wait, before, start, answer time.Duration) {
 		t.Parallel()
 		w, g := none(t, func(o *oneOptions) { o.smallWait = wait })
-		got := call(t.Context(), g)
+		got := call(t.Context(), g, 1)
 		until(t, "the line", asked(w))
 		time.Sleep(before)
 		w.mu.Lock()
@@ -103,9 +109,9 @@ func TestASmallRequestWithoutAnAnswer(t *testing.T) {
 		t.Parallel()
 		w, g := none(t, nil)
 		ctx, cancel := context.WithCancel(t.Context())
-		first := call(ctx, g)
+		first := call(ctx, g, 1)
 		until(t, "the line", asked(w))
-		second := call(ctx, g)
+		second := call(ctx, g, 0) // it was never sent
 		time.Sleep(50 * time.Millisecond)
 		if n := len(slices.DeleteFunc(w.lines(), func(l string) bool { return !strings.Contains(l, "small") })); n != 1 {
 			t.Errorf("%d small requests at once", n)
@@ -120,7 +126,7 @@ func TestASmallRequestWithoutAnAnswer(t *testing.T) {
 	t.Run("the gateway cannot be started again", func(t *testing.T) {
 		t.Parallel()
 		w, g := none(t, nil)
-		got := call(t.Context(), g)
+		got := call(t.Context(), g, 1)
 		until(t, "the line", asked(w))
 		w.mu.Lock()
 		w.starter = func(int) error { return errors.New("made up") }
@@ -133,7 +139,7 @@ func TestASmallRequestWithoutAnAnswer(t *testing.T) {
 	t.Run("the run ends", func(t *testing.T) {
 		t.Parallel()
 		w, g := none(t, nil)
-		got := call(t.Context(), g)
+		got := call(t.Context(), g, 1)
 		until(t, "the line", asked(w))
 		if err := g.Close(); err != nil {
 			t.Error(err)

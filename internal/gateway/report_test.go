@@ -252,6 +252,13 @@ func TestWhatWasSentBeforeARestart(t *testing.T) {
 	if n, size, tokens, cost := summed(r.Sent); n != 2 || size != 30 || tokens.Input != 14 || cost != 1 {
 		t.Errorf("sent %+v; want the request of each gateway", r.Sent)
 	}
+	// It went on, so nothing else says that a request may have been open when the first gateway ended.
+	if r.Died != nil || r.Gone != nil || !r.Restarted {
+		t.Errorf("died %v, gone %v, restarted %v; want the last alone", r.Died, r.Gone, r.Restarted)
+	}
+	if next := begin(t, g).Finish(t.Context()); next.Restarted {
+		t.Error("a session that began after the restart says that it saw it")
+	}
 }
 
 // A session of many thousand requests: past 200 they are added up, those of one status with the same figures known.
