@@ -72,7 +72,7 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Realms.Realms)) {
 		if p := s.Realms.Realms[name].Pack.Sandbox; p != nil {
-			if err := noProvider("the realm "+name, p.Egress); err != nil {
+			if err := noModelHost(s.Config.Endpoints, "the realm "+name, p.Egress); err != nil {
 				return orNewRun(err, resumed)
 			}
 		}
@@ -84,7 +84,7 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 		if err != nil && !errors.As(err, &unmet) {
 			return u.names(err)
 		}
-		if err := noGatewayName(svcs); err != nil {
+		if err := noTakenName(s.Config.Endpoints, svcs); err != nil {
 			return u.names(err)
 		}
 	}
@@ -133,20 +133,40 @@ func (s *Setup) buildCommand() string {
 	return shell.Line(append(words, "--config", s.ConfigPath)...)
 }
 
-// noProvider refuses the hosts of the providers that ygg knows: a sandbox reaches one through its gateway alone.
-func noProvider(whose string, hosts []string) error {
+// hostOf is the endpoint whose server is at host, "" for none: one that ygg knows, or any other of the config, whether or
+// not a step is there.
+func hostOf(endpoints map[string]schema.Endpoint, host string) string {
+	host = strings.TrimSuffix(host, ".")
+	is := func(e schema.Endpoint) bool {
+		u, err := url.Parse(e.URL)
+		return err == nil && strings.EqualFold(host, u.Hostname())
+	}
 	for _, name := range []string{schema.EndpointClaude, schema.EndpointOpenRouter} {
-		known, _ := schema.KnownEndpoint(name)
-		u, err := url.Parse(known.URL)
-		if err != nil {
-			return fmt.Errorf("the address of the endpoint %s: %w", name, err)
+		if known, _ := schema.KnownEndpoint(name); is(known) {
+			return name
 		}
-		for _, h := range hosts {
-			if strings.EqualFold(strings.TrimSuffix(h, "."), u.Hostname()) {
-				return fmt.Errorf("%s opens %s to a sandbox, which a run with a gateway reaches through the gateway alone: take the host out",
-					whose, u.Hostname())
-			}
+	}
+	for _, name := range slices.Sorted(maps.Keys(endpoints)) {
+		if is(endpoints[name]) {
+			return name
 		}
+	}
+	return ""
+}
+
+// noModelHost refuses the hosts of the endpoints: a sandbox reaches one through its gateway alone. The error, which a
+// run may keep, names the operator's own server by its endpoint and never by its address.
+func noModelHost(endpoints map[string]schema.Endpoint, whose string, hosts []string) error {
+	for _, h := range hosts {
+		name := hostOf(endpoints, h)
+		if name == "" {
+			continue
+		}
+		what := "the host of endpoints." + name
+		if _, known := schema.KnownEndpoint(name); known {
+			what = h
+		}
+		return fmt.Errorf("%s opens %s to a sandbox, which a run with a gateway reaches through the gateway alone: take the host out", whose, what)
 	}
 	return nil
 }
@@ -159,8 +179,13 @@ func orNewRun(err error, resumed bool) error {
 	return fmt.Errorf("%w, and start a new run: this one goes on with what it kept", err)
 }
 
-func noGatewayName(svcs []gungnir.Service) error {
+// noTakenName refuses a service with the name of a gateway, or with that of the host of an endpoint, which would stand for
+// the model server inside the sandbox.
+func noTakenName(endpoints map[string]schema.Endpoint, svcs []gungnir.Service) error {
 	for _, v := range svcs {
+		if name := hostOf(endpoints, v.Name); name != "" {
+			return fmt.Errorf("a service has the name of the host of endpoints.%s, which a sandbox reaches through the gateway alone: give it another", name)
+		}
 		if gateway.IsHost(v.Name) {
 			return fmt.Errorf("a service is named %s, and names that begin so are those of the run's gateways: give it another", v.Name)
 		}
@@ -189,7 +214,7 @@ func (r *Run) sessionGateways(ctx context.Context, hosts []string, svcs []gungni
 		return nil, nil // no step needs one
 	}
 	// A realm is recorded by the run before its sandbox starts, so taking the host out does not let this run go on.
-	if err := errors.Join(orNewRun(noProvider("this sandbox's realm", hosts), true), noGatewayName(svcs)); err != nil {
+	if err := errors.Join(orNewRun(noModelHost(s.Config.Endpoints, "this sandbox's realm", hosts), true), noTakenName(s.Config.Endpoints, svcs)); err != nil {
 		return nil, err
 	}
 	if r.gateways == nil {

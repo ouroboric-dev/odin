@@ -102,11 +102,20 @@ func TestTheGatewayRefusesARealmOfAProjectBelow(t *testing.T) {
 			[]string{"products/shop: ", "a service is named " + gateway.Host("claude")}},
 		"the same in the project": {map[string][]string{"web": {"checks:\n", service(gateway.Host("claude")) + "checks:\n"}},
 			[]string{"a service is named " + gateway.Host("claude")}},
-		"the provider's host": {map[string][]string{"api": {"egress: [", "egress: [api.anthropic.com, "}}, []string{"the realm api", "api.anthropic.com"}},
+		"the provider's host":     {map[string][]string{"api": {"egress: [", "egress: [api.anthropic.com, "}}, []string{"the realm api", "api.anthropic.com"}},
+		"the host of an endpoint": {map[string][]string{"api": {"egress: [", "egress: [models.example, "}}, []string{"the realm api", "endpoints.home"}},
+		"a service with the host of an endpoint": {map[string][]string{"api": {"needs: [postgres]\n", "needs: [postgres]\n" + service("rack")}},
+			[]string{"products/shop: ", "endpoints.rack"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			o, box, engines := gatewayStudio(t, c.edits)
+			models := "paid: false, models: { glimmer: { context: 32768, output: 4096 } } }\n"
+			config := strings.Replace(string(mustRead(t, o.Config)), "  claude: {}\n", "  claude: {}\n  home: { url: 'https://models.example/v1', "+models+
+				"  rack: { url: 'http://rack:8000/v1', "+models, 1)
+			if err := os.WriteFile(o.Config, []byte(config), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			r, err := Start(ctx, o)
 			if err == nil {
 				r.Close()

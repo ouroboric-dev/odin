@@ -200,8 +200,8 @@ func TestTheGatewayIsOpenedForTheSessionsAtOnce(t *testing.T) {
 }
 
 // refusedBeforeTheToken starts a run whose credential's command writes a file, and checks that the start is refused
-// with each of want and that the command never ran.
-func refusedBeforeTheToken(t *testing.T, implementer, extra string, change func(*Options, *gatewayfake.Engines), want ...string) {
+// with each of want and that the command never ran. It returns the refusal.
+func refusedBeforeTheToken(t *testing.T, implementer, extra string, change func(*Options, *gatewayfake.Engines), want ...string) string {
 	t.Helper()
 	mark := filepath.Join(t.TempDir(), "asked")
 	o, box, engines := gatewayRun(t, implementer, claudeFrom("{ command: [sh, -c, 'echo asked >"+mark+"; echo made-up-token-0123456789'] }")+extra)
@@ -225,6 +225,7 @@ func refusedBeforeTheToken(t *testing.T, implementer, extra string, change func(
 	if n, _ := engines.Count(); n != 0 || len(box.Ups) != 0 {
 		t.Errorf("something was started: %d gateway(s), %d sandbox(es)", n, len(box.Ups))
 	}
+	return err.Error()
 }
 
 func TestTheRefusalsComeFirst(t *testing.T) {
@@ -247,6 +248,22 @@ func TestTheRefusalsComeFirst(t *testing.T) {
 		refusedBeforeTheToken(t, claudeRole, "", func(o *Options, _ *gatewayfake.Engines) { o.Graph = realm },
 			"api.anthropic.com", "toy-sandbox")
 	})
+	// The address of any endpoint of the config, also of one that serves no step. An error may be kept with the run, so it names
+	// the endpoint and never the address.
+	for name, c := range map[string]struct{ url, old, new, want string }{
+		"a realm that opens an endpoint's host": {"https://models.example/v1", "egress: [", "egress: [models.example, ", "the realm toy-sandbox opens the host of endpoints.home"},
+		"the same host at another port":         {"http://models.example:8000/v1", "egress: [", "egress: [models.example, ", "endpoints.home"},
+		"a service with an endpoint's host":     {"http://rack:8000/v1", "checks:\n", service("rack") + "checks:\n", "a service has the name of the host of endpoints.home"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			realm := variant(t, "pack.yaml", func(s string) string { return strings.Replace(s, c.old, c.new, 1) })
+			home := "  home: { url: '" + c.url + "', paid: false, models: { glimmer: { context: 32768, output: 4096 } } }\n"
+			if said := refusedBeforeTheToken(t, claudeRole, home, func(o *Options, _ *gatewayfake.Engines) { o.Graph = realm }, c.want); strings.Contains(strings.ToLower(said), "models.example") {
+				t.Errorf("the refusal shows the address: %s", said)
+			}
+		})
+	}
 	t.Run("the core limit is 0 when the command runs", func(t *testing.T) {
 		t.Parallel()
 		limit := filepath.Join(t.TempDir(), "limit")
@@ -337,20 +354,21 @@ func TestARunWithoutOneIsUnchanged(t *testing.T) {
 
 func TestTheNamesThatAreTheGateways(t *testing.T) {
 	t.Parallel()
-	for _, h := range []string{"api.anthropic.com", "API.Anthropic.com", "api.anthropic.com.", "openrouter.ai", "OpenRouter.ai"} {
-		if noProvider("x", []string{"proxy.golang.org", h}) == nil {
+	own := map[string]schema.Endpoint{"home": {URL: "https://models.example/v1"}, "rack": {URL: "http://rack:8000/v1"}}
+	for _, h := range []string{"models.example", "models.example.", "rack", "api.anthropic.com", "API.Anthropic.com", "api.anthropic.com.", "openrouter.ai", "OpenRouter.ai"} {
+		if noModelHost(own, "x", []string{"proxy.golang.org", h}) == nil {
 			t.Errorf("the host %s is taken", h)
 		}
 	}
-	if err := noProvider("x", []string{"proxy.golang.org", "docs.anthropic.com"}); err != nil {
+	if err := noModelHost(own, "x", []string{"proxy.golang.org", "docs.anthropic.com", "www.models.example"}); err != nil {
 		t.Error(err)
 	}
 	for _, name := range []string{"ygg-gateway", "ygg-gateway-claude", "YGG-Gateway-home"} {
-		if err := noGatewayName([]gungnir.Service{{Name: "postgres"}, {Name: name}}); err == nil || !strings.Contains(err.Error(), name) {
+		if err := noTakenName(own, []gungnir.Service{{Name: "postgres"}, {Name: name}}); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("a service %s of a gateway's name: %v", name, err)
 		}
 	}
-	if err := noGatewayName([]gungnir.Service{{Name: "gateway"}}); err != nil {
+	if err := noTakenName(own, []gungnir.Service{{Name: "gateway"}}); err != nil {
 		t.Error(err)
 	}
 }
@@ -427,10 +445,17 @@ func TestARealmThatJoinedAndOpensTheProviderAsksForANewRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { r.Close() })
-	_, err = r.sessionGateways(ctx, []string{"api.anthropic.com"}, nil, func(Step) bool { return true })
-	for _, want := range []string{"api.anthropic.com", "take the host out", "start a new run"} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("the refusal %v does not say %q", err, want)
+	r.Setup.Config.Endpoints["home"] = schema.Endpoint{URL: "http://rack:8000/v1"}
+	all := func(Step) bool { return true }
+	for host, name := range map[string]string{"api.anthropic.com": "api.anthropic.com", "rack": "endpoints.home"} {
+		_, err = r.sessionGateways(ctx, []string{host}, nil, all)
+		for _, want := range []string{name, "take the host out", "start a new run"} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal %v does not say %q", err, want)
+			}
 		}
+	}
+	if _, err = r.sessionGateways(ctx, nil, []gungnir.Service{{Name: "rack"}}, all); err == nil || !strings.Contains(err.Error(), "endpoints.home") {
+		t.Errorf("a service with the host of an endpoint: %v", err)
 	}
 }
