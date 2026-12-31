@@ -19,7 +19,10 @@ import (
 func (c *command) checkEndpoints(f *schema.Factory, report func(level, what, msg string)) {
 	for _, name := range slices.Sorted(maps.Keys(f.Endpoints)) {
 		e, what := f.Endpoints[name], "endpoints."+name
-		if _, known := schema.KnownEndpoint(name); !known && !e.OnThisMachine() {
+		answer, err := askList(c.ctx, name, e)
+		if answer.Here {
+			report("WARN", what, "a run refuses its url, which "+leadsHere(name))
+		} else if _, known := schema.KnownEndpoint(name); !known && !e.OnThisMachine() {
 			if !e.Paid && e.Credential != nil {
 				report("WARN", what, "it has a credential for another machine, and says paid: false, so its sessions count towards no cap in dollars: if you are billed for them, write paid: true and the price of each model")
 			}
@@ -27,7 +30,6 @@ func (c *command) checkEndpoints(f *schema.Factory, report func(level, what, msg
 				report("WARN", what, "its url is http, and it is on another machine: whoever is on the network between can read the prompts and the answers")
 			}
 		}
-		list, err := askList(c.ctx, name, e)
 		switch {
 		case errors.Is(err, endpoint.ErrNoList):
 			report("SKIP", what, "its models are not checked: "+err.Error())
@@ -35,7 +37,9 @@ func (c *command) checkEndpoints(f *schema.Factory, report func(level, what, msg
 		case err != nil:
 			report("WARN", what, "its models are not checked: "+err.Error())
 			continue
-		case len(e.Models) == 0:
+		}
+		list := answer.Models
+		if len(e.Models) == 0 {
 			report("OK", what, "it answers, and its entry has no models: "+shell.Line("ygg", "endpoint", "models", name)+" prints them")
 			continue
 		}

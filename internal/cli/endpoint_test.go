@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -13,12 +14,25 @@ import (
 // listAt is a stand-in for a server of the operator's, which answers with a list. It returns its address.
 func listAt(t *testing.T, answer string) string {
 	t.Helper()
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return listOn(t, "127.0.0.1", answer)
+}
+
+// listOn is listAt at another address of this machine: 127.0.0.2 stands for a name that leads here.
+func listOn(t *testing.T, address, answer string) string {
+	t.Helper()
+	l, err := net.Listen("tcp4", address+":0")
+	if err != nil {
+		t.Skipf("this system has no %s: %v", address, err)
+	}
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "" {
 			t.Errorf("asked %s, with a credential: %v", r.URL.Path, r.Header.Get("Authorization") != "")
 		}
 		_, _ = io.WriteString(w, answer)
 	}))
+	_ = s.Listener.Close()
+	s.Listener = l
+	s.Start()
 	t.Cleanup(s.Close)
 	return s.URL + "/v1"
 }
@@ -72,6 +86,20 @@ func TestEndpointModels(t *testing.T) {
 	}
 	if !missing(marker) {
 		t.Error("the credential's command ran")
+	}
+}
+
+// A person may ask at an address that a run refuses, and is told so with the list and with a failure.
+func TestEndpointModelsAtAnAddressThatARunRefuses(t *testing.T) {
+	t.Parallel()
+	for answer, want := range map[string]int{`{"data": [{"id": "a"}]}`: ExitDone, "<html>": ExitFailed} {
+		config := filepath.Join(t.TempDir(), "factory.yaml")
+		put(t, config, caps+"endpoints: { home: { url: '"+listOn(t, "127.0.0.2", answer)+"', paid: false } }\n")
+		code, out, errOut := ygg(t, "endpoint", "models", "home", "--config", config)
+		const line = "# A run refuses the url of home, which leads to this machine by another name: write localhost or 127.0.0.1 as its host.\n"
+		if code != want || strings.Count(out+errOut, line) != 1 || strings.Contains(out+errOut, "127.0.0.2") {
+			t.Errorf("exit %d, no line, or an address, in\n%s%s", code, out, errOut)
+		}
 	}
 }
 

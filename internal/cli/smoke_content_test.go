@@ -19,7 +19,6 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/design"
-	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/umbrellatest"
 	"go.yaml.in/yaml/v3"
 )
@@ -279,22 +278,20 @@ func TestTheContentSmokeAnswersEverySessionOfTheSoftwareGraph(t *testing.T) {
 		}
 	}
 
-	// A reviewer that declares the input screens is refused before the UI design when its adapter reads no images
+	// A step that declares the input screens is refused before the UI design when its adapter reads no images
 	// (engine.checkScreenReaders): the scripted adapter reads them when its script says images: true.
-	cfg, err := schema.LoadFactory(filepath.Join(smokeContentDir, "factory.example.yaml"), adapters.All)
-	if err != nil {
-		t.Fatalf("factory.example.yaml: %v", err)
-	}
 	agent, err := scripted.Load(filepath.Join(smokeContentDir, "script.yaml"))
 	if err != nil {
 		t.Fatalf("script.yaml does not load: %v", err)
 	}
-	for _, role := range engine.ScreenRoles(g) {
-		if _, ok := cfg.Roles[role]; !ok {
-			continue // TestTheExampleConfigsGiveEveryRoleTheirGraphNames names a role the example lacks
-		}
-		if r, ok := any(agent).(gungnir.ImageReader); !ok || !r.ReadsImages() {
-			t.Errorf("the role %s declares the input screens in the software graph, and script.yaml does not say images: true; its sessions would not start", role)
+	if r, ok := any(agent).(gungnir.ImageReader); ok && r.ReadsImages() {
+		return
+	}
+	for _, n := range g.All() {
+		for _, rv := range append([]schema.Reviewer{{ID: n.ID, Input: n.Input}}, n.Reviewers...) {
+			if slices.Contains(rv.Input, schema.SourceScreens) {
+				t.Errorf("%s of the software graph declares the input screens, and script.yaml does not say images: true; its sessions would not start", rv.ID)
+			}
 		}
 	}
 }

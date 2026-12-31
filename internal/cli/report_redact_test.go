@@ -499,3 +499,30 @@ func TestFoldersAreCutWhole(t *testing.T) {
 		t.Errorf("through a link: %q", got)
 	}
 }
+
+// The doctor of a redacted report names each endpoint and shows no host and no address of one, whatever is wrong with it.
+func TestReportRedactShowsNoAddressOfAnEndpoint(t *testing.T) {
+	t.Parallel()
+	dir, config, id := walked(t)
+	here := listOn(t, "127.0.0.2", `{"data": [{"id": "a"}]}`)
+	prepend(t, config, "endpoints:\n  home: { url: '"+here+"', paid: false }\n  rack: { url: 'http://rack.example:8443/v1', paid: false }\n"+
+		"  far: { url: 'https://models.example/v1', paid: false }\n")
+	code, out, errOut := redactedReport(t, id, "--project", dir, "--config", config)
+	if code != ExitDone {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	for _, want := range []string{"endpoints.home: a run refuses its url", "endpoints.rack: its url is http", "endpoints.far: its models are not checked"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	_, port, _ := strings.Cut(strings.TrimSuffix(here, "/v1"), "127.0.0.2:")
+	for _, not := range []string{"127.0.0.2", port, "rack.example", "8443", "models.example"} {
+		if !strings.Contains(read(t, config), not) {
+			t.Fatalf("%q is not in the config", not)
+		}
+		if strings.Contains(out+errOut, not) {
+			t.Errorf("%q in\n%s%s", not, out, errOut)
+		}
+	}
+}

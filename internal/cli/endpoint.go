@@ -49,14 +49,18 @@ func (c *command) endpointModels(args []string) int {
 			return ExitRefused
 		}
 	}
-	list, err := askList(c.ctx, name, e)
+	answer, err := askList(c.ctx, name, e)
 	if errors.Is(err, endpoint.ErrNoList) {
 		err = fmt.Errorf("%w. Write its models by hand: under models, <name>: {as: <the server's name for it>, context: <tokens>, output: <tokens>}, and a price where the endpoint is paid", err)
 	}
 	if err != nil {
 		shell.Tell(c.err, "ygg: endpoints.%s: %v\n", name, err)
+		if answer.Here {
+			shell.Tell(c.err, "# A run refuses the url of %s, which %s.\n", name, leadsHere(name))
+		}
 		return ExitFailed
 	}
+	list := answer.Models
 	entries, left := endpoint.Entries(e.Paid, list, func(model string) error { return run.CheckSentName(agent.KindOf(name), model) })
 	if entries == "" {
 		shell.Tell(c.err, "ygg: endpoints.%s: its list has no model that a run could use\n", name)
@@ -82,6 +86,9 @@ func (c *command) endpointModels(args []string) int {
 	for _, line := range strings.Split(strings.TrimSuffix(entries, "\n"), "\n") {
 		shell.Tell(c.out, "%s\n", line)
 	}
+	if answer.Here {
+		shell.Tell(c.out, "# A run refuses the url of %s, which %s.\n", name, leadsHere(name))
+	}
 	if len(list) > endpoint.MaxModels {
 		shell.Tell(c.out, "# The list has %d models. The first %d were looked at; write the entry of another by hand.\n", len(list), endpoint.MaxModels)
 	}
@@ -93,6 +100,14 @@ func (c *command) endpointModels(args []string) int {
 		"# Then name the model in a role, such as implementer: {agent: opencode, model: %s} under roles,\n"+
 		"# and check it all, in the folder of a project:\n#   %s\n", firstName(entries), shell.Line("ygg", "doctor", "--config", f.config))
 	return ExitDone
+}
+
+// leadsHere says what is wrong with a url at which a person may ask and that a run refuses.
+func leadsHere(name string) string {
+	if _, known := schema.KnownEndpoint(name); known { // its url is not the operator's to write
+		return "leads to this machine: a blocker of names can do that, so look at the resolver and the hosts file of this machine"
+	}
+	return "leads to this machine by another name: write localhost or 127.0.0.1 as its host"
 }
 
 // firstName is the common name of the first of entries, as it stands there.

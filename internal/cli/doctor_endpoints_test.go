@@ -23,6 +23,7 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 	command, mark := marking(t)
 	home := listAt(t, `{"data": [{"id": "a", "meta": {"n_ctx": 4096}}, {"id": "b", "context_length": 8192}, {"id": "c", "context_length": 8192}, {"id": "d"}]}`)
 	gone := listAt(t, "<html>")
+	elsewhere := listOn(t, "127.0.0.2", `{"data": [{"id": "a", "meta": {"n_ctx": 8192}}]}`)
 	model := func(name, more string) string { return name + ": { context: 8192, output: 1024" + more + " }" }
 	for _, c := range []struct {
 		name, entry string
@@ -43,6 +44,11 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 			}},
 		{"no list", "home: { url: '" + gone + "', paid: false, models: { " + model("a", "") + " } }",
 			[]string{"WARN  endpoints.home: its models are not checked: its answer is no list of models: is its url that of a server which speaks openai?"}},
+		{"a name that leads here", "home: { url: '" + elsewhere + "', paid: false, models: { " + model("a", "") + " } }",
+			[]string{
+				"WARN  endpoints.home: a run refuses its url, which leads to this machine by another name: write localhost or 127.0.0.1 as its host",
+				"OK    endpoints.home: its list has the models of its entry (1)",
+			}},
 		{"claude", "claude: {}",
 			[]string{"SKIP  endpoints.claude: its models are not checked: it gives its list only with a credential, and ygg sends none for a list"}},
 		{"openrouter", "openrouter: { models: { " +
@@ -72,7 +78,7 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 			if got := endpointLines(out); !slices.Equal(got, c.want) {
 				t.Errorf("lines\n%s\nwant\n%s\nin\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"), out)
 			}
-			if strings.Contains(out, "models.example") || strings.Contains(out, "rack.example") || strings.Contains(out, "127.0.0.1") {
+			if strings.Contains(out, "models.example") || strings.Contains(out, "rack.example") || strings.Contains(out, "127.0.0.2") {
 				t.Errorf("an address is in\n%s", out)
 			}
 		})
