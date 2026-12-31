@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -18,6 +19,9 @@ import (
 // cudaImage is the CUDA image the GPU check runs, pinned by digest.
 const cudaImage = "docker.io/nvidia/cuda@sha256:59436e8ac61921052d8f420be8b8cb8b117f1d7cc643397a289e37aaa0b83ea1"
 
+// newSpec is where a CDI spec goes on a machine that has none.
+const newSpec = "/etc/cdi/nvidia.yaml"
+
 // toolkitMin is the oldest NVIDIA container toolkit the factory accepts.
 var toolkitMin = [3]int{1, 20, 1}
 
@@ -33,7 +37,7 @@ type gpuResult struct {
 	Problem string
 	Line    string
 	Output  string
-	Spec    string // the spec the check found; "" when it found none
+	Spec    string // the spec the check found, when it is stale or the container failed; "" when it found none
 }
 
 // gpuCheck checks, in order and stopping at the first problem, that the engine answers, the NVIDIA container
@@ -76,7 +80,7 @@ func (c *command) gpuCheck(env []string) gpuResult {
 		if len(lines) > 20 {
 			lines = lines[len(lines)-20:]
 		}
-		return gpuResult{Problem: "container", Line: last, Output: strings.Join(lines, "\n")}
+		return gpuResult{Problem: "container", Line: last, Output: strings.Join(lines, "\n"), Spec: spec}
 	}
 	return gpuResult{Line: strings.ReplaceAll(last, ", ", " ")}
 }
@@ -136,12 +140,30 @@ func hostPathsExist(v any) bool {
 	return true
 }
 
-// checkGPU is the gpu section of ygg doctor. It returns why the section cannot run (no models are configured, or no
-// sandbox engine), or "" when it ran. What it found is a line of the report; it runs no sudo and writes nothing.
-func (c *command) checkGPU(configPath string, read configReader, report func(level, what, msg string)) (why string) {
-	work, engine, _, why := sectionConfig(configPath, read)
-	if why != "" {
-		return why
+// checkGPU is the gpu section of ygg doctor. asked says that --gpu asked for it: without that it runs only where ygg models
+// has a list, since it takes a while and most machines need no GPU. It returns why the section cannot run, or "" when it
+// ran. What it found is a line of the report; it runs no sudo and writes nothing.
+func (c *command) checkGPU(configPath string, asked bool, read configReader, report func(level, what, msg string)) (why string) {
+	list, err := defaultModelList()
+	listed := err == nil && !missing(list)
+	if !listed && !asked {
+		return "ygg models has no list here; ygg doctor --gpu checks the GPU all the same"
+	}
+	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
+	if err != nil {
+		return err.Error()
+	}
+	if configPath == "" {
+		configPath = filepath.Join(work, "factory.yaml")
+	}
+	var hc hostConfig
+	_, data, _ := read(configPath) // a config with a fault gives its bytes all the same
+	if data == nil || yaml.Unmarshal(data, &hc) != nil {
+		return "no config names an engine"
+	}
+	engine := hc.Sandbox.Engine
+	if engine == "" {
+		return "no sandbox engine is configured"
 	}
 	env, err := engineenv.Env(os.Environ(), engine, work)
 	if err != nil {
@@ -149,53 +171,28 @@ func (c *command) checkGPU(configPath string, read configReader, report func(lev
 		return ""
 	}
 	res := c.gpuCheck(env)
+	again, repair := "ygg models setup", "ygg models setup"
+	if !listed { // that command needs the list
+		again, repair = "ygg doctor --gpu", shell.Line("sudo", c.host.nvidiaCtkName(), "cdi", "generate", "--output="+cmp.Or(res.Spec, newSpec))
+	}
 	switch res.Problem {
 	case "":
 		report("OK", "gpu", res.Line)
-		return ""
 	case "engine":
 		report("ERROR", "gpu", fmt.Sprintf("the engine %s does not answer: %s", engine, res.Line))
-		return ""
 	case "toolkit":
 		report("ERROR", "gpu toolkit", "missing: toolkit")
-		report("fix", "", "install the NVIDIA container toolkit 1.20.1 or later with your package manager (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run: ygg models setup")
-		return ""
+		report("fix", "", "install the NVIDIA container toolkit 1.20.1 or later with your package manager (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run: "+again)
 	case "spec", "stale spec":
 		report("ERROR", "gpu spec", "missing: "+res.Problem)
-		report("fix", "", "ygg models setup")
-		return ""
+		report("fix", "", repair)
+	default:
+		report("ERROR", "gpu", "the CUDA container failed: "+res.Line)
+		lines := strings.Split(shell.Log(res.Output), "\n")
+		for _, l := range lines[:len(lines)-1] {
+			shell.Tell(c.out, "  %s\n", l)
+		}
+		report("fix", "", "after a driver update, run: "+repair)
 	}
-	report("ERROR", "gpu", "the CUDA container failed: "+res.Line)
-	lines := strings.Split(shell.Log(res.Output), "\n")
-	for _, l := range lines[:len(lines)-1] {
-		shell.Tell(c.out, "  %s\n", l)
-	}
-	report("fix", "", "after a driver update, run: ygg models setup")
 	return ""
-}
-
-// sectionConfig is what the gpu and models sections share: the work folder, the sandbox engine that the config at
-// configPath names (the work folder's factory.yaml when empty) and the path of the default model list. why is set when
-// the section cannot run.
-func sectionConfig(configPath string, read configReader) (work, engine, list, why string) {
-	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
-	if err != nil {
-		return "", "", "", err.Error()
-	}
-	if configPath == "" {
-		configPath = filepath.Join(work, "factory.yaml")
-	}
-	var hc hostConfig
-	list, err = defaultModelList()
-	if err != nil || missing(list) {
-		return "", "", "", "no models are configured"
-	}
-	_, data, _ := read(configPath) // a config with a fault gives its bytes all the same
-	if data == nil || yaml.Unmarshal(data, &hc) != nil {
-		return "", "", "", "no config names an engine"
-	}
-	if hc.Sandbox.Engine == "" {
-		return "", "", "", "no sandbox engine is configured"
-	}
-	return work, hc.Sandbox.Engine, list, ""
 }

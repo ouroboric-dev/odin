@@ -319,6 +319,11 @@ func TestModelsStartStopStatus(t *testing.T) {
 		if code, out := l.run("status"); code != ExitNotRunning || out != "not running\n" {
 			t.Errorf("stopped: exit %d: %s", code, out)
 		}
+		l.touch(t, "name", "ygg-models-2\n")
+		l.touch(t, "running", "true\n")
+		if code, out := l.run("status"); code != ExitNotRunning || out != "not running\n" {
+			t.Errorf("another container, whose name begins so: exit %d: %s", code, out)
+		}
 		l.runContainer(t)
 		if code, out := l.run("status"); code != ExitDone || out != "running on "+l.srv.URL+", loaded: unknown (the server does not answer yet)\n" {
 			t.Errorf("not answering: exit %d: %s", code, out)
@@ -359,4 +364,14 @@ func TestModelsStartStopStatus(t *testing.T) {
 			t.Errorf("no container: exit %d: %s", code, out)
 		}
 	})
+}
+
+func TestLoadedModel(t *testing.T) {
+	t.Parallel()
+	if got := loadedModel([]modelEntry{{ID: "a", Value: "loading"}, {ID: "b", Value: "loaded"}, {ID: "c", Value: "loaded"}}); got != "b" {
+		t.Errorf("got %q", got)
+	}
+	if got := loadedModel(nil); got != "none" {
+		t.Errorf("got %q", got)
+	}
 }

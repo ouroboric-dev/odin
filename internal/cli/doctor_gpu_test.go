@@ -174,51 +174,62 @@ func TestDoctorGPUStopsAtTheFirstProblem(t *testing.T) {
 	})
 }
 
+// A model of this machine is an endpoint, which no block of the config calls the GPU for: who asks for the check gets it,
+// and is sent to no command that needs the list of ygg models.
+//
 // serial: sets the environment.
-func TestDoctorGPUWithoutModelsCannotRun(t *testing.T) {
-	g := newGPUFixture(t)
-	ctkLog := filepath.Join(t.TempDir(), "ctk.log")
-	if err := os.WriteFile(g.ctk, []byte("#!/bin/sh\necho \"$*\" >> '"+ctkLog+"'\necho 'NVIDIA Container Toolkit CLI version 1.20.1'\n"), 0o755); err != nil {
-		t.Fatal(err)
+func TestDoctorGPUWithoutModels(t *testing.T) {
+	without := func(t *testing.T) *gpuFixture {
+		t.Helper()
+		g := newGPUFixture(t)
+		if err := os.Remove(filepath.Join(os.Getenv("YGG_HOME"), "models.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		return g
 	}
-	list := filepath.Join(os.Getenv("YGG_HOME"), "models.yaml")
-	if err := os.Remove(list); err != nil {
-		t.Fatal(err)
+	t.Run("ready", func(t *testing.T) {
+		g := without(t)
+		if code, out := g.gpu(); code != ExitDone || out != "OK    gpu: NVIDIA RTX 4090 24564 MiB\n" {
+			t.Errorf("exit %d:\n%s", code, out)
+		}
+	})
+	for name, c := range map[string]struct {
+		change func(*testing.T, *gpuFixture)
+		want   string
+	}{
+		"no spec": {func(t *testing.T, g *gpuFixture) { put(t, g.spec, "") },
+			"ERROR gpu spec: missing: spec\nfix: sudo CTK cdi generate --output=/etc/cdi/nvidia.yaml\n"},
+		"stale spec": {func(t *testing.T, g *gpuFixture) { put(t, g.spec, "a: [ { hostPath: /nonexistent/x } ]\n") },
+			"ERROR gpu spec: missing: stale spec\nfix: sudo CTK cdi generate --output=SPEC\n"},
+		"no toolkit": {func(t *testing.T, g *gpuFixture) { g.cmd.host.nvidiaCtk = filepath.Join(t.TempDir(), "none") }, "then run: ygg doctor --gpu\n"},
+		"the container": {func(t *testing.T, g *gpuFixture) { g.setPodman(t, "echo no; exit 125") },
+			"fix: after a driver update, run: sudo CTK cdi generate --output=SPEC\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := without(t)
+			c.change(t, g)
+			code, out := g.gpu()
+			want := strings.NewReplacer("CTK", g.ctk, "SPEC", g.spec).Replace(c.want)
+			if code != ExitFailed || !strings.Contains(out, want) || strings.Contains(out, "ygg models") {
+				t.Errorf("exit %d:\n%s\nwant in it:\n%s", code, out, want)
+			}
+		})
 	}
-	const want = "ERROR gpu: cannot run: no models are configured\n"
-	code, out := g.gpu()
-	if code != ExitRefused || out != want {
-		t.Errorf("exit %d:\n%s", code, out)
-	}
-	if strings.Contains(g.calls(), "run ") || strings.Contains(g.calls(), "info") {
-		t.Errorf("the engine was called:\n%s", g.calls())
-	}
-	if b, _ := os.ReadFile(ctkLog); len(b) != 0 {
-		t.Errorf("nvidia-ctk was called:\n%s", b)
-	}
-
-	g.out.Reset()
-	code = g.cmd.doctor([]string{"--gpu", "--config", filepath.Join(t.TempDir(), "none.yaml")})
-	if code != ExitRefused || g.out.String() != want {
-		t.Errorf("unreadable: exit %d:\n%s", code, g.out.String())
-	}
-
-	put(t, list, "models: {}\n")
-	put(t, g.config, "sandbox: {}\n")
-	code, out = g.gpu()
-	if code != ExitRefused || out != "ERROR gpu: cannot run: no sandbox engine is configured\n" {
-		t.Errorf("no engine: exit %d:\n%s", code, out)
-	}
-
-	put(t, g.config, "sandbox:\n  engine: unix://"+g.sock+"\n")
-	if err := os.Remove(list); err != nil {
-		t.Fatal(err)
-	}
-	g.out.Reset()
-	code = g.cmd.doctor([]string{"--models", "--config", g.config})
-	if code != ExitRefused || !strings.Contains(g.out.String(), "ERROR models: cannot run: no models are configured\n") {
-		t.Errorf("models: exit %d:\n%s", code, g.out.String())
-	}
+	t.Run("no engine", func(t *testing.T) {
+		g := without(t)
+		g.out.Reset()
+		code := g.cmd.doctor([]string{"--gpu", "--config", filepath.Join(t.TempDir(), "none.yaml")})
+		if code != ExitRefused || g.out.String() != "ERROR gpu: cannot run: no config names an engine\n" {
+			t.Errorf("no config: exit %d:\n%s", code, g.out.String())
+		}
+		put(t, g.config, "sandbox: {}\n")
+		if code, out := g.gpu(); code != ExitRefused || out != "ERROR gpu: cannot run: no sandbox engine is configured\n" {
+			t.Errorf("no engine: exit %d:\n%s", code, out)
+		}
+		if g.calls() != "" {
+			t.Errorf("the engine was called:\n%s", g.calls())
+		}
+	})
 }
 
 // serial: sets the environment.
@@ -244,7 +255,7 @@ func TestDoctorPlainGPUWithoutModelsSkips(t *testing.T) {
 			gpuLines = append(gpuLines, l)
 		}
 	}
-	if got := strings.Join(gpuLines, "\n"); got != "SKIP  gpu: skipped: no models are configured" {
+	if got := strings.Join(gpuLines, "\n"); got != "SKIP  gpu: skipped: ygg models has no list here; ygg doctor --gpu checks the GPU all the same" {
 		t.Errorf("gpu lines %q in:\n%s", got, g.out.String())
 	}
 	if code != ExitDone {

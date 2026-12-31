@@ -29,8 +29,8 @@ import (
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
-// doctor checks the host and a project, and prints one line per finding. The sections are host and project; flags
-// choose them (--host, --project), and with none given it runs both, the project being the one the current folder is
+// doctor checks the host and a project, and prints one line per finding. The sections are host, gpu and project; flags
+// choose them, and with none given it runs them all, the project being the one the current folder is
 // in. A section that cannot run is a SKIP line when its flag was not given, and an ERROR line and exit 2 when it was.
 // It exits 1 when anything is an ERROR. Phase 3 adds leftover containers and processes.
 func (c *command) doctor(args []string) int {
@@ -39,7 +39,6 @@ func (c *command) doctor(args []string) int {
 		fs.StringVar(&f.root, "root", "", "a tree's root to check, without a project")
 		fs.BoolVar(&f.host, "host", false, "check the host: engine, devcontainer CLI, git, subuid, cgroups")
 		fs.BoolVar(&f.gpu, "gpu", false, "check the GPU: toolkit, CDI spec, CUDA container")
-		fs.BoolVar(&f.models, "models", false, "check the model server: running, a model loaded")
 	})
 	if !ok {
 		return ExitRefused
@@ -66,7 +65,7 @@ func (c *command) doctor(args []string) int {
 		c.checkProject(f, f.project, read, report, true)
 		return exit(bad)
 	}
-	all := !f.host && !f.gpu && !f.models && !f.set["project"] // no section flag: every section
+	all := !f.host && !f.gpu && !f.set["project"] // no section flag: every section
 	if all || f.host {
 		c.checkHost(f.config, f.set["config"], read, report)
 	}
@@ -75,25 +74,11 @@ func (c *command) doctor(args []string) int {
 		if f.set["config"] {
 			cfg = f.config
 		}
-		if why := c.checkGPU(cfg, read, report); why != "" {
+		if why := c.checkGPU(cfg, f.gpu, read, report); why != "" {
 			if all {
 				report("SKIP", "gpu", "skipped: "+why)
 			} else {
 				report("ERROR", "gpu", "cannot run: "+why)
-				cannot = true
-			}
-		}
-	}
-	if all || f.models {
-		cfg := ""
-		if f.set["config"] {
-			cfg = f.config
-		}
-		if why := c.checkModelServer(cfg, read, report); why != "" {
-			if all {
-				report("SKIP", "models", "skipped: "+why)
-			} else {
-				report("ERROR", "models", "cannot run: "+why)
 				cannot = true
 			}
 		}
@@ -147,7 +132,7 @@ func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 		if rootOnly {
 			return nil // an instance root alone reads no config
 		}
-		section := f.host || f.gpu || f.models
+		section := f.host || f.gpu
 		if _, err := projects.Find(f.project); err != nil || section && !f.set["project"] {
 			paths = nil // the project section does not run
 		}

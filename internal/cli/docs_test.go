@@ -63,7 +63,7 @@ func TestTheReadmeShowsTheCommandTree(t *testing.T) {
 			t.Errorf("README.md does not show the usage line %q", line)
 		}
 	}
-	for _, want := range []string{"ygg doctor --host", "ygg doctor --gpu", "ygg doctor --models", "skipped:", "read-only", "ygg run clean", "--apply",
+	for _, want := range []string{"ygg doctor --host", "ygg doctor --gpu", "skipped:", "read-only", "ygg run clean", "--apply",
 		"ygg models setup", "ygg models template", "ygg run report --redact", "[REDACTED]", "ygg project sync", "ygg project guardrails",
 		"CONTAINER_HOST", "empty-auth.json",
 		"`ygg run report <run-id>`", "`ygg project init [<umbrella>]` writes a product's starter files:", "`ygg library pin <library> [<commit>]` moves the project's pin of a library,",

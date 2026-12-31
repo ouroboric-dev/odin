@@ -2,7 +2,6 @@ init
 doctor
 doctor --host
 doctor --gpu
-doctor --models
 doctor --project
 doctor --config
 doctor --root

@@ -1504,8 +1504,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   prints the tag of the model server's image without building it (the tag `build` with the same value prints: another
   architecture gives another tag), and `ygg models build [--cuda-arch N]` builds the
   image (`Driver.BuildModels`) and prints the tag. The config names no model list: `ygg models` takes `--models`, or
-  `models.yaml` of the config folder, and `ygg doctor --models` and `--gpu` look at that default place alone. No run uses
-  the server, and no sandbox joins its network.
+  `models.yaml` of the config folder. A run knows the server only as an endpoint, and no sandbox joins its network. `ygg doctor` has no
+  check of it: it asks an endpoint for its list. `ygg doctor --gpu` checks the GPU without a list too; a plain `ygg doctor` does so only
+  where that file is.
 - Knows a live run, or a live bump, by its lock file (`internal/lock`). Who takes a lock writes one line into the file,
   `<pid> <start>` and a line feed: its process id, and field 22 of that process's `/proc/<pid>/stat`. `lock.Take` and
   the clean's own `takeLock` do it through `lock.WriteHolder`. The entry stays after the release, so a reader
