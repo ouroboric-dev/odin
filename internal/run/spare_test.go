@@ -241,13 +241,102 @@ func TestAWaitingProcessKeepsASpareEndpoint(t *testing.T) {
 	}
 	r.State.Position = 0
 	s.begins(r, "design")
-	// What it is asked for before an answer: the endpoints that the answer would open.
-	r.State.Position = 2
-	for choice, want := range map[string][]string{"claude rack": {"claude", "rack"}, "home": {"rack"}} {
-		r.State.Serve = &ServeRecord{By: "--serve", Default: strings.Fields(choice)}
+	// What it must have before an answer: the endpoints of the steps that are left.
+	for position, want := range map[int][]string{2: {"rack"}, 0: {"claude", "rack"}} {
+		r.State.Position = position
 		if got, err := r.Setup.EndpointsWith(r.Setup.Config, s.config, r.State); err != nil || !slices.Equal(got, want) {
-			t.Errorf("with the choice %s an answer needs %q, %v, want %q", choice, got, err, want)
+			t.Errorf("at %d an answer needs %q, %v, want %q", position, got, err, want)
 		}
+	}
+	r.Close()
+	// Its credential is for the server that it was asked for, and goes to no other.
+	if err := os.WriteFile(s.config, []byte(strings.Replace(s.text, "claude: { credential: { command: [sh,", "claude: { credential: { command: [bash,", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engines = s.fresh()
+	if r, err = s.open(holder); err != nil {
+		t.Fatal(err)
+	}
+	if got := opened(engines); !slices.Equal(got, []string{"rack"}) || len(s.said) != 1 || !strings.Contains(s.said[0], "endpoints.claude is not open: its address, its protocol or its credential's source is not") {
+		t.Errorf("with another source: opened %q, and said %q", got, s.said)
+	}
+	s.goesBack(r, "credential's source is not")
+}
+
+// What was sent back before the gateways open has work again, so the run does not say that it goes on without its endpoint.
+func TestARejectionBeforeTheGatewaysOpen(t *testing.T) {
+	t.Parallel()
+	s := newSpareRun(t, claudeAndRack)
+	if err := os.WriteFile(s.broken, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenWith(ctx, s.project, s.id, "", s.hooks, WithCredentials(holderOf(t, s.config)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	r.Say = func(line string) { s.said = append(s.said, line) }
+	r.State.Position = 0
+	if _, err := r.Runner(ctx, "repos/app"); err != nil {
+		t.Fatal(err)
+	}
+	s.goesBack(r, "endpoints.claude.credential: the command sh failed")
+	if len(s.said) != 0 {
+		t.Errorf("said %q", s.said)
+	}
+}
+
+// An endpoint is spare when the choice names it for a step alone, or when nobody made a choice.
+func TestTheChoiceNamesASpareEndpoint(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		serve *ServeRecord
+		want  []string
+	}{
+		"for a step": {&ServeRecord{By: "--serve", Default: []string{"rack"}, Steps: map[string]string{"design": "claude"}}, []string{"claude", "rack"}},
+		"no choice":  {nil, []string{"claude", "rack"}},
+		"another":    {&ServeRecord{By: "--serve", Default: []string{"rack"}}, []string{"rack"}},
+	} {
+		s := newSpareRun(t, claudeAndRack)
+		st, err := LoadState(Dir(s.project, s.id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Serve = c.serve
+		if err := st.Save(Dir(s.project, s.id)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.open(nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := opened(s.hooks.Gateways.(*gatewayfake.Engines)); !slices.Equal(got, c.want) {
+			t.Errorf("%s: opened %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// Only ygg run retry can take up a task again, so only it needs the endpoints of the tasks that are done.
+func TestAResumeNeedsNoEndpointOfADoneTask(t *testing.T) {
+	t.Parallel()
+	s := newSpareRun(t, claudeAndRack)
+	st, err := LoadState(Dir(s.project, s.id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Expanded = map[string]bool{"design": true}
+	if err := errors.Join(st.Save(Dir(s.project, s.id)), os.WriteFile(s.broken, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.open(nil)
+	if err != nil {
+		t.Fatalf("a resume: %v", err)
+	}
+	r.Close()
+	if r, err := OpenForRetryWith(ctx, s.project, s.id, "", s.hooks, WithCredentials(holderOf(t, s.config))); err == nil || !strings.Contains(err.Error(), "endpoints.claude.credential") {
+		if r != nil {
+			r.Close()
+		}
+		t.Errorf("a retry: %v", err)
 	}
 }
 
@@ -295,7 +384,9 @@ func TestAnInterruptAtASpareEndpoint(t *testing.T) {
 	r, err := OpenWith(stopped, s.project, s.id, "", s.hooks, WithCredentials(holderOf(t, s.config)))
 	if err == nil {
 		r.Close()
-		t.Error("the run goes on after an interrupt")
+	}
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "endpoints.claude.credential") {
+		t.Errorf("the run is opened after an interrupt, or refused for another reason: %v", err)
 	}
 }
 

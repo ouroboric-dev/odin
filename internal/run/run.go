@@ -418,6 +418,10 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 	}
 	_, spare := s.toOpen()
 	for _, name := range spare {
+		if !s.credentials.AsMade(s.Config, name) { // a process that waited asked with the config of before
+			s.without(name, errors.New("its address, its protocol or its credential's source is not what it was when this ygg started"))
+			continue
+		}
 		if err := s.credentials.Need(ctx, []string{name}); err != nil {
 			if ctx.Err() != nil {
 				return refusalBeforeSessions{err}
@@ -465,8 +469,8 @@ func (s *Setup) Endpoints() []string {
 	return slices.Sorted(maps.Keys(used))
 }
 
-// EndpointsWith are the endpoints that ygg opens when the run goes on from st with the config f, sorted: of those that it
-// recorded.
+// EndpointsWith are the endpoints that ygg must open when the run goes on from st with the config f, sorted: of those that
+// it recorded, the ones that a step with work left uses. It goes on without any other.
 func (s *Setup) EndpointsWith(f *schema.Factory, cfgPath string, st *State) ([]string, error) {
 	steps, err := choose(f, cfgPath, s.graphName(), s.Graph)
 	if err != nil {
@@ -476,8 +480,8 @@ func (s *Setup) EndpointsWith(f *schema.Factory, cfgPath string, st *State) ([]s
 	if err := placeSteps(f, cfgPath, s.graphName(), nil, was, steps); err != nil {
 		return nil, err
 	}
-	needed, spare := (&Setup{Steps: steps, serve: was.chose(f, cfgPath, nil), done: doneSteps(s.Graph, st, false)}).toOpen()
-	return slices.Sorted(slices.Values(slices.Concat(needed, spare))), nil
+	needed, _ := (&Setup{Steps: steps, done: doneSteps(s.Graph, st, false)}).toOpen()
+	return needed, nil
 }
 
 // TrackerOf is the tracker entry of f whose token a run of the project with key needs: the first that matches, as

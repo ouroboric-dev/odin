@@ -240,6 +240,15 @@ func (h *Holder) Seal() {
 // process that is about to leave its terminal calls both.
 func (h *Holder) Settle() { h.running.Wait() }
 
+// AsMade says whether the endpoint has in f the address, the protocol and the source of the config the holder was made
+// from. What Get gives is for no other: a credential that was asked for one server is never used at another.
+func (h *Holder) AsMade(f *schema.Factory, endpoint string) bool {
+	is, was := f.Endpoints[endpoint], h.made.Endpoints[endpoint]
+	command, env := SourceOf(f, endpoint)
+	c, e := SourceOf(h.made, endpoint)
+	return is.URL == was.URL && is.API == was.API && slices.Equal(command, c) && env == e
+}
+
 // CanGive says whether the holder can take f and give the credentials of the endpoints and of the tracker entries with no
 // command run. It says no when Add would refuse f with ErrAddedLate, so that a caller has this one question to ask.
 // An endpoint has the address, the protocol and the source of the config the holder was made from, and a tracker entry is wholly an entry of that
@@ -259,15 +268,10 @@ func (h *Holder) CanGive(f *schema.Factory, endpoints []string, trackers ...sche
 		return a != nil && a.ready() && a.err == nil
 	}
 	for _, name := range endpoints {
-		command, env := SourceOf(f, name)
-		// What was asked for one server is never used at another.
-		if is, was := f.Endpoints[name], h.made.Endpoints[name]; is.URL != was.URL || is.API != was.API {
+		if !h.AsMade(f, name) {
 			return false
 		}
-		if c, e := SourceOf(h.made, name); !slices.Equal(command, c) || env != e {
-			return false
-		}
-		if len(command) > 0 {
+		if command, env := SourceOf(f, name); len(command) > 0 {
 			if !answered(key(name), command) {
 				return false
 			}

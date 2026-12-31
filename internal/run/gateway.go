@@ -289,12 +289,19 @@ func (r *Run) openGateways(ctx context.Context) (*gateways, error) {
 	return g, nil
 }
 
-// sayWithout says, once for each, which spare endpoints are not open.
+// hasWork says whether a step at the endpoint name has work left now: a rejection can have sent the work back to it.
+func (g *gateways) hasWork(name string) bool {
+	done := doneSteps(g.setup.Graph, g.run.State, false)
+	return slices.ContainsFunc(g.setup.Steps, func(st Step) bool { return st.Endpoint == name && !done[st.Name] })
+}
+
+// sayWithout says, once for each, which spare endpoints are not open. Of one whose step has work again it says nothing: the
+// refusal of the step's session does.
 func (g *gateways) sayWithout() {
 	g.saying.Lock()
 	defer g.saying.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(g.setup.unopened)) {
-		if !g.said[name] {
+		if !g.said[name] && !g.hasWork(name) {
 			g.said[name] = true
 			g.run.say(fmt.Sprintf("endpoints.%s is not open: %s. Only steps that are done use it, so the run goes on.", name, strings.TrimSuffix(g.setup.unopened[name].Error(), ".")))
 		}
@@ -441,10 +448,9 @@ func (g *gateways) lost() error {
 		if err == nil {
 			continue
 		}
-		done := doneSteps(g.setup.Graph, g.run.State, false)
 		g.saying.Lock()
 		dropped := g.setup.unopened[name] != nil
-		if !dropped && !slices.ContainsFunc(g.setup.Steps, func(st Step) bool { return st.Endpoint == name && !done[st.Name] }) {
+		if !dropped && !g.hasWork(name) {
 			g.setup.without(name, errors.New("its gateway ended and could not be started again"))
 			dropped = true
 		}
