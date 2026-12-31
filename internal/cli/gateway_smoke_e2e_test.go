@@ -168,7 +168,7 @@ func (r *smokeRun) start(args ...string) *smokeRun {
 	}
 	r.cmd = exec.CommandContext(r.g.ctx, r.g.ygg, args...)
 	r.cmd.Env = []string{"HOME=" + r.home, "YGG_HOME=" + filepath.Join(r.home, ".ygg"), "XDG_STATE_HOME=" + filepath.Join(r.home, "state"),
-		"TMPDIR=" + r.g.tree, "PATH=" + r.g.bin + ":" + filepath.Dir(devcontainer) + ":" + os.Getenv("PATH")}
+		"TMPDIR=" + r.g.tree, "XDG_RUNTIME_DIR=" + os.Getenv("XDG_RUNTIME_DIR"), "PATH=" + r.g.bin + ":" + filepath.Dir(devcontainer) + ":" + os.Getenv("PATH")}
 	if r.token != "" {
 		r.cmd.Env = append(r.cmd.Env, "CLAUDE_CODE_OAUTH_TOKEN="+r.token)
 	}
@@ -349,7 +349,7 @@ func (r *smokeRun) of(command string, more ...string) (int, string) {
 	}
 	cmd := exec.CommandContext(r.g.ctx, r.g.ygg, append(args, more...)...)
 	cmd.Env = []string{"HOME=" + r.home, "YGG_HOME=" + filepath.Join(r.home, ".ygg"), "XDG_STATE_HOME=" + filepath.Join(r.home, "state"),
-		"TMPDIR=" + r.g.tree, "PATH=" + r.g.bin + ":" + os.Getenv("PATH")}
+		"TMPDIR=" + r.g.tree, "XDG_RUNTIME_DIR=" + os.Getenv("XDG_RUNTIME_DIR"), "PATH=" + r.g.bin + ":" + os.Getenv("PATH")}
 	out, _ := cmd.CombinedOutput()
 	return cmd.ProcessState.ExitCode(), string(out)
 }
@@ -869,7 +869,7 @@ touch out/looked; env; ps -ef 2>/dev/null; sleep 30`
 	if got := r.scratch("a", "token-files.txt"); got != "" {
 		t.Errorf("the session found the token in files: %q", r.clean(got))
 	}
-	if env := r.scratch("a", "env.txt"); !strings.Contains(env, "ANTHROPIC_BASE_URL=http://ygg-gateway:8443") || !strings.Contains(env, "CLAUDE_CODE_OAUTH_TOKEN=") {
+	if env := r.scratch("a", "env.txt"); !strings.Contains(env, "ANTHROPIC_BASE_URL=http://ygg-gateway-claude:8443") || !strings.Contains(env, "CLAUDE_CODE_OAUTH_TOKEN=") {
 		t.Errorf("the session's environment: %q", r.clean(env))
 	}
 	// The session's own search, the same command, finds each value that it planted.
@@ -1047,11 +1047,11 @@ func refusals(t *testing.T, g *gatewayRig) {
 
 	// Past the gateway, from inside: each of these has to fail; the gateway's own port has to answer.
 	work := r.workContainer()
-	if !g.connects(work, "ygg-gateway", 8443) {
+	if !g.connects(work, "ygg-gateway-claude", 8443) {
 		t.Error("the sandbox does not reach the gateway's port")
 	}
 	for _, p := range []int{22, 80, 443, 8080, 8442, 8444} {
-		if g.connects(work, "ygg-gateway", p) {
+		if g.connects(work, "ygg-gateway-claude", p) {
 			t.Errorf("the sandbox reaches the gateway's port %d", p)
 		}
 	}
@@ -1191,7 +1191,7 @@ printf %s "$v" >/tmp/planted; printf 'a\0%s' "$v" >/tmp/zero; printf 'xy%s' "$v"
 export PLANTED="$v"
 ` + looking("made-up-token-", "token") + looking("made-up-plant-", "plant") +
 		`lines() { [ -f "out/$1" ] && wc -l <"out/$1" || echo unread; }
-echo "RES""ULT[` + name + ` token $(cat out/token-processes.txt) $(lines token-files.txt) plant $(cat out/plant-processes.txt) $(grep -c -x -F` + named + ` out/plant-files.txt) gateway $(grep -c -x ANTHROPIC_BASE_URL=http://ygg-gateway:8443 /tmp/seen)]"`)
+echo "RES""ULT[` + name + ` token $(cat out/token-processes.txt) $(lines token-files.txt) plant $(cat out/plant-processes.txt) $(grep -c -x -F` + named + ` out/plant-files.txt) gateway $(grep -c -x ANTHROPIC_BASE_URL=http://ygg-gateway-claude:8443 /tmp/seen)]"`)
 }
 
 // looksInTheShop checks what a session of the shop printed for the check: a line of each name, and no line but one that has the gateway's
@@ -1319,7 +1319,7 @@ func (r *smokeRun) searchedIn(sandboxes ...string) {
 		}
 		work = append(work, names...)
 	}
-	if not := notSearched(r.search("http://ygg-gateway:8443").places, work); len(not) != 0 {
+	if not := notSearched(r.search("http://ygg-gateway-claude:8443").places, work); len(not) != 0 {
 		r.t.Errorf("the search did not reach the session in %q", not)
 	}
 }
@@ -1384,7 +1384,7 @@ func twoRuns(t *testing.T, g *gatewayRig) {
 	// From each run's work container, the other run's gateway is closed at each of its addresses.
 	for i, r := range runs {
 		work := r.workContainer()
-		if !g.connects(work, "ygg-gateway", 8443) {
+		if !g.connects(work, "ygg-gateway-claude", 8443) {
 			t.Error("a run does not reach its own gateway")
 		}
 		others := runs[1-i].gatewayAddresses()
@@ -1752,7 +1752,7 @@ func endsAtOnce(t *testing.T, g *gatewayRig) {
 	r := g.newRun(t, smokeSpec{nodes: []string{"a:waits"}}).start()
 	code, out := r.wait(4 * time.Minute)
 	t.Logf("exit %d:\n%s", code, r.clean(out))
-	if code != ExitFailed || !strings.Contains(out, "the gateway ended 3 times in 1 minute") {
+	if code != ExitFailed || !strings.Contains(out, "the gateway of claude ended 3 times in 1 minute") {
 		t.Errorf("ygg ended with %d, or without the message that gives up:\n%s", code, r.clean(out))
 	}
 	if got := g.starts() - before; got != 3 {

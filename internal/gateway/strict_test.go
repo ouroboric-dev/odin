@@ -29,7 +29,7 @@ func TestAStrictRunIsSaid(t *testing.T) {
 	} {
 		w := newWorld()
 		o := w.options()
-		o.Name, o.Endpoint, o.Socket, o.Strict = c.name, schema.Endpoint{URL: c.url}, c.socket, c.strict
+		o.Name, o.Config, o.Socket, o.Strict = c.name, schema.Endpoint{URL: c.url}, c.socket, c.strict
 		o.Log = filepath.Join(t.TempDir(), "gateway.jsonl")
 		if c.open {
 			o.Token = nil
@@ -77,7 +77,7 @@ func TestAnEndpointThatIsRefused(t *testing.T) {
 	} {
 		w := newWorld()
 		o := w.options()
-		o.Name, o.Endpoint, o.Socket = c.name, schema.Endpoint{URL: c.url}, c.socket
+		o.Name, o.Config, o.Socket = c.name, schema.Endpoint{URL: c.url}, c.socket
 		o.Token = func(context.Context) (string, error) {
 			t.Errorf("%s: the credential was asked for", what)
 			return madeUp, nil
@@ -85,7 +85,7 @@ func TestAnEndpointThatIsRefused(t *testing.T) {
 		if c.open {
 			o.Token = nil
 		}
-		if _, err := Open(t.Context(), o); err == nil || !strings.HasPrefix(err.Error(), "endpoints."+c.name) || !strings.Contains(err.Error(), c.why) {
+		if _, err := openOne(t.Context(), o); err == nil || !strings.HasPrefix(err.Error(), "endpoints."+c.name) || !strings.Contains(err.Error(), c.why) {
 			t.Errorf("%s: %v", what, err)
 		}
 		if len(w.calls()) != 0 {

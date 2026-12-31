@@ -44,6 +44,16 @@ type where struct {
 	socket       bool
 }
 
+// OnThisMachine returns the address of an endpoint that is a server on this machine, which a gateway reaches through a
+// socket alone, and false for any other.
+func OnThisMachine(e schema.Endpoint) (netip.AddrPort, bool, error) {
+	if !e.OnThisMachine() {
+		return netip.AddrPort{}, false, nil
+	}
+	w, err := whereOf(e)
+	return netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(w.port)), true, err //nolint:gosec // a url's port, which whereOf read
+}
+
 // whereOf reads the url of an endpoint, which has the one form that the config gives it.
 func whereOf(e schema.Endpoint) (where, error) {
 	u, err := url.Parse(e.URL)
@@ -61,7 +71,7 @@ func whereOf(e schema.Endpoint) (where, error) {
 	if a, err := netip.ParseAddr(w.name); err == nil && !a.Is4() {
 		return where{}, errors.New("the endpoint's url holds an IPv6 address")
 	}
-	if w.scheme != "http" && w.scheme != "https" || w.port == 0 || w.socket && w.scheme != "http" {
+	if w.scheme != "http" && w.scheme != "https" || w.port < 1 || w.port > 65535 || w.socket && w.scheme != "http" {
 		return where{}, errors.New("the endpoint's url must be http on this machine, and http or https elsewhere")
 	}
 	return w, nil

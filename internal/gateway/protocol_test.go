@@ -97,7 +97,7 @@ type real struct {
 }
 
 // program has o start the program, built with the flags for the linker and with the lists of those names.
-func (w *world) program(t *testing.T, o *Options, flags string, lists ...string) *real {
+func (w *world) program(t *testing.T, o *oneOptions, flags string, lists ...string) *real {
 	t.Helper()
 	module, err := exec.CommandContext(t.Context(), "go", "list", "-f", "{{.Dir}}", "github.com/ouroboric-dev/gleipnir/gateway").Output()
 	if err != nil {
@@ -322,7 +322,7 @@ func TestTheLinesAtAnEndpointOfOnesOwn(t *testing.T) {
 	_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
 	w := newWorld()
 	o := w.options()
-	o.Name, o.Endpoint, o.Token = "home", schema.Endpoint{URL: "http://models.example:" + port + "/v1"}, nil
+	o.Name, o.Config, o.Token = "home", schema.Endpoint{URL: "http://models.example:" + port + "/v1"}, nil
 	real := w.program(t, &o, "", "opencode-own", "pi-own")
 	g := open(t, o)
 
@@ -408,7 +408,7 @@ func TestTheLinesThroughASocket(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 	w := newWorld()
 	o := w.options()
-	o.Name, o.Endpoint, o.Socket, o.Token = "home", schema.Endpoint{URL: "http://localhost:8088/v1"}, socket, nil
+	o.Name, o.Config, o.Socket, o.Token = "home", schema.Endpoint{URL: "http://localhost:8088/v1"}, socket, nil
 	real := w.program(t, &o, "-X main.socketOverride="+socket, "pi-own")
 	g := open(t, o)
 	a, err := g.Small(t.Context(), "pi", "qwen", "")
@@ -440,19 +440,19 @@ func TestNoValueEndsTheProgram(t *testing.T) {
 	name := strings.Repeat("n", MaxName)
 	many := slices.Repeat([]netip.Addr{netip.MustParseAddr("192.0.2.7")}, 250) // which the program gets as 127.0.0.1
 	for what, c := range map[string]struct {
-		change  func(*Options)
+		change  func(*oneOptions)
 		program string
 		models  [][]string // each a begin
 	}{
-		"claude": {func(*Options) {}, "claude-code", [][]string{{name}, {name, "claude-sonnet-5", name[1:]}}},
-		"an own one": {func(o *Options) {
-			o.Name, o.Endpoint = strings.Repeat("e", 32), schema.Endpoint{URL: "https://" + host + ":65535" + long}
+		"claude": {func(*oneOptions) {}, "claude-code", [][]string{{name}, {name, "claude-sonnet-5", name[1:]}}},
+		"an own one": {func(o *oneOptions) {
+			o.Name, o.Config = strings.Repeat("e", 32), schema.Endpoint{URL: "https://" + host + ":65535" + long}
 		}, "pi", [][]string{{name}, {strings.Repeat("\u00e9", MaxName/2)}, {strings.Repeat("<&>\"\\", MaxName/5)}, {"/models/a b/c.gguf"}}},
-		"with no credential, at an address": {func(o *Options) {
-			o.Name, o.Endpoint, o.Token, o.Strict = "e", schema.Endpoint{URL: "http://255.255.255.255:1"}, nil, false
+		"with no credential, at an address": {func(o *oneOptions) {
+			o.Name, o.Config, o.Token, o.Strict = "e", schema.Endpoint{URL: "http://255.255.255.255:1"}, nil, false
 		}, "opencode", [][]string{{name}}},
-		"on this machine": {func(o *Options) {
-			o.Name, o.Endpoint, o.Token, o.Socket = "e", schema.Endpoint{URL: "http://localhost:65535" + long}, nil, "/made/up/socket"
+		"on this machine": {func(o *oneOptions) {
+			o.Name, o.Config, o.Token, o.Socket = "e", schema.Endpoint{URL: "http://localhost:65535" + long}, nil, "/made/up/socket"
 		}, "opencode", [][]string{{name}}},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -491,8 +491,8 @@ func TestNoValueEndsTheProgram(t *testing.T) {
 					t.Errorf("a small request with the effort %q: %v", effort, err)
 				}
 			}
-			if n := len(slices.DeleteFunc(w.calls(), func(c string) bool { return c != "start" })); n != 1 || g.gen.why != nil {
-				t.Errorf("%d starts of the gateway, %v", n, g.gen.why)
+			if n := len(slices.DeleteFunc(w.calls(), func(c string) bool { return c != "start" })); n != 1 || g.Lost() != nil {
+				t.Errorf("%d starts of the gateway, %v", n, g.Lost())
 			}
 		})
 	}
