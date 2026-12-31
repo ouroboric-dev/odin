@@ -1162,8 +1162,8 @@ type Run struct {
 	Moved    []string        // what Open says of each realm, skill and graph that the run goes on with although its source is another now
 	Notes    []string        // what Start says on one line each: a library read at HEAD with changes in its folder, what the run cannot do with a website's design
 
-	gateway    gateway.Running // the gateway that this process opened, which Close ends
-	gatewayErr error           // why it could not be opened
+	gateways   *gateways // those that this process opened, which Close ends
+	gatewayErr error     // why they could not be opened
 }
 
 // Nodes returns the nodes the run walks, in order: the graph's, with each foreach node that has been
@@ -1416,15 +1416,15 @@ func (r *Run) Save() error {
 	return r.State.Save(r.Dir)
 }
 
-// Close ends the run's gateway, closes the ledger and releases the locks. The caller closes it once its sandboxes
-// are stopped, since one of them holds the gateway's network, and also when it is interrupted or a panic ends it.
+// Close ends the run's gateways, closes the ledger and releases the locks. The caller closes it once its sandboxes
+// are stopped, since one of them holds the gateways' network, and also when it is interrupted or a panic ends it.
 func (r *Run) Close() error {
 	var errg error
-	if r.gateway != nil {
-		if errg = r.gateway.Close(); errg != nil {
-			r.say("ygg: ending the gateway: " + errg.Error())
+	if r.gateways != nil {
+		if errg = r.gateways.close(); errg != nil {
+			r.say("ygg: ending the gateways: " + errg.Error())
 		}
-		r.gateway, r.Gateway = nil, nil
+		r.gateways, r.Gateway = nil, nil
 	}
 	if r.Setup != nil && r.Setup.ownsHolder {
 		r.Setup.credentials.Close()

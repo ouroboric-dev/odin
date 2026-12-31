@@ -766,10 +766,19 @@ func TestWhatADeadOneLeft(t *testing.T) {
 		gone := []string{dead(t, runtime, run, "00000001", socketName), dead(t, runtime, run, "00000002", newName),
 			dead(t, runtime, run, "00000003")} // killed at three moments
 		kept := []string{dead(t, runtime, another, "00000001", socketName), dead(t, runtime, run, "00000004x", socketName),
-			dead(t, runtime, "x"+run, "00000001", socketName), filepath.Join(elsewhere, socketName),
+			dead(t, runtime, "x"+run, "00000001", socketName), dead(t, runtime, run, "0000000g", socketName), filepath.Join(elsewhere, socketName),
 			filepath.Join(runtime, "ygg-relay-"+run+"-0000000a"), filepath.Join(runtime, "ygg-relay-"+run+"-0000000b")}
-		if err := errors.Join(os.WriteFile(kept[3], nil, 0o600), os.Symlink(elsewhere, kept[4]), os.WriteFile(kept[5], nil, 0o600)); err != nil {
+		if err := errors.Join(os.WriteFile(kept[4], nil, 0o600), os.Symlink(elsewhere, kept[5]), os.WriteFile(kept[6], nil, 0o600)); err != nil {
 			t.Fatal(err)
+		}
+		var want []Left
+		for _, dir := range gone {
+			want = append(want, Left{Run: run, Name: filepath.Base(dir)})
+		}
+		want = append(want, Left{Run: another, Name: filepath.Base(kept[0])})
+		slices.SortFunc(want, func(a, b Left) int { return strings.Compare(a.Name, b.Name) })
+		if all, err := Leftovers(runtime); err != nil || !slices.Equal(all, want) {
+			t.Errorf("Leftovers() = %v, %v; want %v", all, err, want)
 		}
 		if err := RemoveLeft(runtime, run); err != nil {
 			t.Fatal(err)
@@ -815,6 +824,9 @@ func TestWhatADeadOneLeft(t *testing.T) {
 		t.Parallel()
 		runtime := runtimeFolder(t)
 		p := helper(t, runtime)
+		if all, err := Leftovers(runtime); err != nil || len(all) != 1 { // and the look does not hold it
+			t.Errorf("Leftovers() = %v, %v", all, err)
+		}
 		if err := RemoveLeft(runtime, run); err == nil {
 			t.Error("the folder of a living process was removed")
 		}

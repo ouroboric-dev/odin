@@ -67,6 +67,9 @@ import (
 
 var real, runImage, testImage, standIn, limits, cpuset string
 
+// socket says that the gateway is given a socket to a server of this machine, and so no address.
+var socket bool
+
 func refuse(why string) {
 	fmt.Fprintln(os.Stderr, "the test's podman wrapper: "+why)
 	os.Exit(97)
@@ -85,13 +88,17 @@ func rewrite(line []byte, want string) []byte {
 		}
 		switch key {
 		case "endpoint":
-			var e struct{ Kind string }
+			var e struct {
+				Kind   string
+				Socket json.RawMessage
+			}
 			if want != "endpoint" {
 				refuse("a second endpoint")
 			}
-			if json.Unmarshal(m[key], &e) != nil || e.Kind != "claude" {
-				refuse("an endpoint that is not claude")
+			if json.Unmarshal(m[key], &e) != nil || e.Kind != "claude" && (e.Kind != "own" || e.Socket == nil) {
+				refuse("an endpoint that is neither claude nor a server of this machine")
 			}
+			socket = e.Kind == "own"
 		case "addresses":
 			var a []string
 			if json.Unmarshal(m[key], &a) != nil || len(a) == 0 {
@@ -168,17 +175,20 @@ func main() {
 		return rewrite(line, want)
 	}
 	// Both are read and looked at before the engine is asked for anything.
-	endpoint, addresses := read("endpoint"), read("addresses")
+	first := read("endpoint")
+	if !socket {
+		first = append(first, read("addresses")...)
+	}
 	// Each start of a gateway is a line, for the check that counts them.
 	if f, err := os.OpenFile(filepath.Join(filepath.Dir(cpuset), "starts"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		fmt.Fprintln(f, "gateway")
 		f.Close()
 	}
-	first := []string{"run", "--cpus", "1"}
+	begin := []string{"run", "--cpus", "1"}
 	if b, err := os.ReadFile(cpuset); err == nil {
-		first = append(first, "--cpuset-cpus", strings.TrimSpace(string(b)))
+		begin = append(begin, "--cpuset-cpus", strings.TrimSpace(string(b)))
 	}
-	cmd := exec.Command(real, append(first, args[1:]...)...)
+	cmd := exec.Command(real, append(begin, args[1:]...)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	to, err := cmd.StdinPipe()
@@ -189,7 +199,7 @@ func main() {
 		refuse(err.Error())
 	}
 	go func() {
-		_, err := to.Write(append(endpoint, addresses...))
+		_, err := to.Write(first)
 		for err == nil {
 			line, rerr := in.ReadBytes('\n')
 			if rerr != nil {
@@ -349,7 +359,13 @@ func newGatewayRig(t *testing.T, limit time.Duration) *gatewayRig {
 		}
 	}
 	write(filepath.Join(build, "go.mod"), "module ygg-gateway\n\ngo 1.26.0\n", 0o644)
-	write(filepath.Join(build, "lists.json"), read(filepath.Join(module, "lists", "claude-code.json")), 0o644)
+	lists, err := filepath.Glob(filepath.Join(module, "lists", "*.json"))
+	if err != nil || len(lists) == 0 {
+		t.Fatalf("no lists: %v", err)
+	}
+	for _, l := range lists {
+		write(filepath.Join(build, "lists", filepath.Base(l)), read(l), 0o644)
+	}
 	containerfile := write(filepath.Join(build, "Containerfile"), read(filepath.Join(module, "Containerfile")), 0o644)
 	image := "localhost/" + mine + "-gateway:test"
 	if image == gleipnir.Image() {
@@ -423,7 +439,9 @@ func newGatewayRig(t *testing.T, limit time.Duration) *gatewayRig {
 		"-X main.real="+podmanPath+" -X main.runImage="+gleipnir.Image()+" -X main.testImage="+image+" -X main.standIn="+address+
 			" -X main.limits="+limits+" -X main.cpuset="+filepath.Join(dir, "cpuset"), ".")
 	// The wrapper refuses, before it asks the engine for anything, what would let a run reach the provider.
-	for _, lines := range []string{"{\"token\":\"x\"}\n{\"addresses\":[]}\n", "{\"token\":\"x\"}\n{\"other\":1}\n", "{\"addresses\":[\"192.0.2.1\"]}\n"} {
+	for _, lines := range []string{"{\"token\":\"x\"}\n{\"addresses\":[]}\n", "{\"token\":\"x\"}\n{\"other\":1}\n", "{\"addresses\":[\"192.0.2.1\"]}\n",
+		"{\"endpoint\":{\"kind\":\"openrouter\",\"credential\":\"x\",\"strict\":false}}\n{\"addresses\":[\"192.0.2.1\"]}\n",
+		"{\"endpoint\":{\"kind\":\"own\",\"credential\":null,\"strict\":false,\"address\":{}}}\n{\"addresses\":[\"192.0.2.1\"]}\n"} {
 		refused := exec.CommandContext(ctx, filepath.Join(bin, "podman"), "run", "--label", gleipnir.Label+"=none", gleipnir.Image())
 		refused.Stdin = strings.NewReader(lines)
 		if out, _ := refused.CombinedOutput(); refused.ProcessState.ExitCode() != 97 {
@@ -598,7 +616,7 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 
 	// Inside the sandbox, the session had the gateway's address and a placeholder.
 	env := read(filepath.Join(project, ".factory", "runs", run, "scratch", "a", "out", "env.txt"))
-	if !strings.Contains(env, "ANTHROPIC_BASE_URL=http://ygg-gateway:8443\n") || !strings.Contains(env, "CLAUDE_CODE_OAUTH_TOKEN=") || strings.Contains(env, token) {
+	if !strings.Contains(env, "ANTHROPIC_BASE_URL=http://ygg-gateway-claude:8443\n") || !strings.Contains(env, "CLAUDE_CODE_OAUTH_TOKEN=") || strings.Contains(env, token) {
 		t.Errorf("the session's environment holds the token or lacks the gateway's address")
 	}
 

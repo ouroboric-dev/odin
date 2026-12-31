@@ -18,7 +18,7 @@ func TestTheScratchSandboxMountsAFolderThatIsThereBeforeIt(t *testing.T) {
 	if _, err := os.Lstat(folder); !os.IsNotExist(err) {
 		t.Fatalf("the test needs a node with no workspace yet, and %s: %v", folder, err)
 	}
-	runner, err := r.ScratchRunner(ctx, "ui-design")
+	runner, err := r.ScratchRunner(ctx, "ui-design", "ui-design")
 	if err != nil || runner == nil {
 		t.Fatalf("ScratchRunner() = %v, %v; want the sandbox of a folder made before it", runner, err)
 	}
@@ -39,7 +39,7 @@ func TestTheScratchSandboxMountsAFolderThatIsThereBeforeIt(t *testing.T) {
 	if err := os.WriteFile(note, []byte("kept\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.ScratchRunner(ctx, "design"); err != nil {
+	if _, err := r.ScratchRunner(ctx, "design", "design"); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(note); err != nil || string(b) != "kept\n" {

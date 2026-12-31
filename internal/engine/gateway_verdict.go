@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir"
-	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/gateway"
@@ -136,16 +135,17 @@ func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped
 	return res, err
 }
 
-// rejectedMessage is the proposal's message of the first row, the only one that says to replace the token. It names
-// where the token comes from: the config's command, or else the variable. also is said before the command to run, which
+// rejectedMessage is the proposal's message of the first row, the only one that says to replace the token. It names the
+// endpoint that rejected it, which need not be that of the session, and where the token comes from: the config's command, or else the variable. also is said before the command to run, which
 // ends the message: a full stop after it follows the run's id alone, never the path of --project.
 func rejectedMessage(r *run.Run, also string) string {
-	command, variable := credentials.SourceOf(r.Setup.Config, schema.EndpointClaude)
+	endpoint := r.Gateway.RejectedAt()
+	command, variable := credentials.SourceOf(r.Setup.Config, endpoint)
 	from := "in the variable " + variable
 	if len(command) > 0 {
 		from = "where the command " + filepath.Base(command[0]) + " gets it"
 	}
-	msg := "endpoints.claude: the provider rejected the token (401), twice." + also + " Replace it " + from + ", then run: " +
+	msg := "endpoints." + endpoint + ": the provider rejected the token (401), twice." + also + " Replace it " + from + ", then run: " +
 		r.State.Command("run resume")
 	if r.State.CommandProject == "" {
 		msg += "."
@@ -208,7 +208,7 @@ func gatewayWarnings(r *run.Run, rep gateway.Report, succeeded bool) {
 
 const countPath = "/v1/messages/count_tokens"
 
-// beginAtGateway starts one try of the session at the run's gateway, when the run has one and the role needs it.
+// beginAtGateway starts one try of the session at the gateway of its endpoint, when the run has one and the step needs it.
 func beginAtGateway(ctx context.Context, r *run.Run, sp sessionSpec) (run.GatewaySession, error) {
 	if r.Gateway == nil {
 		return nil, nil //nolint:nilnil // no gateway: the adapter alone judges
@@ -231,14 +231,11 @@ func beginAtGateway(ctx context.Context, r *run.Run, sp sessionSpec) (run.Gatewa
 	return s, nil
 }
 
-// untilLost ends the session's context when the provider rejects the token: every live session stops at once. One that
-// holds a placeholder (holds) also ends when the gateway cannot be started again.
-func untilLost(ctx context.Context, g run.Gateway, holds bool) (context.Context, context.CancelFunc) {
+// untilLost ends the context of a session of step when a provider rejects its token: every live session stops at once. One
+// with a gateway also ends when that one cannot be started again.
+func untilLost(ctx context.Context, g run.Gateway, step string) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
-	var givenUp <-chan struct{}
-	if holds {
-		givenUp = g.GivenUp()
-	}
+	givenUp := g.GivenUp(step) // nil for a step with none
 	go func() {
 		select {
 		case <-g.Rejected():

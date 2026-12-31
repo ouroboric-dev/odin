@@ -158,7 +158,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		workdir := r.RepoDir(sp.repo)
 		switch {
 		case sp.scratch != "":
-			runner, err = r.ScratchRunner(ctx, sp.key)
+			runner, err = r.ScratchRunner(ctx, sp.key, sp.step)
 			workdir = sp.scratch
 		case sp.reviewer != "":
 			runner, err = r.ReviewRunner(ctx, sp.repo, sp.reviewer, func(up func()) { startAlone(ctx, up) })
@@ -187,7 +187,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			task.Gateway = gs.Gateway()
 		}
 		if r.Gateway != nil { // a rejected token ends every live session, also one of a role that needs no gateway
-			actx, live = untilLost(actx, r.Gateway, gs != nil)
+			actx, live = untilLost(actx, r.Gateway, sp.step)
 		}
 		began := time.Now()
 		var res gungnir.Result

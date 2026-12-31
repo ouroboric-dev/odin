@@ -77,7 +77,7 @@ func (r *Run) scanResourceFiles(ctx context.Context, node string) error {
 	if err := in.Write(r.ScratchDir(node), "."); err != nil {
 		return err
 	}
-	runner, err := r.ScratchRunner(ctx, node)
+	runner, err := r.ScratchRunner(ctx, node, node)
 	if err != nil {
 		return err
 	}

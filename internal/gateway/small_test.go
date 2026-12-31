@@ -49,7 +49,7 @@ func TestASmallRequest(t *testing.T) {
 
 func TestASmallRequestWithoutAnAnswer(t *testing.T) {
 	t.Parallel()
-	none := func(t *testing.T, change func(*Options)) (*world, *Gateway) {
+	none := func(t *testing.T, change func(*oneOptions)) (*world, *Gateway) {
 		w := newWorld()
 		o := w.options()
 		o.Name = "openrouter"
@@ -66,7 +66,7 @@ func TestASmallRequestWithoutAnAnswer(t *testing.T) {
 	}
 	t.Run("in time", func(t *testing.T) {
 		t.Parallel()
-		_, g := none(t, func(o *Options) { o.smallWait = 20 * time.Millisecond })
+		_, g := none(t, func(o *oneOptions) { o.smallWait = 20 * time.Millisecond })
 		if err := <-call(t.Context(), g); err == nil || !strings.Contains(err.Error(), "within 20ms") {
 			t.Errorf("Small() = %v", err)
 		}

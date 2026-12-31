@@ -18,9 +18,9 @@ import (
 )
 
 // refusedOpen opens with o, which must be refused, and returns the message.
-func refusedOpen(t *testing.T, ctx context.Context, o Options) string {
+func refusedOpen(t *testing.T, ctx context.Context, o oneOptions) string {
 	t.Helper()
-	g, err := Open(ctx, o)
+	g, err := openOne(ctx, o)
 	if err == nil {
 		_ = g.Close()
 		t.Fatal("Open succeeded")
@@ -286,7 +286,7 @@ func TestWhatTheStartIsGiven(t *testing.T) {
 	open(t, o)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	want := gleipnir.Spec{Run: o.Run, Network: "ygg-gw-" + o.Run, Name: "ygg-gateway", Port: 8443, Sessions: 5}
+	want := gleipnir.Spec{Run: o.Run, Network: "ygg-gw-" + o.Run, Name: "ygg-gateway-claude", Port: 8443, Sessions: 5}
 	if len(w.starts) != 1 || w.starts[0] != want {
 		t.Errorf("starts %+v, want %+v", w.starts, want)
 	}
@@ -445,7 +445,7 @@ func TestTheFeedGoesOnAfterOpen(t *testing.T) {
 		return lookup(ctx, host)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err := Open(ctx, o)
+	g, err := openOne(ctx, o)
 	if err != nil {
 		t.Fatal(err)
 	}

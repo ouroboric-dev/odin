@@ -2,6 +2,7 @@ package run
 
 import (
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 
@@ -20,7 +21,8 @@ func TestMain(m *testing.M) {
 }
 
 // withStateFolder points the operator's state folder, where the spend journal defaults to, at a
-// folder of the test's own, so no test writes under the real HOME.
+// folder of the test's own, so no test writes under the real HOME, and does the same for the runtime folder, where the
+// sockets to the servers of this machine are.
 func withStateFolder(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "ygg-state-")
 	if err != nil {
@@ -28,5 +30,10 @@ func withStateFolder(m *testing.M) int {
 	}
 	defer os.RemoveAll(dir)
 	os.Setenv("XDG_STATE_HOME", dir)
+	runtime := filepath.Join(dir, "r")
+	if err := os.Mkdir(runtime, 0o700); err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_RUNTIME_DIR", runtime)
 	return m.Run()
 }

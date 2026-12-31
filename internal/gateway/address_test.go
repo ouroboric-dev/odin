@@ -18,6 +18,8 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
+const provider = "api.anthropic.com"
+
 // Another machine's address of each kind that an operator's own network has, and one of the internet.
 const elsewhere = "192.0.2.7 10.1.2.3 172.16.5.5 192.168.7.9 100.64.0.9"
 
@@ -260,7 +262,7 @@ func TestNoAddressIsKept(t *testing.T) {
 		o := w.options()
 		var said []string
 		o.Say = func(s string) { said = append(said, s) }
-		_, err := Open(t.Context(), o)
+		_, err := openOne(t.Context(), o)
 		if err == nil {
 			t.Fatalf("%s: the gateway opened", what)
 		}
@@ -299,7 +301,7 @@ func TestTheRunsNetworkTakesTheAddress(t *testing.T) {
 	w := newWorld()
 	w.addresses = addrs("10.89.0.9")
 	o := w.options()
-	_, err := Open(t.Context(), o)
+	_, err := openOne(t.Context(), o)
 	if !isRefused(err) || !strings.Contains(err.Error(), "the network ygg-gw-"+o.Run) {
 		t.Errorf("Open() = %v", err)
 	}
@@ -312,7 +314,7 @@ func TestAFirstLookUpThatIsRefused(t *testing.T) {
 	t.Parallel()
 	w := newWorld()
 	w.addresses = addrs("127.0.0.1")
-	if _, err := Open(t.Context(), w.options()); !isRefused(err) {
+	if _, err := openOne(t.Context(), w.options()); !isRefused(err) {
 		t.Errorf("Open() = %v", err)
 	}
 	if slices.ContainsFunc(w.calls(), func(c string) bool { return c == "start" || strings.HasPrefix(c, "network create") }) {
@@ -349,7 +351,7 @@ func TestAnAddressInAURL(t *testing.T) {
 	w := newWorld()
 	o := w.options()
 	o.lookup = nil
-	o = o.withDefaults()
+	o.Options = o.withDefaults()
 	if got, err := o.lookUp(context.Background(), "home", "192.0.2.7", ""); err != nil || !slices.Equal(got, []string{"192.0.2.7"}) {
 		t.Errorf("%v, %v", got, err)
 	}

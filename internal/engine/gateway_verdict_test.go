@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 // fakeGateway reports for each try of a session what the test says, in order; a try past the list reports a session
 // that asked and was answered well.
 type fakeGateway struct {
+	at       string // the endpoint that rejects; "" for claude
 	mu       sync.Mutex
 	reports  map[string][]gateway.Report
 	beginErr map[string][]error
@@ -36,7 +38,9 @@ func newFake() *fakeGateway {
 
 func (f *fakeGateway) reject()                   { f.once.Do(func() { close(f.rejected) }) }
 func (f *fakeGateway) Rejected() <-chan struct{} { return f.rejected }
-func (f *fakeGateway) GivenUp() <-chan struct{}  { return f.givenUp }
+func (f *fakeGateway) RejectedAt() string        { return cmp.Or(f.at, schema.EndpointClaude) }
+
+func (f *fakeGateway) GivenUp(string) <-chan struct{} { return f.givenUp }
 
 func (f *fakeGateway) Begin(_ context.Context, key, _ string) (run.GatewaySession, error) {
 	f.mu.Lock()
@@ -57,7 +61,7 @@ type fakeSession struct {
 }
 
 func (s *fakeSession) Gateway() *gungnir.SessionGateway {
-	return &gungnir.SessionGateway{URL: "http://ygg-gateway:8443", Placeholder: "made-up"}
+	return &gungnir.SessionGateway{URL: "http://ygg-gateway-claude:8443", Placeholder: "made-up"}
 }
 
 func (s *fakeSession) Finish(ctx context.Context) gateway.Report {
@@ -696,7 +700,7 @@ func TestTheSessionIsGivenItsPlaceholder(t *testing.T) {
 	if _, err := Advance(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	if got == nil || got.Placeholder != "made-up" || got.URL != "http://ygg-gateway:8443" {
+	if got == nil || got.Placeholder != "made-up" || got.URL != "http://ygg-gateway-claude:8443" {
 		t.Errorf("task.Gateway = %+v", got)
 	}
 }
@@ -735,6 +739,8 @@ func (needsNone) Begin(context.Context, string, string) (run.GatewaySession, err
 	return nil, nil //nolint:nilnil // a role that needs no gateway
 }
 
+func (needsNone) GivenUp(string) <-chan struct{} { return nil }
+
 // A session of a role that needs no gateway still ends when the token is rejected, and spends no attempt.
 func TestARejectedTokenEndsASessionWithNoneOfItsOwn(t *testing.T) {
 	t.Parallel()
@@ -759,9 +765,29 @@ func TestTheRejectedTokensMessageNamesTheProgramAlone(t *testing.T) {
 	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
 	r.Setup.Config.Endpoints = map[string]schema.Endpoint{schema.EndpointClaude: {
 		Credential: &schema.CredentialSource{Command: []string{"/opt/made-up/secret-tool", "lookup", "made-up-item"}}}}
+	r.Gateway = newFake()
 	msg := rejectedMessage(r, "")
 	if !strings.Contains(msg, "the command secret-tool gets it") || strings.Contains(msg, "made-up") {
 		t.Errorf("rejectedMessage() = %s", msg)
+	}
+}
+
+// It names the endpoint that rejected its token, whatever the session's own is, and where that token comes from.
+func TestTheRejectedTokensMessageNamesItsEndpoint(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
+	from := func(program string) schema.Endpoint {
+		return schema.Endpoint{Credential: &schema.CredentialSource{Command: []string{program}}}
+	}
+	r.Setup.Config.Endpoints = map[string]schema.Endpoint{"claude": from("tool-of-claude"), "rack": from("tool-of-rack"),
+		"home": {Credential: &schema.CredentialSource{Env: "MADE_UP_HOME_KEY"}}}
+	for at, want := range map[string]string{"claude": "where the command tool-of-claude gets it", "rack": "where the command tool-of-rack gets it", "home": "in the variable MADE_UP_HOME_KEY"} {
+		f := newFake()
+		f.at = at
+		r.Gateway = f
+		if msg := rejectedMessage(r, ""); !strings.HasPrefix(msg, "endpoints."+at+": the provider rejected the token") || !strings.Contains(msg, want) {
+			t.Errorf("at %s: %s", at, msg)
+		}
 	}
 }
 
@@ -830,6 +856,7 @@ func TestAStopPrintsNoWarningOfTheGateway(t *testing.T) {
 func TestTheRejectedTokensCommandFindsTheRun(t *testing.T) {
 	t.Parallel()
 	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
+	r.Gateway = newFake()
 	r.State.CommandProject = "/made/up"
 	want := "then run: " + r.State.Command("run resume")
 	for _, between := range []string{"", held} {

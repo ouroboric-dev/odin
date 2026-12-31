@@ -158,7 +158,7 @@ func TestARunHidesTheToken(t *testing.T) {
 			t.Fatalf("status %s: %s", out.Status, shown)
 		}
 		if !slices.Equal(c.engines.Tokens, []string{gatewayToken}) || len(c.sessions) != 1 ||
-			c.sessions[0].Env["CLAUDE_CODE_OAUTH_TOKEN"] != "made-up-placeholder-1" || c.sessions[0].Env["ANTHROPIC_BASE_URL"] != "http://ygg-gateway:8443" {
+			c.sessions[0].Env["CLAUDE_CODE_OAUTH_TOKEN"] != "made-up-placeholder-1" || c.sessions[0].Env["ANTHROPIC_BASE_URL"] != "http://ygg-gateway-claude:8443" {
 			t.Errorf("the gateway was given %d token(s), %d session(s) ran", len(c.engines.Tokens), len(c.sessions))
 		}
 		if opened, closed := c.engines.Count(); opened != 1 || closed != 1 {
@@ -244,7 +244,7 @@ func TestAResumeOfAnOlderRun(t *testing.T) {
 // is left as it is.
 // serial: uses a helper that changes the process environment.
 func TestAPlaceholderThatASessionQuotesIsNotRecorded(t *testing.T) {
-	const quoted = "PLACEHOLDER at http://ygg-gateway:8443"
+	const quoted = "PLACEHOLDER at http://ygg-gateway-claude:8443"
 	for name, session := range map[string]struct {
 		stdout, stderr string
 		exit           int
@@ -302,7 +302,7 @@ func TestAPlaceholderThatASessionQuotesIsNotRecorded(t *testing.T) {
 				if bytes.Contains(data, []byte("made-up-placeholder")) {
 					t.Errorf("the placeholder is in %s", path)
 				}
-				quotes += bytes.Count(data, []byte(" at http://ygg-gateway:8443"))
+				quotes += bytes.Count(data, []byte(" at http://ygg-gateway-claude:8443"))
 				return err
 			}); err != nil {
 				t.Fatal(err)

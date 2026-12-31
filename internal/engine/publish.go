@@ -418,7 +418,7 @@ const publishStage = ".publish"
 // fails the node, because no answer is never "clean". Odin writes the documents under publishStage in the
 // workspace, at their paths in the project, and runs the scan there, so its report names them as the project will.
 func scanDocuments(ctx context.Context, r *run.Run, n schema.Node, docs []document) error {
-	runner, err := r.ScratchRunner(ctx, n.From)
+	runner, err := r.ScratchRunner(ctx, n.From, n.From)
 	if err != nil {
 		return sandboxStart(err)
 	}

@@ -65,18 +65,14 @@ func Start(runtime, run string, address netip.AddrPort) (*Relay, error) {
 	if !runID.MatchString(run) {
 		return nil, fmt.Errorf("the socket of a model server: %q is no run id", run)
 	}
-	if err := checkRuntime(runtime); err != nil {
-		return nil, fmt.Errorf("the socket of a model server: %w", err)
+	if err := Check(runtime, run); err != nil {
+		return nil, err
 	}
 	// The name cannot be guessed, so nothing that is there already can be in its place.
 	end := make([]byte, 4)
 	_, _ = rand.Read(end) // it never fails
-	dir := filepath.Join(runtime, folderStart+run+"-"+hex.EncodeToString(end))
+	dir := folder(runtime, run, hex.EncodeToString(end))
 	path := filepath.Join(dir, socketName)
-	if len(path) > longest {
-		return nil, fmt.Errorf("the socket of a model server: its path would have %d bytes, and the system takes %d: "+
-			"set XDG_RUNTIME_DIR to a folder with a shorter path", len(path), longest)
-	}
 	if err := os.Mkdir(dir, 0o700); err != nil { // it refuses whatever is there, a link too
 		return nil, fmt.Errorf("the folder of a model server's socket cannot be made: %w", reason(err))
 	}
@@ -101,11 +97,59 @@ func Start(runtime, run string, address netip.AddrPort) (*Relay, error) {
 	return r, nil
 }
 
+// Check says why Start would make no socket for run below runtime. It makes nothing, so that a run can ask before anybody
+// is asked for a credential.
+func Check(runtime, run string) error {
+	if err := checkRuntime(runtime); err != nil {
+		return fmt.Errorf("the socket of a model server: %w", err)
+	}
+	if n := len(filepath.Join(folder(runtime, run, "01234567"), socketName)); n > longest {
+		return fmt.Errorf("the socket of a model server: its path would have %d bytes, and the system takes %d: "+
+			"set XDG_RUNTIME_DIR to a folder with a shorter path", n, longest)
+	}
+	return nil
+}
+
+func folder(runtime, run, end string) string {
+	return filepath.Join(runtime, folderStart+run+"-"+end)
+}
+
 // Path is the socket on this machine. Mount it, and never its folder.
 func (r *Relay) Path() string { return r.path }
 
 // Close ends every connection, also one with an answer under way, and removes the folder. A second Close does nothing.
 func (r *Relay) Close() error { return r.end() }
+
+// Left is a folder with a socket, of a run whose ygg may be dead.
+type Left struct{ Run, Name string }
+
+// Leftovers lists the folders of all runs, those of a living ygg too: it looks at no lock, which could be in the way of a
+// ygg that is making its own. In a runtime folder that Start refuses there is nothing of ours.
+func Leftovers(runtime string) ([]Left, error) {
+	if checkRuntime(runtime) != nil {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(runtime)
+	if err != nil {
+		return nil, fmt.Errorf("the folder of XDG_RUNTIME_DIR cannot be read: %w", reason(err))
+	}
+	var out []Left
+	for _, e := range entries {
+		rest, ok := strings.CutPrefix(e.Name(), folderStart)
+		if !ok || !e.IsDir() || len(rest) < endLength { // a link is no folder
+			continue
+		}
+		if run := rest[:len(rest)-endLength]; runID.MatchString(run) && ending.MatchString(rest[len(run):]) {
+			out = append(out, Left{Run: run, Name: e.Name()})
+		}
+	}
+	return out, nil
+}
+
+// endLength is that of the dash and the 8 random digits at the end of a folder's name.
+const endLength = 9
+
+var ending = regexp.MustCompile(`^-[0-9a-f]{8}$`)
 
 // RemoveLeft removes the folders that a dead ygg left of run. Call it only with the run's lock held, which says that
 // the ygg before is dead. That lock is another file in a copy of the project, so a folder that a living process holds
@@ -114,29 +158,25 @@ func RemoveLeft(runtime, run string) error {
 	if !runID.MatchString(run) {
 		return fmt.Errorf("the sockets that a run left: %q is no run id", run)
 	}
-	if checkRuntime(runtime) != nil {
-		return nil
-	}
-	entries, err := os.ReadDir(runtime)
+	all, err := Leftovers(runtime)
 	if err != nil {
-		return fmt.Errorf("the sockets that a run left: the folder of XDG_RUNTIME_DIR cannot be read: %w", reason(err))
+		return fmt.Errorf("the sockets that a run left: %w", err)
 	}
-	ours := regexp.MustCompile(`^` + folderStart + run + `-[0-9a-f]{8}$`)
 	var errs []error
-	for _, e := range entries {
-		if !e.IsDir() || !ours.MatchString(e.Name()) { // a link is no folder
+	for _, l := range all {
+		if l.Run != run {
 			continue
 		}
-		dir := filepath.Join(runtime, e.Name())
+		dir := filepath.Join(runtime, l.Name)
 		held, err := hold(dir)
 		switch {
 		case errors.Is(err, syscall.ENOENT):
 			continue
 		case errors.Is(err, syscall.EWOULDBLOCK):
 			err = fmt.Errorf("the folder %s in that of XDG_RUNTIME_DIR is in use: another ygg may be working on this run, "+
-				"such as one in a copy of the project", e.Name())
+				"such as one in a copy of the project", l.Name)
 		case err != nil:
-			err = fmt.Errorf("the folder %s in that of XDG_RUNTIME_DIR cannot be opened: %w", e.Name(), reason(err))
+			err = fmt.Errorf("the folder %s in that of XDG_RUNTIME_DIR cannot be opened: %w", l.Name, reason(err))
 		default:
 			err = remove(dir)
 			_ = held.Close()

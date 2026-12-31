@@ -208,7 +208,7 @@ func TestAScratchSandboxStartsOnTheFactoryLayerWithTheGatewayAndNoEgress(t *test
 	if r.Setup.Sandbox == nil || r.Setup.Sandbox.Config.Images != sandbox.FactoryImages() {
 		t.Fatalf("Sandbox = %+v; a graph pack with no sandbox block prepares with the factory images %+v", r.Setup.Sandbox, sandbox.FactoryImages())
 	}
-	if _, err := r.ScratchRunner(context.Background(), "design"); err != nil {
+	if _, err := r.ScratchRunner(context.Background(), "design", "design"); err != nil {
 		t.Fatal(err)
 	}
 	var scratch, leaf *gungnir.SandboxSpec
