@@ -207,6 +207,22 @@ func plant(t *testing.T, dir, id, note string) string {
 	return output
 }
 
+// everyLedgerLineIsJSON checks that what was hidden left each line of the ledger in the report one that a program can read.
+func everyLedgerLineIsJSON(t *testing.T, report string) {
+	t.Helper()
+	_, ledger, _ := strings.Cut(report, "\n## ledger\n\n")
+	ledger, _, _ = strings.Cut(ledger, "\n## ")
+	lines := strings.Split(strings.TrimSpace(ledger), "\n")
+	for _, l := range lines {
+		if !json.Valid([]byte(l)) {
+			t.Errorf("a line of the ledger is no JSON any more: %s", l)
+		}
+	}
+	if len(lines) < 5 {
+		t.Errorf("only %d lines of the ledger were looked at", len(lines))
+	}
+}
+
 func redactedReport(t *testing.T, args ...string) (code int, out, errOut string) {
 	t.Helper()
 	var o, e bytes.Buffer
@@ -669,11 +685,16 @@ func TestReportRedactShowsNoHostThatWasLookedUp(t *testing.T) {
 		"version 0.13.9, at 18:50:50, from 127.0.0.1, looking up: nothing\n"
 	// A line break in the ledger is a backslash and an n, after which a host is no word of its own.
 	plant(t, dir, id, `it is done: https://zelda-box.example:8443/v1 answers, at 203.0.113.9\nzelda-box.example\n\tlink-box.example is down\n203.0.113.9 too\r\nzelda-box.example:9000\n127.0.0.1 stays`)
+	plant(t, dir, id, `first\nzelda-box.example is down\n\tzelda-box.example is down\nold-box.example leads to 198.51.100.4\nhttps://zelda-box.example:8443/v1`)
 	output := filepath.Join(t.TempDir(), "out.log")
 	put(t, output, said)
 	code, out, errOut := redactedReport(t, id, "--project", dir, "--config", other, "--output", output)
 	if code != ExitDone {
 		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	everyLedgerLineIsJSON(t, out)
+	if want := `"first\n[REDACTED] is down\n\t[REDACTED] is down\n[REDACTED] leads to [REDACTED]\n[REDACTED]"`; !strings.Contains(out, want) {
+		t.Errorf("no %s in\n%s", want, out)
 	}
 	lower := strings.ToLower(out + errOut)
 	for _, not := range []string{"zelda-box", "link-box", "old-box", "203.0.113.9", "198.51.100.4", "192.168.7.1", "2001:db8", "fe80::5", ":8443", ":9000"} {
@@ -703,18 +724,23 @@ func TestReportRedactHidesAShortHostOnlyWhereItIsOne(t *testing.T) {
 		"looking up build: lookup build on 192.168.7.1:53: no such host", `looking up "build" failed`, "curl: (6) Could not resolve host: rack",
 		"ssh: Could not resolve hostname build", "getaddrinfo ENOTFOUND rack", "getaddrinfo EAI_AGAIN build",
 		"Failed to connect to rack port 8080", "ping: rack: Name or service not known", "rack: no such host", "build: Temporary failure in name resolution",
-		"rack leads to 203.0.113.9",
+		"rack leads to 203.0.113.9", "HTTPConnectionPool(host='rack', port=8080): Max retries exceeded", "NameResolutionError: Failed to resolve 'build'",
 	}
 	words := []string{
 		"the gateway of rack ended", "endpoints.rack: its models are not checked", "at endpoints.rack.url", "a rack of servers, a build, and build: done",
-		"the step build-ui ran at rack.", "build.go:42", "endpoints.rack: no such host", "the host names", "rack 8080",
+		"the step build-ui ran at rack.", "build.go:42", "endpoints.rack: no such host", "the host names", "rack 8080", "it failed to resolve build conflicts",
 	}
 	plant(t, dir, id, `first\nlookup barn: no such host\nlookup rack: no such host\nrack: no such host\nhttp://rack:8080/v1 and the step build`)
+	plant(t, dir, id, `x\nrack leads to 203.0.113.9\n\track:8080 is shut\r\nhttp://build/v1\nhost=\"rack\", and host='build'`)
 	output := filepath.Join(t.TempDir(), "out.log")
 	put(t, output, strings.Join(hosts, "\n")+"\n"+strings.Join(words, "\n")+"\n")
 	code, out, errOut := redactedReport(t, id, "--project", dir, "--output", output)
 	if code != ExitDone {
 		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	everyLedgerLineIsJSON(t, out)
+	if want := `"x\n[REDACTED] leads to [REDACTED]\n\t[REDACTED] is shut\r\n[REDACTED]\nhost=\"[REDACTED]\", and host='[REDACTED]'"`; !strings.Contains(out, want) {
+		t.Errorf("no %s in\n%s", want, out)
 	}
 	_, printed, _ := strings.Cut(out, "## run output (last 80 lines)\n\n")
 	lines := strings.Split(printed, "\n")
@@ -770,6 +796,52 @@ func TestWhichNameOfAModelIsAPath(t *testing.T) {
 	} {
 		if got := pathOfModel(name); got != want {
 			t.Errorf("pathOfModel(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// What stands before an address may take its first letter for its own: a line break or a colour of the ledger, which is JSON, or a
+// backslash of a path. The address is hidden after each, and what was JSON is JSON still.
+func TestAnAddressAfterABackslash(t *testing.T) {
+	t.Parallel()
+	for _, host := range []string{"box.example", "far.example", "nas.example", "rack.example", "tower.example", "zelda.example", "[fd00::9]"} {
+		for text, want := range map[string]string{
+			`x\nHOST down`:                    `x\n[REDACTED] down`,
+			`x\r\n\tHOST down`:                `x\r\n\t[REDACTED] down`,
+			`x\nhttp://HOST:8000/v1`:          `x\n[REDACTED]`,
+			`x\\nHOST down`:                   `x\\n[REDACTED] down`, // JSON in JSON
+			`\\\\HOST\\share`:                 `\\\\[REDACTED]\\share`,
+			`C:\\HOST`:                        `C:\\[REDACTED]`,
+			`\u001b[31mHOST\u001b[0m is down`: `\u001b[31m[REDACTED]\u001b[0m is down`,
+			`\u001b[mHOST:8000 is down`:       `\u001b[m[REDACTED] is down`,
+			`[1;31mHOST is down`:              `[1;31m[REDACTED] is down`, // the escape was taken out
+		} {
+			text = strings.ReplaceAll(text, "HOST", host)
+			got := strings.ReplaceAll(cutAddresses(text, []string{"http://" + host + ":8000/v1"}), "["+redacted+"]", redacted)
+			if got != want {
+				t.Errorf("%s is %s, want %s", text, got, want)
+			}
+			if !json.Valid([]byte(`"` + got + `"`)) {
+				t.Errorf("%s is no JSON any more: %s", text, got)
+			}
+		}
+		// The output of a program is no JSON.
+		for _, text := range []string{`\\HOST\share`, `C:\HOST\share`, "\x1b[31mHOST\x1b[0m is down"} {
+			text = strings.ReplaceAll(text, "HOST", host)
+			if got := cutAddresses(text, []string{"http://" + host + ":8000/v1"}); !strings.Contains(got, redacted) || strings.Contains(got, strings.Trim(host, "[]")[1:]) {
+				t.Errorf("%q is %q", text, got)
+			}
+		}
+	}
+	for text, want := range map[string]string{
+		`x\nrack:8080 is shut`:             `x\n[REDACTED] is shut`,
+		`x\nhttp://rack:8080/v1 y`:         `x\n[REDACTED] y`,
+		`\u001b[31mlookup rack: no`:        `\u001b[31mlookup [REDACTED]: no`,
+		`x\nrack leads to 203.0.113.9`:     `x\n[REDACTED] leads to [REDACTED]`,
+		`the rack\nand endpoints.rack too`: `the rack\nand endpoints.rack too`,
+	} {
+		if got := cutAddresses(text, []string{"http://rack:8080/v1"}); got != want {
+			t.Errorf("%s is %s, want %s", text, got, want)
 		}
 	}
 }
