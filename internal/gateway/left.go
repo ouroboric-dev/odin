@@ -97,6 +97,36 @@ func labelled(ctx context.Context, e gleipnir.Engine, into any, args ...string) 
 	return nil
 }
 
+// ComposeNetwork is a network that compose made, with the project that it is labelled with.
+type ComposeNetwork struct{ Name, Project string }
+
+// ComposeNetworks lists every network that compose made, those of the sandboxes and of any other project.
+func ComposeNetworks(ctx context.Context, e gleipnir.Engine) ([]ComposeNetwork, error) {
+	const label = "com.docker.compose.project"
+	out, err := runner(e)(ctx, "network", "ls", "--filter", "label="+label, "--format", "json")
+	if err != nil || out == "" { // no answer at all lists nothing
+		return nil, err
+	}
+	var networks []struct {
+		Name   string
+		Labels map[string]string
+	}
+	if err := json.Unmarshal([]byte(out), &networks); err != nil {
+		return nil, fmt.Errorf("the engine's list of the networks: %w", err)
+	}
+	var all []ComposeNetwork
+	for _, n := range networks {
+		all = append(all, ComposeNetwork{n.Name, n.Labels[label]})
+	}
+	return all, nil
+}
+
+// RemoveComposeNetwork removes the network, never by force: the engine refuses one that holds a container.
+func RemoveComposeNetwork(ctx context.Context, e gleipnir.Engine, name string) error {
+	_, err := runner(e)(ctx, "network", "rm", name)
+	return err
+}
+
 // RemoveLeftover removes l, never by force: the engine refuses a container that runs, and a network that holds one.
 func RemoveLeftover(ctx context.Context, e gleipnir.Engine, l Leftover) error {
 	if l.Network {

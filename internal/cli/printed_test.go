@@ -22,7 +22,7 @@ func TestTheCommandsThatRemoveHoldTheirNamesAsTheyAre(t *testing.T) {
 			text string
 			want []string
 		}{
-			"a leftover":          {leftover{kind: leftPod}.advice(name), []string{"ygg", "run", "clean", "--project", name}},
+			"a leftover":          {leftover{kind: leftPod}.advice(name, "/"+name), []string{"ygg", "run", "clean", "--project", name, "--config", "/" + name}},
 			"a network":           {"run: " + byHand(gateway.Leftover{Name: name, Network: true}), []string{"podman", "network", "rm", name}},
 			"a running gateway":   {"run: " + byHand(gateway.Leftover{Name: name, State: "running"}), []string{"podman", "rm", "-f", name}},
 			"a stopped gateway":   {"run: " + byHand(gateway.Leftover{Name: name}), []string{"podman", "rm", name}},

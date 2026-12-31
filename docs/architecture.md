@@ -1537,6 +1537,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `pod_ygg<run id>...`, no label), reports their number and removes the ones no live run or bump holds. A
   pod is tied to its run by its name starting with the run's prefix, so a pod that matches no run of the
   project is left to `ygg doctor` in the project it belongs to. A pod that cannot be removed is a warning.
+- Finds the networks of a sandbox that has no container any more (`findSandboxNetworks`), which a `ygg` that was killed
+  while it stopped the sandbox leaves. They are tied to a run by the name of their compose project, as a pod is.
+  `ygg doctor` names them, and `ygg run clean` and `ygg run rm` remove those that no live run or bump holds, never by force.
+- Says, after a `ygg run resume` of a run that is done, that something may be left when a `ygg` ended before it had
+  cleaned up, with the `ygg run clean` that shows it (`sayLeft`). It judges by the run's record and the socket folders and asks
+  no engine, so it is silent when the kill came while the gateways of a run that is done were closed and no socket is left.
 - Builds the routing indexes (spec §8) at a pointer move whose node lists them as generated files, in the
   project umbrella, with no model call: the wiring index (the block of `REPOS.md` between its two markers)
   and the impact index (`.ygg/impact.json`). Every edge is tagged `extracted` (read from a manifest, an

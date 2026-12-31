@@ -257,10 +257,10 @@ func TestAWaitingProcessKeepsASpareEndpoint(t *testing.T) {
 	if r, err = s.open(holder); err != nil {
 		t.Fatal(err)
 	}
-	if got := opened(engines); !slices.Equal(got, []string{"rack"}) || len(s.said) != 1 || !strings.Contains(s.said[0], "endpoints.claude is not open: its address, its protocol or its credential's source is not") {
+	if got := opened(engines); !slices.Equal(got, []string{"rack"}) || len(s.said) != 1 || !strings.Contains(s.said[0], "endpoints.claude is not open: its address, its protocol or its credential's source changed since the run began to wait") {
 		t.Errorf("with another source: opened %q, and said %q", got, s.said)
 	}
-	s.goesBack(r, "credential's source is not")
+	s.goesBack(r, "credential's source changed")
 }
 
 // What was sent back before the gateways open has work again, so the run does not say that it goes on without its endpoint.

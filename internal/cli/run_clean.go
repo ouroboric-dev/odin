@@ -45,18 +45,10 @@ func (l leftover) named() string {
 		return "the sandbox of " + l.thing
 	case leftPod:
 		return "the empty pod " + l.thing
-	case leftGateway, leftNetwork, leftSocket:
+	case leftGateway, leftNetwork, leftSocket, leftBoxNetwork:
 		return "the " + l.kind + " " + l.thing
 	}
 	return fmt.Sprintf("the grader container %.12s", l.thing)
-}
-
-// owner is "run <id>" or "bump <id>".
-func (l leftover) owner() string {
-	if l.kind == leftBump {
-		return "bump " + l.id
-	}
-	return "run " + l.id
 }
 
 // runClean runs ygg run clean: it plans what the ended runs of a project, or of a workspace's projects, left in the

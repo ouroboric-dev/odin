@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -30,18 +31,29 @@ const (
 	leftGateway = "gateway container"
 	leftNetwork = "gateway network"
 	leftSocket  = "socket folder"
+
+	leftBoxNetwork = "sandbox network"
 )
 
 // leftover is a thing that a run or a bump left running or standing: found by ygg doctor, which only names it, and
 // applied by ygg run rm (and ygg run clean), which stops or removes it.
 type leftover struct {
-	kind  string // leftProcess, leftSandbox, leftBump, leftPod, leftGrader, leftGateway, leftNetwork or leftSocket
+	kind  string // leftProcess, leftSandbox, leftBump, leftPod, leftGrader, leftGateway, leftNetwork, leftSocket or leftBoxNetwork
 	id    string // the run or bump that left it
 	thing string // the leaf, the pod, the container id or the process group, as the kind says
 	state string
 	verb  string // "stop" or "remove"
 	node  string // the exec node, of a process
+	bump  bool   // a bump left it, not a run
 	apply func(ctx context.Context) error
+}
+
+// owner is "run <id>" or "bump <id>".
+func (l leftover) owner() string {
+	if l.bump {
+		return "bump " + l.id
+	}
+	return "run " + l.id
 }
 
 // what is the left-hand side of the line that names it.
@@ -51,7 +63,7 @@ func (l leftover) what() string {
 		return "run " + l.id
 	case leftBump:
 		return "sandboxes"
-	case leftSandbox:
+	case leftSandbox, leftBoxNetwork:
 		return "sandboxes"
 	case leftPod:
 		return "pods"
@@ -73,11 +85,13 @@ func (l leftover) describe() string {
 	case leftSandbox:
 		return fmt.Sprintf("run %s left the sandbox of %s (%s)", l.id, l.thing, l.state)
 	case leftPod:
-		return fmt.Sprintf("run %s left the empty pod %s (%s)", l.id, l.thing, l.state)
+		return fmt.Sprintf("%s left the empty pod %s (%s)", l.owner(), l.thing, l.state)
 	case leftGateway:
 		return fmt.Sprintf("run %s left the gateway container %s (%s)", l.id, l.thing, l.state)
 	case leftNetwork:
 		return fmt.Sprintf("run %s left the gateway network %s", l.id, l.thing)
+	case leftBoxNetwork:
+		return fmt.Sprintf("%s left the sandbox network %s, with no container", l.owner(), l.thing)
 	case leftSocket:
 		return fmt.Sprintf("run %s left the socket folder %s in that of XDG_RUNTIME_DIR", l.id, l.thing)
 	}
@@ -85,12 +99,24 @@ func (l leftover) describe() string {
 }
 
 // advice is the line ygg doctor prints for it: it names the leftover and the command that cleans it.
-func (l leftover) advice(project string) string {
-	return l.describe() + "; run: " + shell.Line("ygg", "run", "clean", "--project", project)
+func (l leftover) advice(project, config string) string {
+	return l.describe() + "; run: " + cleanCommand(project, config)
+}
+
+// cleanCommand is ygg run clean of the project, with the config whose engine holds what is left, when it is known.
+func cleanCommand(project, config string) string {
+	words := []string{"ygg", "run", "clean", "--project", project}
+	if config != "" {
+		if path, err := filepath.Abs(config); err == nil {
+			config = path
+		}
+		words = append(words, "--config", config)
+	}
+	return shell.Line(words...)
 }
 
 // findLeftovers lists what the project's runs and bumps left in the engine, when no live ygg holds it: the containers
-// of their sandboxes, their empty pods and, with a grader, its containers. It stops and removes nothing. A thing of
+// of their sandboxes, their empty pods, the networks of sandboxes with no container and, with a grader, its containers. It stops and removes nothing. A thing of
 // another project, or of a run or bump that may be live (mayBeLive), is reported, not listed. runs is the project's runs:
 // those in copies count when it holds them. standing is what findGateways says stands. settled is true when no
 // container of a bump is listed.
@@ -113,7 +139,7 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcop
 			if mayBeLive("sandboxes", "bump "+l.Run, "sandbox of "+l.Leaf, held, known, report) {
 				continue
 			}
-			left = append(left, leftover{kind: leftBump, id: l.Run, thing: l.Leaf, state: l.State, verb: "stop", node: l.Project,
+			left = append(left, leftover{kind: leftBump, bump: true, id: l.Run, thing: l.Leaf, state: l.State, verb: "stop", node: l.Project,
 				apply: func(ctx context.Context) error { return c.stopLeftover(ctx, d, l) }})
 			continue
 		}
@@ -132,6 +158,7 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcop
 	}
 	report("OK", "sandboxes", fmt.Sprintf("%d container(s) of ygg runs", len(listed)))
 	left = append(left, c.findPods(d, project, runs, report)...)
+	left = append(left, c.findSandboxNetworks(d, project, runs, listed, report)...) // after the pods, which can hold one
 	if f.Grader != nil {
 		left = append(left, c.findGraders(d, project, runs, report)...)
 	}
@@ -248,10 +275,7 @@ func (c *command) findPods(d *sandbox.Driver, project string, runs []runcopy.Run
 	if len(pods) == 0 {
 		return nil
 	}
-	ids := slices.Concat(dirNames(filepath.Join(project, ".factory", "runs")), dirNames(filepath.Join(project, ".factory", "deps")))
-	for _, r := range runs {
-		ids = append(ids, r.ID)
-	}
+	ids := idsOf(project, runs)
 	for _, l := range pods {
 		i := slices.IndexFunc(ids, func(id string) bool { return strings.HasPrefix(l.Project, sandbox.RunPrefix(id)) })
 		if i < 0 {
@@ -267,11 +291,67 @@ func (c *command) findPods(d *sandbox.Driver, project string, runs []runcopy.Run
 		} else if idMayBeLive("pods", id, "empty pod "+l.Pod, dirsOf(project, runs, id), report) {
 			continue
 		}
-		left = append(left, leftover{kind: leftPod, id: id, thing: l.Pod, state: l.State, verb: "remove",
+		left = append(left, leftover{kind: leftPod, bump: isBump(project, id), id: id, thing: l.Pod, state: l.State, verb: "remove",
 			apply: func(ctx context.Context) error { return d.RemovePod(ctx, l) }})
 	}
 	report("OK", "pods", fmt.Sprintf("%d empty pod(s) of ygg runs", len(pods)))
 	return left
+}
+
+// findSandboxNetworks lists the networks of sandboxes that have no container any more and that no live run holds: a ygg that
+// was killed while it stopped a sandbox had removed the containers, by whose label a sandbox is found, and not the
+// networks. A network has no label of ygg's, so it is tied to a run by the name of its compose project, as an empty pod is.
+// listed are the containers of all sandboxes: the networks of one with a container go with it. Nothing is said when there
+// is none.
+func (c *command) findSandboxNetworks(d *sandbox.Driver, project string, runs []runcopy.Run, listed []sandbox.Leftover, report func(level, what, msg string)) (left []leftover) {
+	networks, err := gateway.ComposeNetworks(c.ctx, gateway.EngineOf(d, ""))
+	if err != nil {
+		report("ERROR", "sandboxes", err.Error())
+		return nil
+	}
+	ids := idsOf(project, runs)
+	for _, n := range networks {
+		if !sandboxProject.MatchString(n.Project) || !strings.HasPrefix(n.Name, n.Project+"_") || slices.ContainsFunc(listed, func(l sandbox.Leftover) bool { return l.Project == n.Project }) {
+			continue
+		}
+		i := slices.IndexFunc(ids, func(id string) bool { return strings.HasPrefix(n.Project, sandbox.RunPrefix(id)) })
+		if i < 0 {
+			report("WARN", "sandboxes", fmt.Sprintf("the sandbox network %s, with no container, belongs to another project; ygg run clean in that project removes it. "+
+				"If no folder has the run any more: %s", n.Name, shell.Line("podman", "network", "rm", n.Name)))
+			continue
+		}
+		id := ids[i]
+		live := func() (held, known bool) { return liveNow(id, dirsOf(project, runs, id)) }
+		if isBump(project, id) {
+			live = func() (held, known bool) { return bumpLocked(project) }
+			held, known := live()
+			if mayBeLive("sandboxes", "bump "+id, "sandbox network "+n.Name, held, known, report) {
+				continue
+			}
+		} else if idMayBeLive("sandboxes", id, "sandbox network "+n.Name, dirsOf(project, runs, id), report) {
+			continue
+		}
+		left = append(left, leftover{kind: leftBoxNetwork, bump: isBump(project, id), id: id, thing: n.Name, verb: "remove", apply: func(ctx context.Context) error {
+			if held, known := live(); held || !known { // a ygg took the run since the look
+				return errors.New("a ygg may be working on the project now, so it is left")
+			}
+			return gateway.RemoveComposeNetwork(ctx, gateway.EngineOf(d, ""), n.Name)
+		}})
+	}
+	return left
+}
+
+// sandboxProject is the form of the compose project of a sandbox (sandbox.Project): the run's id first, a hash last.
+var sandboxProject = regexp.MustCompile(`^ygg[0-9]{14}[0-9a-f]{6}[0-9a-z]*[0-9a-f]{8}$`)
+
+// idsOf is the ids of the project's runs and bumps, with those of runs. A folder whose name is no id is left out: its
+// sandbox.RunPrefix would be the start of other runs' names.
+func idsOf(project string, runs []runcopy.Run) []string {
+	ids := slices.Concat(dirNames(filepath.Join(project, ".factory", "runs")), dirNames(filepath.Join(project, ".factory", "deps")))
+	for _, r := range runs {
+		ids = append(ids, r.ID)
+	}
+	return slices.DeleteFunc(ids, func(id string) bool { return !run.ValidID(id) })
 }
 
 // findGraders lists the grader containers a killed ygg left, by their label, that no live run holds: a container of
@@ -392,6 +472,33 @@ func findSockets(project string, runs []runcopy.Run, report func(level, what, ms
 	return left
 }
 
+// killedWithGateway says whether a ygg that had opened the gateways of a run was killed: run.json says that the run goes on.
+func killedWithGateway(dir string) bool {
+	s, err := run.LoadStateToRead(dir)
+	if err != nil || s.Status != run.StatusRunning || runMayBeLive(dir) {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(dir, "gateway.jsonl"))
+	return err == nil
+}
+
+// sayLeft says that something of a run that is done may be left, when a ygg ended before it had cleaned up: gateway
+// says that this is so of the gateways, or run.json still names a sandbox, or the folder of a socket is there. It asks no
+// engine, so it is silent when a ygg was killed while it closed the gateways of a run that was done, and no socket is left.
+func (c *command) sayLeft(place runcopy.Place, id string, gateway bool) {
+	dir := run.Dir(place.Dir, id)
+	s, err := run.LoadStateToRead(dir)
+	if err != nil || s.Status != run.StatusDone || runMayBeLive(dir) {
+		return
+	}
+	sockets, _ := relay.Leftovers(os.Getenv("XDG_RUNTIME_DIR"))
+	if !gateway && len(s.Sandboxes) == 0 && !slices.ContainsFunc(sockets, func(l relay.Left) bool { return l.Run == id }) {
+		return
+	}
+	shell.Tell(c.err, "ygg: A ygg that worked on run %s ended before it had cleaned up, so sandboxes, networks or sockets of the run may be left. "+
+		"To see them, run: %s. With --apply it removes them.\n", id, cleanCommand(place.Project, s.ConfigPath))
+}
+
 // stateUntold is the state of a standing leftover of a run whose lock cannot be told.
 const stateUntold = "untold"
 
@@ -461,13 +568,13 @@ func (c *command) applyLeftovers(project string, left []leftover, report func(le
 		if err := l.apply(c.ctx); err != nil {
 			switch l.kind {
 			case leftPod:
-				report("WARN", "pods", fmt.Sprintf("couldn't remove %s of run %s: %v", l.thing, l.id, err))
+				report("WARN", "pods", fmt.Sprintf("couldn't remove %s of %s: %v", l.thing, l.owner(), err))
 			case leftBump:
 				report("ERROR", "sandboxes", fmt.Sprintf("couldn't stop %s of bump %s: %v", l.node, l.id, err))
 			case leftSandbox:
 				report("ERROR", "sandboxes", fmt.Sprintf("couldn't stop %s of run %s: %v", l.node, l.id, err))
-			case leftGateway, leftNetwork, leftSocket:
-				report("ERROR", l.what(), fmt.Sprintf("couldn't remove the %s %s of run %s: %v", l.kind, l.thing, l.id, err))
+			case leftGateway, leftNetwork, leftSocket, leftBoxNetwork:
+				report("ERROR", l.what(), fmt.Sprintf("couldn't remove the %s %s of %s: %v", l.kind, l.thing, l.owner(), err))
 			case leftGrader:
 				report("ERROR", "graders", fmt.Sprintf("couldn't remove %.12s of run %s: %v", l.thing, l.id, err))
 			default:

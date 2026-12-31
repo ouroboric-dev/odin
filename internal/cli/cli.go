@@ -607,6 +607,8 @@ func (c *command) resume(args []string) int {
 	if err := c.findRun(f, pos[0]); err != nil {
 		return c.refuse(err)
 	}
+	gateway := killedWithGateway(run.Dir(f.project, pos[0]))
+	defer func() { c.sayLeft(f.place, pos[0], gateway) }() // once the run is closed
 	if code, ok := c.resumeDelivery(f.place, pos[0]); ok {
 		return code
 	}
@@ -626,6 +628,7 @@ func (c *command) resume(args []string) int {
 		return code
 	}
 	defer r.Close()
+	defer func() { gateway = gateway && r.Gateway == nil }() // opening them removes what an earlier ygg left of them
 	switch r.State.Status {
 	case run.StatusDone:
 		return c.refuse(nothingToResume(r.State.ID))

@@ -269,7 +269,7 @@ func (c *command) checkRun(project, named, dir string, place runcopy.Place, repo
 		return
 	}
 	if l, ok := findProcess(dir, s.Exec); ok {
-		report("WARN", l.what(), l.advice(project))
+		report("WARN", l.what(), l.advice(project, ""))
 	}
 	if err := s.Newer(dir); err != nil {
 		report("WARN", "run "+s.ID, err.Error())
@@ -310,7 +310,7 @@ func (c *command) checkRunBeforeGraphs(project, dir string, exec *run.ExecProces
 		}
 	}
 	if l, ok := findProcess(dir, exec); ok {
-		report("WARN", what, l.advice(project))
+		report("WARN", what, l.advice(project, ""))
 	}
 	held, known := runLocked(dir)
 	if !known {
@@ -666,7 +666,7 @@ func (c *command) checkSandbox(project string, runs []runcopy.Run, configPath st
 	// What the engine's labels say is in these lines, so no control character of it is printed.
 	left, _, settled := c.findLeftovers(d, project, runs, f, func(level, what, msg string) { report(level, what, shown(msg)) })
 	for _, l := range left {
-		report("WARN", l.what(), l.advice(project))
+		report("WARN", l.what(), l.advice(project, configPath))
 	}
 	return settled
 }
