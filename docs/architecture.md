@@ -444,6 +444,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Keeps the records of a run in the project that it works in: a commit that holds `.factory` as anything but a folder, or a link or a
   repository in it, is refused (`run.CheckRecords`), the start commit before a copy is made and `HEAD` for a run in place. In place, a link that git
   does not have may lead out of the project, and not to another place in it.
+- Writes no address of an endpoint into a line (`address.go`): when a session fails, the endpoint's URL, its host with the
+  port and its host alone are cut out of the words that it failed with. The loopback host alone stays, since many texts
+  name this machine. The words of a session that succeeded, and its transcript, are not changed.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session at a `paid` endpoint
   (`withCost`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing. The name of
   a model decides nothing.
@@ -914,7 +917,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   In a run that goes on, `steps` says what a step uses from now on, and the ledger what each session used. A run that is
   done is never rewritten from the config of today: a grade leaves its steps, its places and its config as they were, and
   adds the config that it read to `earlier_configs`.
-  `ygg view metrics`, the experiment record and the view of a run have the choice of each step from there. The effort of a
+  `ygg view metrics`, the experiment record, a comparison and the view of a run take what a step used from the ledger, and
+  from `steps` only the effort, which no line has, and what no session of the step says (`metrics.Choices`). A step that
+  had several choices has the last in the record, with a warning that names them all. The effort of a
   role is that of its steps; only for a run with no `steps` is it read from the config.
 - Keeps the places of a run that goes on (`internal/run/resume_place.go`): a resume, an answer or a retry reads the agent and
   the model of each step again, with `replace`, and serves each step at the endpoint that `run.json` recorded. The config's
@@ -1633,6 +1638,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `/proc/<pid>/environ`, to every process of the same user for as long as `ygg` lives, whatever `ygg` takes out of it
   afterwards. A command in the config leaves no credential there.
 - The tracker config takes its token from the holder, whether the entry names `token.command` or `token_env`.
+- `ygg run report --redact` also hides the path of a model's file, by which a server calls a model that got no name: each own
+  name of a model in the ledger's lines, in `run.json` and in the configs that is a path, wherever the report has it.
 - `ygg run report --redact` hides every credential the config names: each command's answer, which it asks for, and
   each credential variable that is set. It hides each as written, without the white space around it, line by line
   (lines of eight characters or more) and as a JSON string writes it. It reads each config the run
@@ -2074,7 +2081,7 @@ The rows for the provider's 401, 403 and 429 are those of `claude`. At any other
   and the limit is its own. A server that
   begins an answer and then stops cannot be told from a program that stands still, and counts as that.
 - **A new try is said** at every endpoint, on the terminal as in the ledger (`retry`): one line with the session, the reason
-  and the wait.
+  and the wait, and no address of the endpoint.
 - **What to do.** After a 402 the message says that the credit is used up, and after a 404 that the model's name or the path
   may be wrong, as for a small request. For a 401 at an endpoint with no credential it says where the config takes one.
 - **Signed reasoning.** A session that succeeded before it was ended is kept, since nothing had to be sent back after its
@@ -2112,7 +2119,10 @@ against the anchor in `run.json` and refuses a ledger that does not verify. It r
 needs and ignores the rest, so a run written by another build of ygg stays readable. Session lines add up to the usage
 (the run's own totals repeat them and are not counted); the sum is checked against `run.json` and a difference is a
 warning. A line from before endpoints does not say whether its session was paid or on a local model: `older.go` keeps the
-rule of that time, by the agent and the model, so an older ledger gives the same figures. The time between a `gate_pending` and its decision is an approval wait; the time from a failure, a pause or a
+rule of that time, by the agent and the model, so an older ledger gives the same figures. A line of a session at an
+endpoint holds the common name of the model, the endpoint, its own name for the model and whether it is paid, and these
+decide. Its key in `by_role` and in the harness's counts ends with ` at <endpoint>`. `local_sessions` counts the sessions
+at an endpoint of the operator's own that is not paid. The small requests have no line, so their cost is a warning. The time between a `gate_pending` and its decision is an approval wait; the time from a failure, a pause or a
 killed process to the next `run_resumed` is stopped time; neither is the factory's. Grading after `run_finished` is
 grade time. A finding line says whether a check or a reviewer raised it (`ygg.finding.origin`), a dispute that could not
 be used is a `dispute_ignored` line, and every run records the build of ygg that wrote it (`ygg.factory.version`).
@@ -2138,7 +2148,7 @@ A library run's record also holds `process` (graph, version, fingerprint, local,
 A run uses one set of instructions: a session whose prompt or skill no longer hashes as the
 run kept fails its node before it starts ("the prompt X changed during the run …; start a new run"). The lines of a task come from `git diff --numstat` in its
 leaf, from its loop's base to its merge's commit, with nothing checked out; blocked answers and notes come from the
-kept outputs, hash-checked and validated, never from prose. The harness counts, by "role agent model", the outputs
+kept outputs, hash-checked and validated, never from prose. The harness counts, by "role agent model" (and the endpoint), the outputs
 refused (`output_refused` lines), those of them that were a session at its turn cap (`turn_limited`, the lines with
 the note `turn-limit`; never above `refused`) and those a repair mended (`repaired`). What it cannot read is a warning, not an error. A run
 started before `run.json` kept the hashes and resumed by a build that keeps them has the hashes of what it read after
@@ -2164,7 +2174,8 @@ field has none. `--compare` has a `compactions` row (lower is better), left out 
 `ygg view metrics --compare <runA> <runB>` lays two runs side by side: what differed in the setup, the metrics with the delta
 B minus A, and a verdict for success criterion 7 (the metrics that improved, the ones that got worse, and whether the hidden
 score held). Runs of another brief, task version, suite or mode are marked not comparable, with the reason, because
-their scores are not on one scale. A pair that is not comparable gets no verdict, only
+their scores are not on one scale. The place of a step, so its endpoint, the name of the model there and whether it is
+paid, is a difference of its own beside its agent, model and effort. A cost that is an estimate is marked. A pair that is not comparable gets no verdict, only
 `verdict: not judged: the runs are not comparable`. Metrics with no direction, such as the reviewer veto rate, are shown
 and never judged.
 

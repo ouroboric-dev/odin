@@ -15,20 +15,17 @@ import (
 // engine's own State: a comparison reads runs that different builds of ygg wrote, and a build that renamed a
 // field must not make an older run unreadable.
 type record struct {
-	Schema          string `json:"schema"`
-	ID              string `json:"id"`
-	Status          string `json:"status"`
-	Mode            string `json:"mode"`
-	Graph           string `json:"graph"`
-	GraphVersion    string `json:"graph_version"`
-	ConfigSHA256    string `json:"config_sha256"`
-	BriefSHA256     string `json:"brief_sha256"`
-	ResourcesSHA256 string `json:"resources_sha256"`
-	Roles           map[string]struct {
-		Agent string `json:"agent"`
-		Model string `json:"model"`
-	} `json:"roles"`
-	Steps map[string]struct { // none in a run of an older ygg
+	Schema          string                `json:"schema"`
+	ID              string                `json:"id"`
+	Status          string                `json:"status"`
+	Mode            string                `json:"mode"`
+	Graph           string                `json:"graph"`
+	GraphVersion    string                `json:"graph_version"`
+	ConfigSHA256    string                `json:"config_sha256"`
+	BriefSHA256     string                `json:"brief_sha256"`
+	ResourcesSHA256 string                `json:"resources_sha256"`
+	Roles           map[string]roleRecord `json:"roles"`
+	Steps           map[string]struct {   // none in a run of an older ygg
 		Role string `json:"role"`
 		schema.StepChoice
 	} `json:"steps"`
@@ -67,11 +64,17 @@ type record struct {
 		SHA256   string `json:"sha256"`
 	} `json:"outputs"`
 	Usage struct {
-		InTok  int64 `json:"in_tok"`
-		OutTok int64 `json:"out_tok"`
-		Turns  int64 `json:"turns"`
+		InTok   int64   `json:"in_tok"`
+		OutTok  int64   `json:"out_tok"`
+		Turns   int64   `json:"turns"`
+		CostUSD float64 `json:"cost_usd"`
 	} `json:"usage"`
 	Ledger ledger.Anchor `json:"ledger"`
+}
+
+type roleRecord struct {
+	Agent string `json:"agent"`
+	Model string `json:"model"`
 }
 
 func loadRecord(dir string) (*record, error) {

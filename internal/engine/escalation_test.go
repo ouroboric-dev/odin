@@ -338,6 +338,7 @@ func TestAFindingCannotForgeASectionOfTheEscalationFile(t *testing.T) {
 		script += "    - result: { status: ok, report: [ " + hostile + " ] }\n"
 	}
 	r := startReview(t, "key-points", script)
+	r.State.Usage.CostEstimated = true
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusStopped || r.State.Loops["build"].Escalation.Reason != jormungandr.ReasonExhausted {
 		t.Fatalf("Advance() = %+v, %v; want a stop for attempts run out", out, err)
 	}
@@ -352,6 +353,9 @@ func TestAFindingCannotForgeASectionOfTheEscalationFile(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "- spec-1 (major, from spec) at build.txt:1\n  wrong\n") {
 		t.Errorf("the gate file lacks the finding:\n%s", b)
+	}
+	if !strings.Contains(string(b), "- Cost: $0.0000 (estimated)\n") {
+		t.Errorf("the gate file does not mark the estimate:\n%s", b)
 	}
 }
 

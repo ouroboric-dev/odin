@@ -58,7 +58,7 @@ func (r *Run) harness(dir string, state *record, events []gungnir.Event) {
 	// engine logged otherwise) takes its last line that names a role.
 	finished, named := map[string]gungnir.Event{}, map[string]gungnir.Event{}
 	for _, e := range events {
-		key := e.Role + " " + e.Adapter + " " + e.Model
+		key := sessionKey(e)
 		switch e.Name {
 		case gungnir.EventOutputRefused:
 			h.Refused[key]++

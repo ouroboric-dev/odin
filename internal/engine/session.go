@@ -154,6 +154,10 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			return stop(err)
 		}
 		ev := gungnir.Event{Node: sp.key, Attempt: attempt, Role: sp.role, Adapter: st.Choice.Agent, Model: st.Choice.Model}
+		if st.Endpoint != "" { // the place is whole or absent, and never an address
+			paid := r.Setup.Paid(st)
+			ev.Endpoint, ev.EndpointModel, ev.Paid = st.Endpoint, st.SentModel(), &paid
+		}
 		begin := ev
 		begin.Name, begin.Note = gungnir.EventNodeStarted, sp.note
 		if err := r.Log(begin); err != nil {
@@ -260,6 +264,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			default:
 			}
 		}
+		res, runErr = withoutAddress(r.Setup, st, res, runErr)
 		ev = ev.WithUsage(spent)
 		ev.DurationMS = time.Since(began).Milliseconds()
 		if runErr == nil {

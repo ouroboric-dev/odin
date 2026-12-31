@@ -29,15 +29,23 @@ func withoutPlaceholder(placeholder string, res gungnir.Result, err error, rep g
 			a.Path, a.Model, a.Refused, a.Type = cut(a.Path), cut(a.Model), cut(a.Refused), cut(a.Type)
 		}
 	}
-	var se *gungnir.SessionError
-	switch {
-	case err == nil || !strings.Contains(err.Error(), placeholder):
-	case errors.As(err, &se): // its kind and its usage still hold
-		err = &gungnir.SessionError{Kind: se.Kind, Usage: se.Usage, Err: &reworded{cut(err.Error()), se.Err}}
-	default:
-		err = &reworded{cut(err.Error()), err}
+	return res, reword(err, cut), rep
+}
+
+// reword is err in the words that cut leaves of it. Its kind and its usage still hold.
+func reword(err error, cut func(string) string) error {
+	if err == nil {
+		return nil
 	}
-	return res, err, rep
+	var se *gungnir.SessionError
+	switch msg := cut(err.Error()); {
+	case msg == err.Error():
+		return err
+	case errors.As(err, &se):
+		return &gungnir.SessionError{Kind: se.Kind, Usage: se.Usage, Err: &reworded{msg, se.Err}}
+	default:
+		return &reworded{msg, err}
+	}
 }
 
 // reworded is an error in other words.

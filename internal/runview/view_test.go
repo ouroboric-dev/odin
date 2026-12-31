@@ -126,6 +126,20 @@ func TestTheViewHasWhoDoesEachStep(t *testing.T) {
 	}
 }
 
+// run.json can say what a step uses from now on: the view tells what the ledger has of it.
+func TestTheViewReadsTheLedgerForAStep(t *testing.T) {
+	t.Parallel()
+	paid := false
+	now := schema.StepChoice{Agent: "opencode", Model: "glimmer", Endpoint: "home", EndpointModel: "glimmer-q8", Paid: &paid}
+	v := build(t, copyRun(t, fixture(t, "Gate"), func(st *run.State) {
+		st.Steps = map[string]run.StepRecord{"design": {Role: "planner", StepChoice: now}, "later": {Role: "planner", StepChoice: now}}
+	}))
+	want := map[string]schema.StepChoice{"design": {Agent: "scripted", Model: "none"}, "later": now}
+	if !reflect.DeepEqual(v.Steps, want) {
+		t.Errorf("the steps are %+v, want %+v", v.Steps, want)
+	}
+}
+
 func TestTheViewOfEachFixtureRun(t *testing.T) {
 	t.Run("Gate", func(t *testing.T) {
 		f := fixture(t, "Gate")

@@ -79,16 +79,18 @@ type Run struct {
 	BriefSHA256     string                       `json:"brief_sha256,omitempty"`
 	ResourcesSHA256 string                       `json:"resources_sha256,omitempty"`
 	Roles           map[string]Setting           `json:"roles"`
-	Steps           map[string]schema.StepChoice `json:"steps,omitempty"` // who did each step and where; none for a run of an older ygg, which has Roles alone
+	Steps           map[string]schema.StepChoice `json:"steps,omitempty"` // who did each step last and where; none for a run of an older ygg, which has Roles alone
 	Realms          map[string]string            `json:"realms"`          // realm name: version
 	Time            Time                         `json:"time"`
 	Usage           Usage                        `json:"usage"`
-	ByRole          map[string]Usage             `json:"by_role"` // "role adapter model": what its sessions used
+	ByRole          map[string]Usage             `json:"by_role"` // "role adapter model", and " at endpoint" where the ledger has it: what its sessions used
 	Tasks           []Task                       `json:"tasks"`
 	Leaves          map[string]Group             `json:"leaves"`
 	BlockedTasks    []BlockedTask                `json:"blocked_tasks"`
 	Retries         int                          `json:"retries"`
 	Warnings        []string                     `json:"warnings"` // things that do not add up, such as a ledger and run.json that disagree
+
+	did map[string][]schema.StepChoice // every choice that a step had, the last of which is in Steps
 
 	RepairPath RepairVerdict `json:"-"` // printed with --repair-path, in no record
 

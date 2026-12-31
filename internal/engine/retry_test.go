@@ -133,7 +133,7 @@ func TestARetryIsSaidOnTheTerminal(t *testing.T) {
 	t.Parallel()
 	const at = "http://192.0.2.7:8080/v1"
 	script := "steps:\n  a:\n    - { error: \"dial 192.0.2.7:8080 from 192.0.2.7\\n\\e[2Jrefused\", kind: transient }\n    - { error: down., kind: transient }\n" + goodStep
-	for _, endpoint := range []string{""} {
+	for _, endpoint := range []string{"", schema.EndpointClaude, schema.EndpointOpenRouter, "home"} {
 		t.Run("at "+endpoint, func(t *testing.T) {
 			t.Parallel()
 			r := startWith(t, setup{nodes: oneNode, script: script, hooks: hooks(&waits{})})
