@@ -62,8 +62,8 @@ func Servers(f *schema.Factory, c schema.Choice) []string {
 	return out
 }
 
-// CheckServed says why no run of graph could use the choice of st: no endpoint of f serves it, each that does refuses it
-// (placeAt), or this ygg can reach none of them. graph is "" for an entry of roles, which is for every graph.
+// CheckServed says why no run of graph could use the choice of st: no endpoint of f serves it, or each that does refuses
+// it (placeAt). graph is "" for an entry of roles, which is for every graph.
 func CheckServed(f *schema.Factory, cfgPath, graph string, st Step) error {
 	c := schema.Choice{Agent: st.Choice.Agent, Model: st.Choice.Model}
 	if spec, _ := adapters.All.Find(c.Agent); !spec.NeedsPlace() {
@@ -84,9 +84,6 @@ func CheckServed(f *schema.Factory, cfgPath, graph string, st Step) error {
 	if len(usable) == 0 {
 		return fmt.Errorf("%s: %w", choiceText(st.Choice), refused)
 	}
-	if !slices.ContainsFunc(usable, func(name string) bool { return gateway.Podman{}.Serves(agent.KindOf(name)) }) {
-		return notReached(c.Agent, usable[0])
-	}
 	return nil
 }
 
@@ -100,24 +97,6 @@ func servedNowhere(f *schema.Factory, cfgPath string, c schema.Choice, change st
 	}
 	_, err := gleipnir.Models(c.Model)
 	return fmt.Sprintf("The endpoint claude does not serve it: %v; %s; a newer model needs a newer ygg", err, change)
-}
-
-// notReached is the refusal of an endpoint that no gateway of this ygg serves yet. It goes with model-endpoints-T031.
-func notReached(agentName, endpoint string) error {
-	return fmt.Errorf("this build of ygg cannot reach the endpoint %s for %s yet: use claude-code", endpoint, agentName)
-}
-
-// checkReached refuses a run with a step at an endpoint that engines have no gateway for.
-func checkReached(engines gateway.Engines, steps []Step) error {
-	if engines == nil {
-		engines = gateway.Podman{}
-	}
-	for _, st := range steps {
-		if st.Endpoint != "" && !engines.Serves(st.Place.Kind) {
-			return fmt.Errorf("the step %s: %w", st.Name, notReached(st.Choice.Agent, st.Endpoint))
-		}
-	}
-	return nil
 }
 
 // place says where each step is served: at its entry in the run file, else at the first endpoint of default that serves

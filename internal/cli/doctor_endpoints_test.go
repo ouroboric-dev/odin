@@ -174,7 +174,6 @@ func TestDoctorChecksWhatAGraphAndReplaceChoose(t *testing.T) {
 		source = "endpoints.home.credential: from the environment (HOME_TOKEN)"
 		named  = "default_graph: flows/site\n"
 		looked = "SKIP  graphs: of the graphs of libraries, doctor looks at flows/site, which the config names. To see who does the steps of another: ygg run --dry-run --graph '<library>/<graph>' --project "
-		refuse = "WARN  graphs: flows/site: a run of it is refused: the step web-eye: this build of ygg cannot reach the endpoint home for opencode yet"
 		blind  = "roles:\n  reviewer: { agent: opencode, model: blind }\n"
 		seer   = "roles:\n  reviewer: { agent: opencode, model: seer }\n"
 	)
@@ -182,7 +181,7 @@ func TestDoctorChecksWhatAGraphAndReplaceChoose(t *testing.T) {
 		name, graph, config string
 		want, not           []string
 	}{
-		{"the graph chooses one that reads none", blind, named, []string{unread, source, looked, refuse}, nil},
+		{"the graph chooses one that reads none", blind, named, []string{unread, source, looked}, nil},
 		{"named by its parameters alone", blind, "params: { flows/site: {} }\n", []string{unread, source, looked}, nil},
 		{"the graph chooses one that reads them", seer, named, []string{source, looked}, []string{unread}},
 		{"replace chooses another for the graph's", seer, "replace: { flows/site: { reviewer: { agent: opencode, model: blind } } }\n", []string{unread, source, looked}, nil},
@@ -277,7 +276,7 @@ func TestDoctorChecksThePlaceOfARole(t *testing.T) {
 		{"a name that has the endpoint choose", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { as: 'acme-merger/hush:online', context: 8192, output: 1024 } } } }\n",
 			"ERROR role reviewer: opencode with blind: endpoints.home.models.blind.as: has :online"},
 		{"a second endpoint that can", "privacy: strict\nendpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } }, own: { url: '" + url + "', paid: false, private: true, models: { blind: { context: 8192, output: 1024 } } } }\n",
-			"ERROR role reviewer: this build of ygg cannot reach the endpoint "},
+			""},
 		{"a library that the config lacks", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\ndefault_graph: flow/site\nlibraries: { flows: { dir: /none } }\n",
 			"WARN  graphs: flow/site: not looked at: the config has no library flow, only flows"},
 		{"with no libraries at all", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\nreplace: { flow/site: { reviewer: { agent: opencode, model: blind } } }\n",
@@ -292,7 +291,7 @@ func TestDoctorChecksThePlaceOfARole(t *testing.T) {
 			dir, config := project(t, "script.yaml", paid)
 			put(t, config, c.config+strings.Replace(read(t, config), "roles:\n", "roles:\n  reviewer: { agent: opencode, model: blind }\n", 1))
 			out := doctorWith(t, nil, "--project", dir, "--config", config)
-			if !strings.Contains(out, c.want) {
+			if !strings.Contains(out, c.want) || c.want == "" && strings.Contains(out, "role reviewer") {
 				t.Errorf("no %q in\n%s", c.want, out)
 			}
 			if strings.Contains(out, "acme-merger") {

@@ -23,8 +23,6 @@ type Table struct {
 	// Notes are what replace of the config changed, which words of roles are not used, and which library is read with
 	// changes that are not committed.
 	Notes []string `json:"notes,omitempty"`
-	// Refused is why this ygg would not start the run all the same, "" when nothing here says so.
-	Refused string `json:"refused,omitempty"`
 
 	unbilled, private []string // the endpoints of the steps that the operator's config calls so, sorted
 }
@@ -153,8 +151,7 @@ func (t *Table) Lines() []string {
 // Table is the table of the run's steps.
 func (s *Setup) Table() *Table { return newTable(s.Config, s.graphName(), s.Steps) }
 
-// Look says who would do each step of a new run and where, and refuses what CheckGraph refuses but for checkReached, which
-// the table tells. It starts nothing and writes nothing, and no credential is asked for. u is as for CheckGraph.
+// Look says who would do each step of a new run and where, and refuses what CheckGraph refuses. It starts nothing and writes nothing, and no credential is asked for. u is as for CheckGraph.
 func Look(o Options, u *schema.Umbrella) (*Table, error) {
 	c, err := readGraph(o, u)
 	if err != nil {
@@ -162,9 +159,6 @@ func Look(o Options, u *schema.Umbrella) (*Table, error) {
 	}
 	t := newTable(c.cfg, c.name, c.steps)
 	t.Notes = slices.Concat(c.notes, choiceNotes(c.cfg, o.Config, c.name, c.steps))
-	if err := checkReached(o.Hooks.Gateways, c.steps); err != nil {
-		t.Refused = err.Error()
-	}
 	return t, nil
 }
 
@@ -192,11 +186,7 @@ func LookAt(f *schema.Factory, cfgPath, graph string, g *schema.Graph) (*Table, 
 	if err != nil {
 		return nil, err
 	}
-	t := newTable(f, graph, steps)
-	if err := checkReached(nil, steps); err != nil {
-		t.Refused = err.Error()
-	}
-	return t, nil
+	return newTable(f, graph, steps), nil
 }
 
 // ProjectFile is the project file of the project in dir, for Look at a run that works in the project itself.

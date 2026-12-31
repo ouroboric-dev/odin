@@ -44,16 +44,6 @@ func TestDryRunStartsNothing(t *testing.T) {
 		}
 	}
 
-	// Exit code 0 is no yes where this ygg cannot reach the endpoint yet: ygg has no stand-in for the gateway here.
-	args := []string{"run", "--project", dir, "--config", config, "--graph", graph, "--serve", "home", "--dry-run"}
-	const why = "this build of ygg cannot reach the endpoint home for opencode yet"
-	if code, out, errOut := ygg(t, args...); code != ExitDone || !strings.Contains(out, "ygg run would refuse this today: the step build: "+why) {
-		t.Errorf("an endpoint that is not reached: exit %d:\n%s%s", code, out, errOut)
-	}
-	if code, out, errOut := ygg(t, append(args, "--json")...); code != ExitDone || !strings.Contains(out, `"refused": "the step build: `+why) {
-		t.Errorf("the same as data: exit %d:\n%s%s", code, out, errOut)
-	}
-
 	// What refuses a run refuses its dry run.
 	if code, _, errOut, _ := yggServed(t, "--project", dir, "--config", config, "--graph", graph, "--dry-run"); code != ExitRefused || !strings.Contains(errOut, "home and rack serve it") {
 		t.Errorf("a step with no place: exit %d:\n%s", code, errOut)

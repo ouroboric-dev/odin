@@ -63,9 +63,6 @@ func gatewayModels(st Step) ([]string, error) {
 // it kept.
 func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	s.needsGateway = len(s.Endpoints()) > 0
-	if err := checkReached(s.gateways, s.Steps); err != nil {
-		return err
-	}
 	needed, spare := s.toOpen()
 	for _, name := range slices.Concat(needed, spare) {
 		if s.Config.Endpoints[name].OnThisMachine() {

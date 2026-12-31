@@ -40,8 +40,8 @@ func TestThePinOfTheProjectRefusesBeforeTheCopy(t *testing.T) {
 	}
 }
 
-// The table tells what a run would say of its libraries and of its choice, and why this ygg would refuse it.
-func TestTheTableHasTheNotesAndTheRefusal(t *testing.T) {
+// The table tells what a run would say of its libraries and of its choice.
+func TestTheTableHasTheNotes(t *testing.T) {
 	t.Parallel()
 	flow, parts := replaceLibraries(t)
 	cfg := replaceConfig(t, flow, parts, "replace:\n  flow/toy:\n    planner: { agent: claude-code, model: sonnet }\n")
@@ -55,9 +55,6 @@ func TestTheTableHasTheNotesAndTheRefusal(t *testing.T) {
 		if !strings.Contains(strings.Join(table.Notes, "\n"), want) {
 			t.Errorf("the notes are %q, want %q", table.Notes, want)
 		}
-	}
-	if table.Refused != "" {
-		t.Errorf("refused: %s", table.Refused)
 	}
 }
 
