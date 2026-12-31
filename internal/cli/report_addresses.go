@@ -2,6 +2,7 @@ package cli
 
 import (
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -10,7 +11,7 @@ import (
 )
 
 // lookedUp is what ygg says of a look-up (internal/gateway, address.go): the host, and what the look-up gave.
-var lookedUp = regexp.MustCompile(`\b(looking up |lookup )([A-Za-z0-9][A-Za-z0-9.-]*)((?:: | on [\[0-9])[^"\n]*)`)
+var lookedUp = regexp.MustCompile(`((?:\b|\\[nrt])(?:looking up |lookup ))([A-Za-z0-9][A-Za-z0-9.-]*)((?:: | on [\[0-9])[^"\n]*)`)
 
 // ledTo is the other thing that it says: a host and one address of it.
 var ledTo = regexp.MustCompile(`([A-Za-z0-9][A-Za-z0-9.-]*)( leads to )([0-9A-Fa-f:.]*[0-9A-Fa-f])\b`)
@@ -54,7 +55,11 @@ func cutAddresses(text string, urls []string) string {
 		}
 	}
 	for _, u := range urls {
-		if address := engine.AddressIn(u); address != nil {
+		if short := shortHost(u); short != nil {
+			for _, words := range short {
+				text = words.ReplaceAllString(text, "${1}"+redacted+"${2}")
+			}
+		} else if address := engine.AddressIn(u); address != nil {
 			text = address.ReplaceAllLiteralString(text, redacted)
 		}
 	}
@@ -67,3 +72,29 @@ func cutAddresses(text string, urls []string) string {
 
 // portAfter is a port that is left of an address that was cut.
 var portAfter = regexp.MustCompile(regexp.QuoteMeta(redacted) + `:[0-9]{1,5}\b`)
+
+// shortHost finds the host of the url in a text where it is a host, when its name has no dot: in a url, with the port of the
+// endpoint, and where an error of a look-up or a connection names it. Elsewhere such a name is a word, or that of an endpoint or a
+// step. It is nil for any other host. Each has the words to keep before and after the host in its two groups.
+func shortHost(endpoint string) []*regexp.Regexp {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" || u.Hostname() == "localhost" || strings.ContainsAny(u.Hostname(), ".:") {
+		return nil
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	host := regexp.QuoteMeta(u.Hostname())
+	const starts = `(^|[^.\w-]|\\[nrt])` // not in a longer name, such as endpoints.NAME
+	var found []*regexp.Regexp
+	for _, words := range []string{
+		`()\b[a-z][a-z0-9+.-]*://` + host + `(?:(?::[0-9]+)?` + regexp.QuoteMeta(strings.TrimSuffix(u.Path, "/")) + `\b|(?::[0-9]+)?\b)()`,
+		starts + host + `:` + port + `\b()`,
+		`((?:looking up|lookup|resolve host:|hostname|ENOTFOUND|EAI_AGAIN) \\?["'` + "`" + `]?)` + host + `\b()`,
+		starts + host + `\b(\\?["'` + "`" + `]?(?: port [0-9]|: (?:no such host|Name or service not known|Temporary failure|nodename nor servname)))`,
+	} {
+		found = append(found, regexp.MustCompile(`(?im)`+words))
+	}
+	return found
+}

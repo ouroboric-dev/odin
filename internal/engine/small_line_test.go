@@ -125,6 +125,20 @@ func TestHowASmallRequestEndedIsInItsLine(t *testing.T) {
 	}
 }
 
+// claude does not say what a small request used, so only the gateway's end shows that one was asked there.
+func TestASmallRequestToClaudeWhoseGatewayEndedHasALine(t *testing.T) {
+	t.Parallel()
+	r, f := smallRun(t, "a", "claude sonnet")
+	r.Setup.Steps[0].Choice.Agent = "claude-code"
+	f.small = func(context.Context, string) (*gateway.Small, error) {
+		return &gateway.Small{Lost: 1}, errors.New("made up")
+	}
+	_, _ = Advance(t.Context(), r)
+	if got := smallLines(t, r); len(got) != 1 || got[0].Endpoint != "claude" || got[0].Result != "no_answer" {
+		t.Errorf("the lines are %+v, want one at claude that had no answer", got)
+	}
+}
+
 // A small request that was asked again is one line: what all its tries used, and how the last one that came to something
 // ended.
 func TestTheTriesOfASmallRequestAreOneLine(t *testing.T) {
