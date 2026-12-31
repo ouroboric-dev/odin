@@ -66,6 +66,7 @@ type Options struct {
 	ID             string       // a new run: its id, which names the folder of a copy that is there already; "" makes one
 	Hooks          Hooks        // tests only
 
+	serveArg  string            // a resume: the argument of --serve, which replaces the places of the steps that are left; "" keeps all
 	Serve     *schema.Serve     // a new run: --serve, which endpoints serve its steps (ReadServe); nil takes the config's serve
 	Set       []string          // a library graph: --set <name>=<value>, as given
 	Libraries map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
@@ -141,6 +142,7 @@ type Setup struct {
 	procSHA256   string                                           // a new library run: the hash of its process.json
 	fingerprint  string                                           // a new library run: the fingerprint of its process
 	pinLibs      map[string]string                                // a new library run: the libraries Start pins, at their commits
+	stepsChanged []string                                         // a resume: which steps go on with another agent, model or place, a line each
 	notes        []string                                         // a new run: what Start says on one line each
 	credentials  *credentials.Holder                              // what the agents read their credentials from
 	ownsHolder   bool                                             // Prepare made the holder, so the run closes it
@@ -239,14 +241,32 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	if s.Steps, err = choose(s.Config, s.ConfigPath, s.graphName(), s.Graph); err != nil {
 		return nil, err
 	}
+	var was *goingOn
+	if o.Resume != nil {
+		was = goesOnFrom(o.Resume, s.Graph, o.CommandProject)
+		if s.ConfigPath != o.Resume.ConfigPath || s.ConfigSHA256 != o.Resume.ConfigSHA256 {
+			was.config = []string{"--config", s.ConfigPath}
+		}
+	}
+	if o.serveArg != "" {
+		if o.Serve, err = ReadServe(o.serveArg, s.Config); err != nil {
+			return nil, refusalBeforeSessions{err}
+		}
+	}
 	// A run that is opened to run no session needs no place, such as a done one whose endpoint has gone since.
-	if err := placeSteps(s.Config, s.ConfigPath, s.graphName(), o.Serve, s.Steps); err != nil && !o.noSessions {
+	if err := placeSteps(s.Config, s.ConfigPath, s.graphName(), o.Serve, was, s.Steps); err != nil && !o.noSessions {
 		return nil, refusalBeforeSessions{err}
 	}
 	for _, st := range s.Steps {
 		s.Agents[st.Name] = st.adapter
 	}
 	s.serve = serveRecord(s.Config, s.ConfigPath, o.Serve)
+	if was != nil {
+		if o.Serve == nil && was.steps != nil {
+			s.serve = was.serve
+		}
+		s.stepsChanged = was.changes(s.ConfigPath, o.Serve != nil, s.Steps, s.stepRecords())
+	}
 	if err := s.findProject(ctx, o.Project); err != nil {
 		return nil, err
 	}
@@ -409,10 +429,14 @@ func (s *Setup) Endpoints() []string {
 	return slices.Sorted(maps.Keys(used))
 }
 
-// EndpointsWith are the endpoints that would serve the steps of the run with the config f, sorted.
-func (s *Setup) EndpointsWith(f *schema.Factory, cfgPath string) ([]string, error) {
-	steps, err := planSteps(f, cfgPath, s.graphName(), nil, s.Graph)
+// EndpointsWith are the endpoints that serve the steps of the run when it goes on from st with the config f, sorted: those
+// that it recorded.
+func (s *Setup) EndpointsWith(f *schema.Factory, cfgPath string, st *State) ([]string, error) {
+	steps, err := choose(f, cfgPath, s.graphName(), s.Graph)
 	if err != nil {
+		return nil, err
+	}
+	if err := placeSteps(f, cfgPath, s.graphName(), nil, goesOnFrom(st, s.Graph, st.CommandProject), steps); err != nil {
 		return nil, err
 	}
 	return (&Setup{Steps: steps}).Endpoints(), nil
@@ -429,8 +453,8 @@ func TrackerOf(f *schema.Factory, key string) []schema.FactoryTracker {
 
 // ReadyCredentials asks for the credentials of run id as Open would, or as OpenForRetry when goesOn, and writes
 // nothing: for a command that takes a run over from the process that waits for it, which it ends only once it has them.
-// Every refusal is returned. The setup is nil for a run that Open refuses as it stands.
-func ReadyCredentials(ctx context.Context, project, id string, goesOn bool, opts ...OpenOption) (*Setup, error) {
+// Every refusal is returned. The setup is nil for a run that Open refuses as it stands. h replaces parts, for tests.
+func ReadyCredentials(ctx context.Context, project, id string, goesOn bool, h Hooks, opts ...OpenOption) (*Setup, error) {
 	var opened openOptions
 	for _, opt := range opts {
 		opt(&opened)
@@ -446,7 +470,7 @@ func ReadyCredentials(ctx context.Context, project, id string, goesOn bool, opts
 	if s.Outputs == nil || s.Status == StatusDone && !goesOn {
 		return nil, nil // Open refuses it, and it asks for nothing
 	}
-	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, Hooks{}, opened, false)
+	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, h, opened, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1835,6 +1859,7 @@ type OpenOption func(*openOptions)
 type openOptions struct {
 	credentials *credentials.Holder
 	config      string
+	serve       string
 	project     string
 	operator    Operator
 }
@@ -1856,6 +1881,9 @@ func WithOperator(from Operator) OpenOption { return func(o *openOptions) { o.op
 
 // WithConfig has the run go on with the config at path, which it records in place of its own; "" is its own.
 func WithConfig(path string) OpenOption { return func(o *openOptions) { o.config = path } }
+
+// WithServe gives the steps that are left their places again, by the argument of --serve (ReadServe); "" keeps them.
+func WithServe(arg string) OpenOption { return func(o *openOptions) { o.serve = arg } }
 
 // WithCredentials takes the run's credentials from h, which is the caller's to close. Without it the run has a
 // holder of its own, which reads no environment (Options.Credentials).
@@ -1919,7 +1947,8 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 // CheckCredentials makes the checks of the places, the gateway and the credentials of Open, or of OpenForRetry when goesOn, and
 // writes nothing: for a command that does something for the run before it opens it. It returns their refusal alone; whatever
 // else refuses the run, Open says.
-func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts ...OpenOption) error {
+// h replaces parts, for tests.
+func CheckCredentials(ctx context.Context, project, id string, goesOn bool, h Hooks, opts ...OpenOption) error {
 	var opened openOptions
 	for _, opt := range opts {
 		opt(&opened)
@@ -1932,7 +1961,7 @@ func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts
 	if err != nil || s.Outputs == nil || s.Status == StatusDone && !goesOn {
 		return nil //nolint:nilerr // Open refuses a run that cannot be read, and a done one asks for nothing
 	}
-	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, Hooks{}, opened, false)
+	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, h, opened, false)
 	var refusal refusalBeforeSessions
 	switch {
 	case errors.As(err, &refusal):
@@ -1963,7 +1992,7 @@ func prepareResumed(ctx context.Context, project, dir string, s *State, mode gun
 	}
 	return Prepare(ctx, Options{Project: project, Operator: opened.operator.Project, Config: cmp.Or(opened.config, s.ConfigPath), Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
 		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process, graphRef: record.Graph, localLibs: record.Local, kept: dir,
-		Credentials: opened.credentials, noSessions: noSessions})
+		Credentials: opened.credentials, noSessions: noSessions, CommandProject: opened.project, serveArg: opened.serve})
 }
 
 // open loads and checks the run in dir. goesOn opens a run that is done as one that goes on (OpenForRetry).
@@ -2083,8 +2112,17 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 			s.EarlierConfigs = append(s.EarlierConfigs, u) // a report hides the values of each
 		}
 		s.ConfigSHA256, s.ConfigPath = setup.ConfigSHA256, setup.ConfigPath
-		s.Roles, s.Steps, s.Serve = rolesOf(setup.Steps), setup.stepRecords(), setup.serve
 		r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventConfigChanged, ConfigHash: setup.ConfigSHA256})
+	}
+	if ready && !ended { // else its steps may have no place, and none runs
+		s.Roles, s.Steps, s.Serve = rolesOf(setup.Steps), setup.stepRecords(), setup.serve
+		r.Moved = append(r.Moved, setup.stepsChanged...)
+		if note := strings.Join(setup.stepsChanged, " "); note != "" {
+			if len(r.changes) == 0 { // --serve alone changed them
+				r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventConfigChanged, ConfigHash: setup.ConfigSHA256})
+			}
+			r.changes[0].Note = note
+		}
 	}
 	if mode != s.Mode {
 		r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventModeChanged, Mode: mode, Looser: mode.Looser(s.Mode)})

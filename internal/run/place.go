@@ -114,8 +114,12 @@ func checkReached(engines gateway.Engines, steps []Step) error {
 // An endpoint that the choice does not name is never used. Without any choice, a model that one endpoint serves goes there. The endpoint is settled before anything else is looked
 // at: one that then cannot give what the step asks for refuses the run, since the next one may be in the cloud. The
 // steps without a place are all in one message.
-func place(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, steps []Step) error {
-	if serve == nil {
+// was is what a run that goes on has of its places, nil for a new one (goingOn).
+func place(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, was *goingOn, steps []Step) error {
+	pick := func(st Step) (at, why string) { return settle(f, cfgPath, graph, serve, st) }
+	if was != nil && was.steps != nil {
+		pick = func(st Step) (at, why string) { return was.settle(f, cfgPath, graph, serve, st) }
+	} else if serve == nil {
 		serve = f.Serve
 	}
 	if serve != nil {
@@ -129,7 +133,7 @@ func place(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, steps 
 		if spec, _ := adapters.All.Find(st.Choice.Agent); !spec.NeedsPlace() {
 			continue
 		}
-		at, why := settle(f, cfgPath, graph, serve, *st)
+		at, why := pick(*st)
 		if why != "" {
 			none = append(none, fmt.Sprintf("\n  %s: %s. %s", st.Name, choiceText(schema.Choice{Agent: st.Choice.Agent, Model: st.Choice.Model}), why))
 			continue
@@ -269,12 +273,12 @@ func planSteps(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, g 
 	if err != nil {
 		return nil, err
 	}
-	return steps, placeSteps(f, cfgPath, graph, serve, steps)
+	return steps, placeSteps(f, cfgPath, graph, serve, nil, steps)
 }
 
 // placeSteps is place, and makes the adapter of each step for its place.
-func placeSteps(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, steps []Step) error {
-	if err := place(f, cfgPath, graph, serve, steps); err != nil {
+func placeSteps(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, was *goingOn, steps []Step) error {
+	if err := place(f, cfgPath, graph, serve, was, steps); err != nil {
 		return err
 	}
 	for i := range steps {

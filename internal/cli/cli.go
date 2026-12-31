@@ -50,7 +50,7 @@ const usage = `usage:
   ygg layers     check [--children] [--parent <owner>/<repository>]
   ygg layers     show
   ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait] [--dry-run [--json]]
-  ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
+  ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--mode <mode>] [--wait | --no-wait]
   ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
   ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
   ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
@@ -573,7 +573,7 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	if err != nil {
 		return nil, c.refuse(err)
 	}
-	r, err := run.OpenWith(c.ctx, f.project, id, mode, c.hooks, run.WithOperator(operatorOf(f.place)), run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
+	r, err := run.OpenWith(c.ctx, f.project, id, mode, c.hooks, run.WithOperator(operatorOf(f.place)), run.WithCredentials(holder), run.WithConfig(f.config), run.WithServe(f.serve), run.WithCommandProject(f.named()))
 	if err != nil {
 		return nil, c.refuse(err)
 	}
@@ -594,10 +594,14 @@ func (c *command) sayOfGateway(line string) { shell.Tell(c.err, "%s\n", line) }
 func (c *command) resume(args []string) int {
 	f, pos, ok := c.parse("run resume", args, 1, func(fs *flag.FlagSet, f *flags) {
 		continuedConfigFlag(fs, f)
+		fs.StringVar(&f.serve, "serve", "", "which endpoints of the config serve the steps that are left, as for ygg run start: `names` with commas between, or a run file (default the places that the run recorded)")
 		waitFlags(fs, f)
 	})
 	if !ok {
 		return ExitRefused
+	}
+	if f.set["serve"] && f.serve == "" {
+		return c.refuse(errors.New("--serve needs the names of endpoints, or a run file"))
 	}
 	if err := c.findRun(f, pos[0]); err != nil {
 		return c.refuse(err)

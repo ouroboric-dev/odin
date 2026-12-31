@@ -78,7 +78,7 @@ func TestWhereAStepIsServed(t *testing.T) {
 		"a scripted step has no place, needs none": {f, &schema.Serve{Default: []string{"home"}}, step("build", "scripted", "none", ""), "", agent.Place{}},
 	} {
 		steps := []Step{c.step}
-		if err := place(c.f, "factory.yaml", "flow/site", c.serve, steps); err != nil {
+		if err := place(c.f, "factory.yaml", "flow/site", c.serve, nil, steps); err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
@@ -90,7 +90,7 @@ func TestWhereAStepIsServed(t *testing.T) {
 	// The endpoint's time of silence goes before the role's.
 	steps := []Step{glimmer, step("look", "opencode", "glimmer", "")}
 	f.Roles = map[string]schema.Role{"build": {Inactivity: "2m"}, "look": {Inactivity: "2m"}}
-	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"home"}, Steps: map[string]string{"look": "rack"}}, steps); err != nil {
+	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"home"}, Steps: map[string]string{"look": "rack"}}, nil, steps); err != nil {
 		t.Fatal(err)
 	}
 	if a, b := steps[0].settings(f).Inactivity, steps[1].settings(f).Inactivity; a != "20m" || b != "2m" {
@@ -118,7 +118,7 @@ func TestWhereAStepIsServed(t *testing.T) {
 		"a name that searches the web":     {nil, []Step{step("build", "pi", "online", "")}, []string{"endpoints.openrouter.models.online.as", ":online"}, ""},
 		"settings that are kept elsewhere": {nil, []Step{step("build", "pi", "preset", "")}, []string{"endpoints.home.models.preset.as", "@preset/"}, ""},
 	} {
-		err := place(f, "factory.yaml", "flow/site", c.serve, append([]Step(nil), c.steps...))
+		err := place(f, "factory.yaml", "flow/site", c.serve, nil, append([]Step(nil), c.steps...))
 		for _, w := range c.want {
 			if err == nil || !strings.Contains(err.Error(), w) {
 				t.Errorf("%s: place() = %v\nwant %q in it", name, err, w)
@@ -131,10 +131,10 @@ func TestWhereAStepIsServed(t *testing.T) {
 
 	// A strict run needs the operator's word for a server of their own that a step uses, and for no other.
 	f.Privacy = "strict"
-	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"home"}}, []Step{glimmer}); err == nil || !strings.Contains(err.Error(), "endpoints.home: privacy is strict") {
+	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"home"}}, nil, []Step{glimmer}); err == nil || !strings.Contains(err.Error(), "endpoints.home: privacy is strict") {
 		t.Errorf("a strict run at home: %v", err)
 	}
-	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"openrouter", "home"}}, []Step{glimmer}); err != nil {
+	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"openrouter", "home"}}, nil, []Step{glimmer}); err != nil {
 		t.Errorf("a strict run at openrouter: %v", err)
 	}
 }
@@ -168,7 +168,7 @@ func TestNoSecondEndpointIsTried(t *testing.T) {
 	t.Parallel()
 	f := placeConfig(t, "")
 	steps := []Step{step("build", "opencode", "glimmer", "high")}
-	err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"home", "openrouter"}}, steps)
+	err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"home", "openrouter"}}, nil, steps)
 	if err == nil {
 		t.Fatalf("the step went to %s", steps[0].Endpoint)
 	}
@@ -178,15 +178,15 @@ func TestNoSecondEndpointIsTried(t *testing.T) {
 		}
 	}
 	// openrouter would have taken the effort.
-	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"openrouter"}}, steps); err != nil {
+	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"openrouter"}}, nil, steps); err != nil {
 		t.Errorf("at openrouter: %v", err)
 	}
 	// Claude Code goes to no server of the operator's own, though one lists a model by the name it asks for.
-	if at := []Step{step("build", "claude-code", "sonnet", "")}; place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"home"}}, at) == nil {
+	if at := []Step{step("build", "claude-code", "sonnet", "")}; place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"home"}}, nil, at) == nil {
 		t.Errorf("claude-code went to %s", at[0].Endpoint)
 	}
 	// Nor is another one tried when the named one does not serve the model at all.
-	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"rack"}}, []Step{step("read", "opencode", "qwen", "")}); err == nil {
+	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"rack"}}, nil, []Step{step("read", "opencode", "qwen", "")}); err == nil {
 		t.Error("a step went to an endpoint that its choice does not name")
 	}
 }
@@ -207,7 +207,7 @@ func TestAnEndpointThatTheChoiceDoesNotNameIsNeverUsed(t *testing.T) {
 		"names":                              {"", &schema.Serve{Default: []string{"rack", "openrouter"}}, []string{"the choice of this run, rack and openrouter, does not name it", "add home to default"}},
 	} {
 		steps := []Step{build, read}
-		err := place(placeConfig(t, c.config), "factory.yaml", "flow/site", c.serve, steps)
+		err := place(placeConfig(t, c.config), "factory.yaml", "flow/site", c.serve, nil, steps)
 		if err == nil {
 			t.Errorf("%s: the step read went to %q", name, steps[1].Endpoint)
 			continue
@@ -234,7 +234,7 @@ func TestARefusalNamesWhatChose(t *testing.T) {
 	} {
 		for _, c := range []schema.Choice{{Agent: "claude-code", Model: "gpt"}, {Agent: "opencode", Model: "missing"}} {
 			st.Name, st.Role, st.Choice = "build", "build", c
-			for name, err := range map[string]error{"place": place(f, "factory.yaml", "flow/site", nil, []Step{st}), "the graph editor": checkServed(f, "factory.yaml", "flow/site", []Step{st})} {
+			for name, err := range map[string]error{"place": place(f, "factory.yaml", "flow/site", nil, nil, []Step{st}), "the graph editor": checkServed(f, "factory.yaml", "flow/site", []Step{st})} {
 				if err == nil || !strings.Contains(err.Error(), want) {
 					t.Errorf("%s says of %s: %v\nwant %q in it", name, c.Model, err, want)
 				}

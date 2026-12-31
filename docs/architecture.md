@@ -887,6 +887,18 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   and model. A run of an older `ygg` has no `steps`, and still reads and goes on.
   `ygg view metrics`, the experiment record and the view of a run have the choice of each step from there. The effort of a
   role is that of its steps; only for a run with no `steps` is it read from the config.
+- Keeps the places of a run that goes on (`internal/run/resume_place.go`): a resume, an answer or a retry reads the agent and
+  the model of each step again, with `replace`, and serves each step at the endpoint that `run.json` recorded. The config's
+  `serve` of today changes nothing. A step whose agent asked no model before goes by the recorded `serve`.
+  - An endpoint that the config lacks, or that does not serve the step's model any more, refuses the command. It names the
+    step, the place, and the `ygg run resume --serve` that gives a place.
+  - `ygg run resume --serve` gives new places to the steps of the nodes from the run's position on, by the checks of a new
+    run, and takes the place of the recorded `serve`. A step that is done keeps its place while that serves it, since a
+    rejection can send the work back to it.
+  - Each step that goes on with another agent, model or place is said in a line, which the ledger keeps in the note of
+    `config_changed`; the event stands there for `--serve` alone too. The lines come once: `run.json` then has the new ones.
+  - A run of an older `ygg` recorded no places: it takes them from the config, says so and records them.
+  - A run that is opened to run no session keeps its record as it is.
 - Says where each step is served, in one function (`place`, `internal/run/place.go`), before a copy of the project, the
   run's folder, a container or a credential's command. `ygg run --serve` takes names of endpoints with commas between, or
   a run file: an argument that holds a `/` or ends in `.yaml` or `.yml` (`ReadServe`). A path is the caller's, also in the
@@ -1642,6 +1654,9 @@ process comes to stay.
   terminal, so they start none. Once a process waits, it waits at each later stop, until its time, `ygg run stop` or an
   answer with `--no-wait`, also when that answer comes from a command with no terminal. A refused answer ends nothing. A
   command that takes the place of a waiting process leaves a new one, unless it has `--no-wait`.
+- **Which credentials it has.** Those of the places that the run recorded (`Setup.EndpointsWith`). It runs no command for an
+  answer. An answer whose config needs another credential, or leaves a step without its place, goes back to its sender,
+  which runs it or refuses it (`Holder.CanGive`).
 - **What shows it.** Once its wait began, and again at each new stop, the output says until when `ygg` waits and the command
   that ends the wait. `ygg view status` and the run page say so too. The run stays `stopped`.
 - **The decisions file** of `--decisions` is read once, by the command that was given it. The process that acts on the
