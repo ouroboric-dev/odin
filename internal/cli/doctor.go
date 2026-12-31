@@ -180,15 +180,20 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 		factory = checkConfig(path, read, report)
 	}
 	var choices []schema.Choice // of an agent and a model, that a run could use
+	var pins *schema.Umbrella   // the project file
 	if factory != nil {
 		checkPlaces(path, factory, report)
-		graphs := c.libraryGraphs(factory, project, report)
+		if rootOnly {
+			project = f.root // no project was asked about
+		}
+		pins, _ = run.ProjectFile(c.ctx, project) // checkTree reports one that cannot be read
+		graphs := c.libraryGraphs(path, factory, pins, project, report)
 		for _, g := range graphs {
 			checkGraphChoices(path, factory, g.name, g.graph, report)
 		}
 		choices = choicesOf(factory, graphs)
 		c.checkCredentials(factory, choices, report)
-		c.checkEndpoints(factory, report)
+		c.checkEndpoints(path, factory, report)
 	}
 	root := f.root
 	if root == "" {
@@ -211,7 +216,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 	settled := false                  // no containers of a bump hold a product: git in a product is safe only when this is true
 	if factory != nil {
 		checkRealms(factory, report)
-		checkGraphs(path, factory, report)
+		checkGraphs(path, factory, pins, project, report)
 		checkBudget(factory, report)
 		checkGrader(factory, report)
 		settled = c.checkSandbox(project, all, f.config, factory, choices, report)
@@ -392,7 +397,7 @@ func checkRealms(f *schema.Factory, report func(level, what, msg string)) {
 // takes a path, and a project can't pin a graph. When graphs.dir is realms.dir (ruling R16), a pack with no
 // graph is a realm, not a broken graph pack: it is left out, and the store is an error only when it holds
 // no graph pack at all.
-func checkGraphs(configPath string, f *schema.Factory, report func(level, what, msg string)) {
+func checkGraphs(configPath string, f *schema.Factory, pins *schema.Umbrella, project string, report func(level, what, msg string)) {
 	if f.Graphs == nil {
 		report("WARN", "graphs", "no graphs section: --graph takes a path, and a project can't pin a graph")
 		return
@@ -421,7 +426,7 @@ func checkGraphs(configPath string, f *schema.Factory, report func(level, what, 
 			report("ERROR", "graphs", e.Name()+": the pack holds no graph, so --graph "+e.Name()+" would be refused")
 		default:
 			found = append(found, r.Name+" "+r.Version)
-			checkGraph(configPath, f, r, report)
+			checkGraph(configPath, f, pins, project, r, report)
 		}
 	}
 	if len(found) == 0 {
@@ -748,16 +753,22 @@ func (c *command) checkTree(root string, report func(level, what, msg string)) {
 	report("OK", "tree", fmt.Sprintf("%s: %d nodes, %d checked out", root, nodes, present))
 }
 
-// checkGraph reports what checkGraphChoices does of the graph pack, and each prompt of the graph pack that names, in backticks, an input its session does not
+// checkGraph reports what checkGraphChoices does of the graph pack, or that a pin of the project refuses it, and each prompt of the graph pack that names, in backticks, an input its session does not
 // declare (ruling R66): the prompts of the pack, and the implementer prompts of the realms of the store, which
 // the pack's loops with no prompt of their own take. A run would refuse the same graph at its start.
-func checkGraph(configPath string, f *schema.Factory, pack *realm.Realm, report func(level, what, msg string)) {
+func checkGraph(configPath string, f *schema.Factory, pins *schema.Umbrella, project string, pack *realm.Realm, report func(level, what, msg string)) {
 	g, err := schema.LoadGraph(filepath.Join(pack.Dir, pack.Pack.Graph))
 	if err != nil {
 		report("ERROR", "graphs", pack.Name+": "+err.Error())
 		return
 	}
-	checkGraphChoices(configPath, f, pack.Name, g, report)
+	if err := run.CheckPackPin(pins, project, pack); err == nil {
+		checkGraphChoices(configPath, f, pack.Name, g, report)
+	} else if pins.Graph != "" && pins.Graph != pack.Name {
+		report("SKIP", "graphs", pack.Name+": a run of it is refused: "+err.Error()) // as for the other packs of any store
+	} else {
+		report("WARN", "graphs", pack.Name+": a run of it is refused: "+err.Error())
+	}
 	if err := g.CheckPrompts(pack.Dir); err != nil {
 		report("ERROR", "graphs", pack.Name+": "+err.Error())
 	}

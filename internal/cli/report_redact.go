@@ -202,10 +202,10 @@ func endsAName(after string) bool {
 	return !nameRune(next)
 }
 
-// foldersOf are the folders of this machine that an error of the run in dir can name: that of the run, the project's and the person's own, and
-// those that the run and its config have of the config itself, the realms, the graphs, the libraries and the private skills. Of each that a
+// foldersOf are the folders of this machine that an error of the run in dir, or doctor of the config, can name: that of the run, the project's and the person's own, and
+// those that the run, its config and that other one have of the config itself, the realms, the graphs, the libraries and the private skills. Of each that a
 // command can put back also the folder it is in: the command names a folder beside it.
-func (c *command) foldersOf(dir string) []string {
+func (c *command) foldersOf(dir, config string) []string {
 	folders := []string{runindex.ProjectOf(dir)}
 	if place, err := placeOf(dir); err == nil {
 		folders = append(folders, place.Dir, place.Project)
@@ -215,26 +215,35 @@ func (c *command) foldersOf(dir string) []string {
 			folders = append(folders, home)
 		}
 	}
-	s, err := run.LoadStateToRead(dir)
-	if err != nil {
-		return folders
+	var named, configs []string
+	if s, err := run.LoadStateToRead(dir); err == nil {
+		named = append(slices.Collect(maps.Values(s.LocalLibraries)), s.GraphDir)
+		for _, r := range s.Realms {
+			named = append(named, r.Dir)
+		}
+		configs = append(configs, s.ConfigPath)
 	}
-	named := append(slices.Collect(maps.Values(s.LocalLibraries)), s.ConfigPath, s.GraphDir)
-	for _, r := range s.Realms {
-		named = append(named, r.Dir)
+	if abs, err := filepath.Abs(config); config != "" && err == nil {
+		configs = append(configs, abs)
 	}
-	if cfg, err := loadOldFactory(s.ConfigPath); err == nil {
+	for _, path := range configs {
+		named = append(named, path)
+		cfg, err := loadOldFactory(path)
+		if err != nil {
+			continue
+		}
 		for _, l := range cfg.Libraries {
 			named = append(named, l.Dir)
 		}
-		if dir := cfg.Skills.PrivateDir; dir != "" {
-			folders = append(folders, dir)
-		}
+		folders = append(folders, cfg.Skills.PrivateDir, cfg.Budget.Journal)
 		if cfg.Realms != nil {
 			folders = append(folders, cfg.Realms.Dir)
 		}
 		if cfg.Graphs != nil {
 			folders = append(folders, cfg.Graphs.Dir)
+		}
+		if cfg.Grader != nil {
+			folders = append(folders, cfg.Grader.TasksDir, cfg.Grader.SuiteDir)
 		}
 	}
 	for _, folder := range named {
@@ -242,7 +251,7 @@ func (c *command) foldersOf(dir string) []string {
 			folders = append(folders, folder, filepath.Dir(folder))
 		}
 	}
-	return folders
+	return slices.DeleteFunc(folders, func(folder string) bool { return folder == "" })
 }
 
 // reportRedact runs ygg run report --redact: evidence of a run, safe to paste. It writes no file.
@@ -324,7 +333,7 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		b.WriteString(strings.Join(lines, "\n"))
 		b.WriteByte('\n')
 	}
-	folders := c.foldersOf(run.Dir(project, id))
+	folders := c.foldersOf(run.Dir(project, id), config)
 	fmt.Fprint(c.out, cutFolders(redact(b.String(), c.env(), hidden), folders))
 	return ExitDone
 }

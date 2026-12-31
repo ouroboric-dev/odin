@@ -16,9 +16,10 @@ import (
 
 // checkEndpoints checks each endpoint of f against its own list of models, which costs nothing and is asked for with no
 // credential, and says what it could not check. No line holds an address: a password may stand in one.
-func (c *command) checkEndpoints(f *schema.Factory, report func(level, what, msg string)) {
+func (c *command) checkEndpoints(configPath string, f *schema.Factory, report func(level, what, msg string)) {
 	for _, name := range slices.Sorted(maps.Keys(f.Endpoints)) {
 		e, what := f.Endpoints[name], "endpoints."+name
+		prints := shell.Line("ygg", "endpoint", "models", name, "--config", configPath) + " prints"
 		answer, err := askList(c.ctx, name, e)
 		if answer.Here {
 			report("WARN", what, "a run refuses its url, which "+leadsHere(name))
@@ -32,6 +33,10 @@ func (c *command) checkEndpoints(f *schema.Factory, report func(level, what, msg
 		}
 		switch {
 		case errors.Is(err, endpoint.ErrNoList):
+			if name != schema.EndpointClaude && e.Credential == nil {
+				report("WARN", what, "its models are not checked: "+err.Error()+". Its entry names no credential, so it would most likely refuse the sessions of a run too")
+				continue
+			}
 			report("SKIP", what, "its models are not checked: "+err.Error())
 			continue
 		case err != nil:
@@ -40,7 +45,7 @@ func (c *command) checkEndpoints(f *schema.Factory, report func(level, what, msg
 		}
 		list := answer.Models
 		if len(e.Models) == 0 {
-			report("OK", what, "it answers, and its entry has no models: "+shell.Line("ygg", "endpoint", "models", name)+" prints them")
+			report("OK", what, "it answers, and its entry has no models: "+prints+" them")
 			continue
 		}
 		has := 0
@@ -48,8 +53,7 @@ func (c *command) checkEndpoints(f *schema.Factory, report func(level, what, msg
 			m, what := e.Models[model], what+".models."+model
 			i := slices.IndexFunc(list, func(l endpoint.Model) bool { return l.Name == m.As })
 			if i < 0 { // the name is not shown: the operator wrote it, and may have pasted something else there
-				report("WARN", what, "the list of the endpoint does not have it, so nothing of it is checked: its as must be the name in the list, which "+
-					shell.Line("ygg", "endpoint", "models", name)+" prints")
+				report("WARN", what, "the list of the endpoint does not have it, so nothing of it is checked: its as must be the name in the list, which "+prints)
 				continue
 			}
 			has++
@@ -111,10 +115,7 @@ type namedGraph struct {
 
 // libraryGraphs are the graphs of libraries that f names, in default_graph, params or replace, as a run of project reads them. A
 // library may hold many more, which say themselves who does their steps: doctor says that it does not look at those.
-func (c *command) libraryGraphs(f *schema.Factory, project string, report func(level, what, msg string)) []namedGraph {
-	if len(f.Libraries) == 0 {
-		return nil
-	}
+func (c *command) libraryGraphs(configPath string, f *schema.Factory, pins *schema.Umbrella, project string, report func(level, what, msg string)) []namedGraph {
 	names := map[string]bool{f.DefaultGraph: true}
 	for name := range f.Params {
 		names[name] = true
@@ -122,26 +123,36 @@ func (c *command) libraryGraphs(f *schema.Factory, project string, report func(l
 	for name := range f.Replace {
 		names[name] = true
 	}
-	u, _ := run.ProjectFile(c.ctx, project) // checkTree reports one that cannot be read
+	has := ""
+	if len(f.Libraries) > 0 {
+		has = ", only " + strings.Join(slices.Sorted(maps.Keys(f.Libraries)), ", ")
+	}
 	var graphs []namedGraph
 	var looked []string
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if !run.LibraryGraph(name, f) {
+			// A pack of the store has no slash in its name, and a run takes the name of an unknown library for a folder.
+			if lib, _, is := strings.Cut(name, "/"); is && f.Libraries[lib] == (schema.LibraryDir{}) {
+				report("WARN", "graphs", name+": not looked at: the config has no library "+lib+has)
+			}
 			continue
 		}
-		g, err := run.GraphOfLibrary(f, u, name)
+		g, err := run.GraphOfLibrary(f, pins, project, name)
 		if err != nil {
 			report("WARN", "graphs", name+": not looked at: "+err.Error())
 			continue
 		}
 		graphs, looked = append(graphs, namedGraph{name, g}), append(looked, name)
 	}
+	if len(f.Libraries) == 0 {
+		return nil
+	}
 	which := "none, since the config names none"
 	if len(looked) > 0 {
 		which = strings.Join(looked, ", ") + ", which the config names"
 	}
 	report("SKIP", "graphs", "of the graphs of libraries, doctor looks at "+which+". To see who does the steps of another: "+
-		shell.Line("ygg", "run", "--dry-run", "--graph", "<library>/<graph>", "--project", project))
+		shell.Line("ygg", "run", "--dry-run", "--graph", "<library>/<graph>", "--project", project, "--config", configPath))
 	return graphs
 }
 

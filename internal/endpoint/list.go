@@ -326,7 +326,7 @@ func Entries(paid bool, models []Model, refused func(name string) error) (entrie
 	for i, m := range models {
 		if why[i] == "" {
 			if err := refused(m.Name); err != nil {
-				why[i] = strings.TrimPrefix(err.Error(), strconv.Quote(m.Name)+" ")
+				why[i] = err.Error()
 			}
 		}
 		if why[i] != "" {
