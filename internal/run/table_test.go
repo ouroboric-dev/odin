@@ -172,7 +172,7 @@ func TestALookRefusesWhatTheGatewaysWould(t *testing.T) {
 		"the realm of a leaf":                   {glimmer, "near", toySandbox(t), leaf("open"), os.Getenv("XDG_RUNTIME_DIR"), realm},
 		"the runtime realm":                     {glimmer, "near", toySandbox(t), &schema.Umbrella{Runtime: "open", RuntimeVersion: "0.1.0"}, os.Getenv("XDG_RUNTIME_DIR"), realm},
 		"the graph's own pack":                  {glimmer, "near", opens, nil, os.Getenv("XDG_RUNTIME_DIR"), "the realm toy-sandbox opens the host of endpoints.far "},
-		"a service of a leaf's realm":           {glimmer, "near", toySandbox(t), leaf("serves"), os.Getenv("XDG_RUNTIME_DIR"), "a service has the name of the host of endpoints.rack,"},
+		"a service of a leaf's realm":           {glimmer, "near", toySandbox(t), leaf("serves"), os.Getenv("XDG_RUNTIME_DIR"), "the realm serves has a service with the name of the host of endpoints.rack,"},
 		"no step needs a gateway":               {scripted, "", opens, leaf("open"), "", ""},
 		"no runtime folder":                     {glimmer, "near", toySandbox(t), nil, "", "endpoints.near: the socket of a model server: XDG_RUNTIME_DIR is not set"},
 		"a runtime folder with too long a path": {glimmer, "near", toySandbox(t), nil, long, "endpoints.near: the socket of a model server: "},

@@ -1874,7 +1874,7 @@ sandbox opens no host of a provider.
   on after the model is changed in `factory.yaml`, since a resume takes a changed config.
   The hosts are those of `claude`, of `openrouter` and of every endpoint of the config, also of one that serves no step, at
   any port, for each realm of the run and the services of each umbrella. A message names the operator's own server as
-  `endpoints.<name>`, never by its address, and says that the endpoint can go from the config too. `ygg doctor` warns of such a realm in `realms.dir`, and of a runtime folder that
+  `endpoints.<name>`, never by its address, and says that the endpoint can go from the config too. `ygg doctor` warns of such a realm, and of one with such a service, in `realms.dir`, and of a runtime folder that
   cannot hold the socket, for each endpoint that could serve a role, and `ygg run --dry-run` refuses both. It is the name that is compared: another name of the same machine is not seen.
 
 - **For each `ygg` that works on the run, and only when a step needs one.** Without such a step nothing is looked up and
