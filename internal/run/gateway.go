@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -154,10 +155,10 @@ func sessionsAtOnce(nodes []schema.Node) int {
 // time: before the first such sandbox, after those that an earlier ygg left were stopped. It is nil for a run with no
 // role that needs one. The hosts and the services are the sandbox's: a realm that was added since the start is
 // held to the same rules. A gateway that could not be opened is not tried again by this ygg.
-func (r *Run) sessionGateway(ctx context.Context, hosts []string, svcs []gungnir.Service) (*gungnir.Gateway, error) {
+func (r *Run) sessionGateway(ctx context.Context, hosts []string, svcs []gungnir.Service) ([]gungnir.Gateway, error) {
 	s := r.Setup
 	if !s.needsGateway {
-		return nil, nil //nolint:nilnil // no role needs one
+		return nil, nil // no role needs one
 	}
 	// A realm is recorded by the run before its sandbox starts, so taking the host out does not let this run go on.
 	if err := errors.Join(orNewRun(noProvider("this sandbox's realm", hosts), true), noGatewayName(svcs)); err != nil {
@@ -168,8 +169,10 @@ func (r *Run) sessionGateway(ctx context.Context, hosts []string, svcs []gungnir
 			return nil, r.gatewayErr
 		}
 		g, err := s.gateways.Open(ctx, s.Sandbox.Engine, s.Sandbox.Config, filepath.Join(r.Dir, "gateway"), gateway.Options{
-			Run: r.State.ID, Sessions: sessionsAtOnce(s.Graph.All()), Needed: true, Token: s.gatewayToken,
-			Say: r.say, Log: filepath.Join(r.Dir, "gateway.jsonl"), Resume: r.State.Command("run resume"),
+			Run: r.State.ID, Sessions: sessionsAtOnce(s.Graph.All()), Needed: true,
+			Name: schema.EndpointClaude, Endpoint: s.Config.Endpoints[schema.EndpointClaude], Strict: s.Config.Privacy == "strict",
+			Token: s.gatewayToken,
+			Say:   r.say, Log: filepath.Join(r.Dir, "gateway.jsonl"), Resume: r.State.Command("run resume"),
 		})
 		if err != nil {
 			err = &GatewayStartError{err}
@@ -180,7 +183,7 @@ func (r *Run) sessionGateway(ctx context.Context, hosts []string, svcs []gungnir
 		}
 		r.gateway, r.Gateway = g, &sessions{g, s}
 	}
-	return r.gateway.Sandbox(), nil
+	return []gungnir.Gateway{*r.gateway.Sandbox()}, nil
 }
 
 // SayOnce shows line on the terminal, the first time that it is asked to.
@@ -231,7 +234,8 @@ func (g *sessions) Begin(ctx context.Context, _, step string) (GatewaySession, e
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
-	try, err := g.Running.Begin(ctx, names)
+	spec, _ := adapters.All.Find(st.Choice.Agent) // a step with an endpoint has an agent that is known
+	try, err := g.Running.Begin(ctx, spec.Program, names)
 	if err != nil {
 		return nil, err
 	}

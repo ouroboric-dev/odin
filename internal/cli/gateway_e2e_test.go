@@ -84,9 +84,13 @@ func rewrite(line []byte, want string) []byte {
 			refuse("expected the line of the " + want)
 		}
 		switch key {
-		case "token":
-			if want != "token" {
-				refuse("a second token")
+		case "endpoint":
+			var e struct{ Kind string }
+			if want != "endpoint" {
+				refuse("a second endpoint")
+			}
+			if json.Unmarshal(m[key], &e) != nil || e.Kind != "claude" {
+				refuse("an endpoint that is not claude")
 			}
 		case "addresses":
 			var a []string
@@ -164,7 +168,7 @@ func main() {
 		return rewrite(line, want)
 	}
 	// Both are read and looked at before the engine is asked for anything.
-	token, addresses := read("token"), read("addresses")
+	endpoint, addresses := read("endpoint"), read("addresses")
 	// Each start of a gateway is a line, for the check that counts them.
 	if f, err := os.OpenFile(filepath.Join(filepath.Dir(cpuset), "starts"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		fmt.Fprintln(f, "gateway")
@@ -185,7 +189,7 @@ func main() {
 		refuse(err.Error())
 	}
 	go func() {
-		_, err := to.Write(append(token, addresses...))
+		_, err := to.Write(append(endpoint, addresses...))
 		for err == nil {
 			line, rerr := in.ReadBytes('\n')
 			if rerr != nil {

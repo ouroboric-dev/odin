@@ -81,7 +81,7 @@ func TestALeafBelowGetsTheGateway(t *testing.T) {
 		t.Fatalf("%d sandboxes", len(box.Ups))
 	}
 	for _, up := range box.Ups {
-		if up.Gateway == nil {
+		if len(up.Gateways) == 0 {
 			t.Errorf("the sandbox %s names no gateway", up.Name)
 		}
 	}
@@ -148,8 +148,8 @@ func TestAResumeStopsWhatALeafBelowLeft(t *testing.T) {
 	if _, err := r.Runner(ctx, web); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := engines.Count(); n != 2 || len(box.Ups) != 2 || box.Ups[1].Gateway == nil {
-		t.Errorf("%d gateways and %d sandboxes; the second names %+v", n, len(box.Ups), box.Ups[len(box.Ups)-1].Gateway)
+	if n, _ := engines.Count(); n != 2 || len(box.Ups) != 2 || len(box.Ups[1].Gateways) == 0 {
+		t.Errorf("%d gateways and %d sandboxes; the second names %+v", n, len(box.Ups), box.Ups[len(box.Ups)-1].Gateways)
 	}
 }
 

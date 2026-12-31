@@ -47,8 +47,8 @@ func TestTheRenderSandboxHasNoNetworkAndMountsOnlyTheRunsRenderFolder(t *testing
 		t.Errorf("stack = %q, want the UI realm's %q", up.Stack, web.Stack)
 	case len(up.Egress) != 0:
 		t.Errorf("egress = %v, want no host at all", up.Egress)
-	case up.Models != nil:
-		t.Errorf("models = %+v, want none", up.Models)
+	case len(up.Gateways) != 0:
+		t.Errorf("gateways = %+v, want none", up.Gateways)
 	case len(up.Services) != 0:
 		t.Errorf("services = %+v, want none", up.Services)
 	case up.GitDir != "":

@@ -224,8 +224,8 @@ func TestAScratchSandboxStartsOnTheFactoryLayerWithTheGatewayAndNoEgress(t *test
 	if scratch.Stack != "" {
 		t.Errorf("the scratch sandbox starts on the stack %q, want none: the factory layer alone", scratch.Stack)
 	}
-	if len(scratch.Egress) != 0 || scratch.Gateway == nil { // a session reaches its model through the run's gateway
-		t.Errorf("the scratch sandbox opens %v and names the gateway %v, want no host and a gateway", scratch.Egress, scratch.Gateway)
+	if len(scratch.Egress) != 0 || len(scratch.Gateways) == 0 { // a session reaches its model through the run's gateway
+		t.Errorf("the scratch sandbox opens %v and names the gateway %v, want no host and a gateway", scratch.Egress, scratch.Gateways)
 	}
 	if len(scratch.Services) != 0 {
 		t.Errorf("the scratch sandbox has services %v", scratch.Services)

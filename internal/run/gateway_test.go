@@ -71,8 +71,8 @@ func TestWhichSandboxesGetAGateway(t *testing.T) {
 		t.Fatalf("%d sandboxes, gateways open before each %v: want five, and one gateway before the first", len(box.Ups), before)
 	}
 	for i, up := range box.Ups {
-		if holds := i < 3; (up.Gateway != nil) != holds {
-			t.Errorf("the sandbox %s names a gateway: %v; want %v", up.Name, up.Gateway != nil, holds)
+		if holds := i < 3; (len(up.Gateways) > 0) != holds {
+			t.Errorf("the sandbox %s names a gateway: %v; want %v", up.Name, len(up.Gateways) > 0, holds)
 		}
 		if slices.Contains(up.Egress, "api.anthropic.com") {
 			t.Errorf("the sandbox %s opens the provider: %v", up.Name, up.Egress)
@@ -80,7 +80,7 @@ func TestWhichSandboxesGetAGateway(t *testing.T) {
 	}
 	got := engines.Opened[0]
 	if got.Run != r.State.ID || !got.Needed || got.Sessions != 1 || got.Log != filepath.Join(r.Dir, "gateway.jsonl") ||
-		got.Say == nil || got.Resume != r.State.Command("run resume") {
+		got.Name != "claude" || got.Strict || got.Say == nil || got.Resume != r.State.Command("run resume") {
 		t.Errorf("opened with %+v", got)
 	}
 	// What the gateway says, such as the line of a restart, reaches the run's Say, set after the run was made.
@@ -98,6 +98,22 @@ func TestWhichSandboxesGetAGateway(t *testing.T) {
 	}
 	if n, closed := engines.Count(); n != 1 || closed != 1 {
 		t.Errorf("%d gateway(s) opened, %d closed", n, closed)
+	}
+}
+
+func TestTheGatewayOfAStrictRunIsStrict(t *testing.T) {
+	t.Parallel()
+	o, _, engines := gatewayRun(t, claudeRole, "privacy: strict\n")
+	r, err := Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	if _, err := r.Runner(ctx, "repos/app"); err != nil {
+		t.Fatal(err)
+	}
+	if !engines.Opened[0].Strict {
+		t.Error("the gateway was not told that the run is strict")
 	}
 }
 
@@ -242,6 +258,9 @@ func TestASessionAsksForTheEndpointsOwnName(t *testing.T) {
 		if got := engines.Sessions[len(engines.Sessions)-1]; !slices.Equal(got, []string{want.model}) {
 			t.Errorf("%s may ask for %q, want %s", role, got, want.model)
 		}
+		if got := engines.Programs[len(engines.Programs)-1]; got != map[string]string{"far": "opencode", "near": "pi", "plan": "claude-code"}[role] {
+			t.Errorf("%s is a session of the program %q", role, got)
+		}
 	}
 	if try, err := g.Begin(ctx, "build", "build"); try != nil || err != nil {
 		t.Errorf("a scripted session began at the gateway: %v, %v", try, err)
@@ -265,7 +284,7 @@ func TestARunWithoutOneIsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, up := range box.Ups {
-		if up.Gateway != nil {
+		if len(up.Gateways) > 0 {
 			t.Errorf("the sandbox %s names a gateway", up.Name)
 		}
 	}

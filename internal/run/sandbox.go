@@ -67,7 +67,7 @@ func (r *Run) Runner(ctx context.Context, repo string) (gungnir.Runner, error) {
 		return nil, err
 	}
 	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: repo, Parent: parent.Dir, Leaf: leaf.Dir,
-		GitDir: leaf.GitDir, Egress: egress, Stack: stack, Services: services, Gateway: gw})
+		GitDir: leaf.GitDir, Egress: egress, Stack: stack, Services: services, Gateways: gw})
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string, wait func
 	parent, leaf := nodes[len(nodes)-2], nodes[len(nodes)-1]
 	spec := gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: parent.Dir, Leaf: leaf.Dir, GitDir: leaf.GitDir,
 		ReadOnly: true}
-	if spec.Gateway, err = r.sessionGateway(ctx, nil, nil); err != nil {
+	if spec.Gateways, err = r.sessionGateway(ctx, nil, nil); err != nil {
 		return nil, err
 	}
 	var env gungnir.Env
@@ -169,7 +169,7 @@ func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, e
 		return nil, err
 	}
 	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: r.Dir, Leaf: dir, Scratch: true,
-		Gateway: gw})
+		Gateways: gw})
 	if err != nil {
 		return nil, err
 	}

@@ -97,7 +97,7 @@ func TestARunThatWaitsBetweenPartsGetsAGateway(t *testing.T) {
 	}
 	held := 0
 	for _, up := range box.Ups {
-		if up.Gateway != nil {
+		if len(up.Gateways) > 0 {
 			held++
 		}
 		if slices.Contains(up.Egress, "api.anthropic.com") {

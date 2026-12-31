@@ -1825,7 +1825,11 @@ the provider.
   `ygg` opens the gateway after it stopped the sandboxes that the run recorded. A token with fewer than 20 characters,
   or with a space or a character that is not printable ASCII, stops the run with a message that names
   the endpoint `claude`.
-- **The addresses.** `ygg` looks up `api.anthropic.com` on the host and takes the IPv4 addresses alone, and again every
+- **The endpoint** of a gateway is one of the config (`gateway.Options`: its name, its `url`, whether the run is strict,
+  the socket for a server on this machine, and what gives its credential, or nothing). A `url` that no gateway serves, a
+  server on this machine without a socket, and `claude` or `openrouter` without a credential are refused before the
+  credential's command runs. `ygg` opens a gateway for `claude` alone today.
+- **The addresses.** `ygg` looks up the name of the endpoint, `api.anthropic.com` for `claude`, on the host and takes the IPv4 addresses alone, and again every
   five minutes. A first look-up that gives none stops the run. A later one keeps those of before.
 - **An address that is refused** (`address.go`; change model-endpoints, R14). At each look-up `ygg` refuses an address
   of this machine (`127.0.0.0/8`, `0.0.0.0/8`, `::1`, `::`, what its interfaces have at that moment, and what the kernel
@@ -1847,7 +1851,10 @@ the provider.
 - **The network** `ygg-gw-<run>` is internal and has no IPv6. `ygg` asks the engine about it before the gateway starts,
   and again once the gateway is ready, before a sandbox joins it: it then holds the gateway alone, among containers in
   every state. Anything else stops the run.
-- **Feeding.** The token goes on the gateway's standard input, then the addresses, then a beat every second. Each try of
+- **Feeding.** The first line on the gateway's standard input is the endpoint: its kind, its credential or `null`,
+  whether the run is strict, and for a server of the operator's own its address, or the path that it has behind the
+  socket. Then come the addresses, which an endpoint with a socket has none of, and a beat every second. Each `begin`
+  names the session's program (`agent.Spec.Program`) and its models, one alone but at `claude`. Each try of
   a session has a name and a placeholder of 128 random bits of its own. It starts after the gateway said `begun` for it,
   and `ygg` sends `end` when it is over. The report `ended` is waited for 10 seconds, and 20 seconds for a session that
   had a 401. A line that `ygg` does not know, or one that it cannot read, ends the gateway.
@@ -1855,10 +1862,18 @@ the provider.
   run at once. No more than that number are live at the gateway: one more waits until one has ended.
 - **Nothing blocks for ever.** A write that the gateway does not take for 10 seconds closes its input, and the gateway's
   end says that it took none. A `begun` is
-  waited for 30 seconds. A session with no model is not begun, since the gateway would end for every session.
+  waited for 30 seconds. A session with no model, with several where one is allowed, or of a program that the endpoint
+  does not serve is not begun, since the gateway would end for every session.
+- **What the reports say more** at an endpoint that is not `claude`: the size of a request, and the tokens and the cost
+  that the endpoint gave. Each is `null` when it is unknown, and never 0 for that. An answer with no size was never sent
+  and cost nothing. A line `signed-reasoning` says that an answer held reasoning which the program would not send back
+  (`Report.Signed`). Nothing judges a session by these yet.
+- **The small request** (`Gateway.Small`; change model-endpoints, R20) is one of the gateway's own, for a program, a model and
+  an effort; `off` goes as `none`. `ygg` asks for one at a time and waits six minutes, since the gateway gives it five. A
+  small request that the gateway sent by itself after a 401 is not the answer to it. Nothing asks for one yet.
 - **The engine's client** runs in a process group of its own, so an interrupt of the terminal does not end a removal.
 - **A gateway that ends** while its `ygg` lives is started again at the same address, so the firewall's rules stay
-  right. Its first lines are the token, the addresses and a `begin` for each live session, and only then a beat, since it
+  right. Its first lines are the endpoint, its addresses and a `begin` for each live session, and only then a beat, since it
   listens at the first beat. `ygg` keeps the token in its memory for this, so the credential's command runs once. A
   session that begins while it is down waits for it. A session that ends then has no report. Each restart is one line in
   the terminal and in the log. A session that ran on the gateway has met its end unless an answer of it follows.

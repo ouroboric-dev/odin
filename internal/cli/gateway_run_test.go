@@ -233,7 +233,7 @@ func TestAResumeOfAnOlderRun(t *testing.T) {
 	if err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
 	}
-	if opened, _ := c.engines.Count(); opened != 1 || downs == 0 || len(c.box.Ups) != 1 || c.box.Ups[0].Gateway == nil {
+	if opened, _ := c.engines.Count(); opened != 1 || downs == 0 || len(c.box.Ups) != 1 || len(c.box.Ups[0].Gateways) == 0 {
 		t.Errorf("%d gateway(s), %d sandbox(es) stopped before the first session, sandboxes %+v", opened, downs, c.box.Ups)
 	}
 }

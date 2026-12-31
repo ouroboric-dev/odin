@@ -59,7 +59,11 @@ func openJournal(path string, now func() time.Time, token string) (*journal, err
 	if err != nil {
 		return nil, fmt.Errorf("the gateway's log: %w", err)
 	}
-	return &journal{f: f, now: now, secrets: []string{token}, lines: map[string]int{}, left: map[string]int{}}, nil
+	j := &journal{f: f, now: now, lines: map[string]int{}, left: map[string]int{}}
+	if token != "" { // an endpoint can need none
+		j.secrets = []string{token}
+	}
+	return j, nil
 }
 
 // secret adds a value that no line may hold.
