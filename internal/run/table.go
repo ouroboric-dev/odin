@@ -152,8 +152,8 @@ func (t *Table) Lines() []string {
 // Table is the table of the run's steps.
 func (s *Setup) Table() *Table { return newTable(s.Config, s.graphName(), s.Steps) }
 
-// Look says who would do each step of a new run and where, and refuses what CheckGraph refuses. It starts nothing and
-// writes nothing, and no credential is asked for. u is as for CheckGraph.
+// Look says who would do each step of a new run and where, and refuses what CheckGraph refuses but for canRun, which
+// the table tells. It starts nothing and writes nothing, and no credential is asked for. u is as for CheckGraph.
 func Look(o Options, u *schema.Umbrella) (*Table, error) {
 	c, err := readGraph(o, u)
 	if err != nil {
@@ -161,9 +161,7 @@ func Look(o Options, u *schema.Umbrella) (*Table, error) {
 	}
 	t := newTable(c.cfg, c.name, c.steps)
 	t.Notes = slices.Concat(c.notes, choiceNotes(c.cfg, o.Config, c.name, c.steps))
-	if err := checkReached(o.Hooks.Gateways, c.steps); err != nil {
-		t.Refused = err.Error()
-	} else if _, err := agentsOf(c.steps); err != nil {
+	if err := canRun(o.Hooks.Gateways, c.steps); err != nil {
 		t.Refused = err.Error()
 	}
 	return t, nil

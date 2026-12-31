@@ -19,6 +19,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/credentials"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/library"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/shell"
@@ -355,7 +356,16 @@ func CheckGraph(o Options, u *schema.Umbrella) error {
 	if err != nil {
 		return err
 	}
-	return checkReached(o.Hooks.Gateways, c.steps)
+	return canRun(o.Hooks.Gateways, c.steps)
+}
+
+// canRun refuses steps that have their places, and that this ygg cannot run all the same yet.
+func canRun(engines gateway.Engines, steps []Step) error {
+	if err := checkReached(engines, steps); err != nil {
+		return err
+	}
+	_, err := agentsOf(steps)
+	return err
 }
 
 // checked is what a new run's config and graph alone tell: the name of the graph as it is run, and its steps with their
@@ -439,7 +449,7 @@ func startProcess(ctx context.Context, o Options, cfg *schema.Factory, cfgData [
 	if err != nil {
 		return nil, "", err
 	}
-	if err := checkReached(o.Hooks.Gateways, steps); err != nil {
+	if err := canRun(o.Hooks.Gateways, steps); err != nil {
 		return nil, "", err
 	}
 	id, err := newDir(ctx, where.Project, o.ID)

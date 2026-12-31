@@ -125,6 +125,13 @@ func TestARefusedPlaceLeavesNothing(t *testing.T) {
 	config, graph := servedConfig(t, mark), sandboxGraph(t)
 	entry := writeFile(t, "run.yaml", "default: [home]\nsteps: { biuld: home }\n")
 	effort := writeFile(t, "factory.yaml", strings.Replace(read(t, config), "model: glimmer }", "model: glimmer, reasoning: high }", 1))
+	text := read(t, config)
+	i := strings.Index(text, "  planner: ")
+	planner := func(role string) string {
+		return writeFile(t, "factory.yaml", text[:i]+"  planner: "+role+text[i+strings.Index(text[i:], "\n"):])
+	}
+	list := strings.Replace(read(t, planner("{ agent: claude-code, model: haiku }")), "endpoints:\n", "endpoints:\n  claude: {}\n", 1)
+	list, script := writeFile(t, "factory.yaml", list), planner("{ agent: scripted, model: none, options: { script: gone.yaml } }")
 	for name, c := range map[string]struct {
 		config string
 		serve  []string
@@ -133,6 +140,8 @@ func TestARefusedPlaceLeavesNothing(t *testing.T) {
 		"several serve it":            {config, nil, "home and rack serve it"},
 		"a step that the graph lacks": {config, []string{"--serve", entry}, `"biuld"`},
 		"an effort it does not take":  {effort, []string{"--serve", "home,rack"}, `"high"`},
+		"a model that claude lacks":   {list, nil, "haiku"},
+		"what an adapter refuses":     {script, []string{"--serve", "home"}, "gone.yaml"},
 	} {
 		for _, place := range [][]string{nil, {"--disposable-clone"}} {
 			args := append(append([]string{"--project", dir, "--config", c.config, "--graph", graph}, c.serve...), place...)
