@@ -1864,6 +1864,22 @@ the provider.
 - **The end.** The container and the network are removed when the run ends, is interrupted or panics. A container that
   could not be removed earlier is tried again then, and one that is still there is named. At the end, each wait for the
   engine or for its client ends after 30 seconds, so one that does not answer holds `ygg` up and never for ever.
+- **The socket for a server on this machine** (change model-endpoints, R22; `internal/relay`, which no run uses yet). A
+  container cannot reach a model server that listens on `127.0.0.1` of the host. So `ygg` listens on a Unix socket, and
+  passes the bytes of each connection to the one address of the endpoint: an IP address and a port of this machine,
+  given at the start, never a name. It looks at no byte.
+  - The folder is `ygg-relay-<run>-<8 random hex digits>` below `XDG_RUNTIME_DIR`, one for each endpoint, with mode
+    0700. `socket` in it has mode 0666, since the container's user is not `ygg`'s, and gets its name once it has its
+    mode. The socket is what is mounted, never the folder. A runtime folder that is not set, is a link, is another
+    user's or can be written in by others is refused, and so is a path above 107 bytes, before anything is made.
+  - When one side ends, both are closed, also when it only sends no more. What the server sent before arrives first. A
+    server that is not there closes the connection, and the socket stays. A silence has no limit here.
+  - At most 128 connections are open at once, so that a container cannot use up the open files of `ygg`. More wait.
+  - At its end `ygg` closes every connection and removes the folder. A `ygg` that goes on with a run, with the run's lock
+    held, removes the folders that a dead one left of it. `ygg` also locks each folder, and the kernel ends that lock
+    with the process, so the folder of a living `ygg`, such as one in a copy of the project, stays and is named. Only the
+    socket and the empty folder are removed, and no link is followed.
+  - No message holds the address or the path of the socket.
 - **Known limits.** A gateway that hangs without ending is not started again. `Begin` gives up on it after 30 seconds,
   and a role with no silence limit and no time cap could stand still in a session of it.
 - **The log** `gateway.jsonl`, in the run's folder, holds one JSON object a line: a session's counts by path, model and

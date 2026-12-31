@@ -1,0 +1,295 @@
+// Package relay lets a gateway's container reach a model server that listens on this machine alone (change
+// model-endpoints, R22). The container cannot dial 127.0.0.1 of the host, so ygg listens on a Unix socket, which is
+// mounted into the container, and passes the bytes of each connection to the one address of the endpoint.
+//
+// What is in the container is not trusted. It chooses nothing here: the address is given before the socket is there,
+// and no byte of a connection is looked at. No message holds the address or the path of the socket.
+package relay
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	folderStart = "ygg-relay-"
+	socketName  = "socket"
+	newName     = "new"            // the socket until it has its mode
+	longest     = 107              // the bytes of a socket's path that the kernel takes
+	connections = 128              // at once for one endpoint, two open files each: a container cannot use up those of ygg
+	dialWait    = 10 * time.Second // for the server to take a connection
+	acceptPause = 100 * time.Millisecond
+)
+
+// runID is the form of a run's id, as in the package run. An empty id would match the folders of every run.
+var runID = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$`)
+
+// Relay is the socket of one endpoint of a run.
+type Relay struct {
+	path    string
+	address string
+	ln      net.Listener
+	turns   chan struct{} // holds one for each connection
+	ctx     context.Context
+	stop    context.CancelFunc
+	served  chan struct{} // closed when no connection is left
+	end     func() error
+}
+
+// Start listens on a new socket for run, in a folder of its own below runtime, the user's runtime folder
+// (XDG_RUNTIME_DIR), and passes every connection to address. The address is one of this machine that was looked up and
+// checked before: never a name, which could lead to another address the next time.
+func Start(runtime, run string, address netip.AddrPort) (*Relay, error) {
+	ip := address.Addr()
+	if !ip.IsLoopback() || ip.Is4In6() || ip.Zone() != "" || address.Port() == 0 {
+		return nil, errors.New("the socket of a model server: its address is not one of this machine with a port")
+	}
+	if !runID.MatchString(run) {
+		return nil, fmt.Errorf("the socket of a model server: %q is no run id", run)
+	}
+	if err := checkRuntime(runtime); err != nil {
+		return nil, fmt.Errorf("the socket of a model server: %w", err)
+	}
+	// The name cannot be guessed, so nothing that is there already can be in its place.
+	end := make([]byte, 4)
+	_, _ = rand.Read(end) // it never fails
+	dir := filepath.Join(runtime, folderStart+run+"-"+hex.EncodeToString(end))
+	path := filepath.Join(dir, socketName)
+	if len(path) > longest {
+		return nil, fmt.Errorf("the socket of a model server: its path would have %d bytes, and the system takes %d: "+
+			"set XDG_RUNTIME_DIR to a folder with a shorter path", len(path), longest)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil { // it refuses whatever is there, a link too
+		return nil, fmt.Errorf("the folder of a model server's socket cannot be made: %w", reason(err))
+	}
+	held, ln, err := listen(dir)
+	if err != nil {
+		err = errors.Join(fmt.Errorf("the socket of a model server cannot be made: %w", reason(err)), remove(dir))
+		if held != nil {
+			_ = held.Close()
+		}
+		return nil, err
+	}
+	r := newRelay(ln, address)
+	r.path = path
+	r.end = sync.OnceValue(func() error {
+		r.stop()
+		_ = ln.Close()
+		<-r.served
+		defer held.Close() // after the folder is gone, so that nobody takes it for a dead one's
+		return remove(dir)
+	})
+	go r.serve()
+	return r, nil
+}
+
+// Path is the socket on this machine. Mount it, and never its folder.
+func (r *Relay) Path() string { return r.path }
+
+// Close ends every connection, also one with an answer under way, and removes the folder. A second Close does nothing.
+func (r *Relay) Close() error { return r.end() }
+
+// RemoveLeft removes the folders that a dead ygg left of run. Call it only with the run's lock held, which says that
+// the ygg before is dead. That lock is another file in a copy of the project, so a folder that a living process holds
+// stays all the same, and is an error. In a runtime folder that Start refuses there is nothing of ours.
+func RemoveLeft(runtime, run string) error {
+	if !runID.MatchString(run) {
+		return fmt.Errorf("the sockets that a run left: %q is no run id", run)
+	}
+	if checkRuntime(runtime) != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(runtime)
+	if err != nil {
+		return fmt.Errorf("the sockets that a run left: the folder of XDG_RUNTIME_DIR cannot be read: %w", reason(err))
+	}
+	ours := regexp.MustCompile(`^` + folderStart + run + `-[0-9a-f]{8}$`)
+	var errs []error
+	for _, e := range entries {
+		if !e.IsDir() || !ours.MatchString(e.Name()) { // a link is no folder
+			continue
+		}
+		dir := filepath.Join(runtime, e.Name())
+		held, err := hold(dir)
+		switch {
+		case errors.Is(err, syscall.ENOENT):
+			continue
+		case errors.Is(err, syscall.EWOULDBLOCK):
+			err = fmt.Errorf("the folder %s in that of XDG_RUNTIME_DIR is in use: another ygg may be working on this run, "+
+				"such as one in a copy of the project", e.Name())
+		case err != nil:
+			err = fmt.Errorf("the folder %s in that of XDG_RUNTIME_DIR cannot be opened: %w", e.Name(), reason(err))
+		default:
+			err = remove(dir)
+			_ = held.Close()
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// checkRuntime refuses a runtime folder in which another user could put something in the place of ours.
+func checkRuntime(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return errors.New("XDG_RUNTIME_DIR does not name the user's runtime folder")
+	}
+	st, err := os.Lstat(filepath.Clean(dir)) // with a slash at its end a link would be followed
+	if err != nil {
+		return fmt.Errorf("the folder of XDG_RUNTIME_DIR: %w", reason(err))
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !st.IsDir() || !ok || int64(sys.Uid) != int64(os.Geteuid()) || st.Mode().Perm()&0o022 != 0 {
+		return errors.New("XDG_RUNTIME_DIR has to be a folder of this user, no link, that no other user can write in")
+	}
+	return nil
+}
+
+// listen makes the socket in dir, which this process then holds. What it returns with an error is to be closed.
+func listen(dir string) (held *os.File, _ net.Listener, _ error) {
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a folder; the umask may have taken some of it
+		return nil, nil, err
+	}
+	held, err := hold(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The mode of a new socket depends on the umask, so it gets its name once its mode is right. The container's user
+	// is another one than ygg's, hence 0666; the folder keeps the other users of this machine out.
+	made := filepath.Join(dir, newName)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: made, Net: "unix"})
+	if err != nil {
+		return held, nil, err
+	}
+	err = os.Chmod(made, 0o666)
+	if err == nil {
+		err = os.Rename(made, filepath.Join(dir, socketName))
+	}
+	if err != nil {
+		_ = ln.Close()
+		return held, nil, err
+	}
+	return held, ln, nil
+}
+
+// hold opens dir, which is no link, and locks it for as long as the file is open. The kernel ends the lock with the
+// process, so a folder that a killed ygg left is free.
+func hold(dir string) (*os.File, error) {
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// remove removes the folder dir and the socket in it, and no more: with anything else in it, it stays.
+func remove(dir string) error {
+	for _, path := range []string{filepath.Join(dir, newName), filepath.Join(dir, socketName), dir} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("the folder %s in that of XDG_RUNTIME_DIR cannot be removed: %w", filepath.Base(dir), reason(err))
+		}
+	}
+	return nil
+}
+
+// reason is what the system said, without the path that Go's errors hold.
+func reason(err error) error {
+	var number syscall.Errno
+	if errors.As(err, &number) {
+		return number
+	}
+	return errors.New("the system gave no reason")
+}
+
+func newRelay(ln net.Listener, address netip.AddrPort) *Relay {
+	r := &Relay{address: address.String(), ln: ln, turns: make(chan struct{}, connections), served: make(chan struct{})}
+	r.ctx, r.stop = context.WithCancel(context.Background())
+	return r
+}
+
+// serve takes connections until the end. Past the limit one waits in the kernel's queue.
+func (r *Relay) serve() {
+	defer close(r.served)
+	var open sync.WaitGroup
+	defer open.Wait()
+	for {
+		select {
+		case r.turns <- struct{}{}:
+		case <-r.ctx.Done():
+			return
+		}
+		session, err := r.ln.Accept()
+		if err != nil { // the end, or something that passes, such as too many open files
+			<-r.turns
+			select {
+			case <-time.After(acceptPause):
+				continue
+			case <-r.ctx.Done():
+				return
+			}
+		}
+		open.Go(func() {
+			defer func() { <-r.turns }()
+			r.pass(session)
+		})
+	}
+}
+
+// pass connects session to the server. When there is none, session is closed: the gateway says what that means.
+func (r *Relay) pass(session net.Conn) {
+	defer session.Close()
+	dialer := net.Dialer{Timeout: dialWait}
+	server, err := dialer.DialContext(r.ctx, "tcp", r.address)
+	if err != nil {
+		return
+	}
+	defer context.AfterFunc(r.ctx, func() { _ = session.Close(); _ = server.Close() })()
+	carry(session, server)
+}
+
+// carry passes the bytes both ways until one side ends, and then closes both. A silence has no limit here: the gateway
+// and the session have theirs.
+func carry(session, server net.Conn) {
+	end := func() { _ = session.Close(); _ = server.Close() }
+	var up sync.WaitGroup
+	up.Go(func() {
+		// A server that takes no more may have answered already, as one does to a request that is too large. That
+		// answer still goes through, and then the server's side ends.
+		if forward(server, session) {
+			end()
+		}
+	})
+	forward(session, server)
+	end()
+	up.Wait()
+}
+
+// forward passes what comes from one side to the other, and says whether it was the first that ended.
+func forward(to, from net.Conn) (ended bool) {
+	b := make([]byte, 32<<10)
+	for {
+		n, err := from.Read(b)
+		if n > 0 {
+			if _, err := to.Write(b[:n]); err != nil {
+				return false
+			}
+		}
+		if err != nil {
+			return true
+		}
+	}
+}
