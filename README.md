@@ -25,6 +25,7 @@ ygg project    guardrails [--project <dir>]
 ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
 ygg layers     check [--children] [--parent <owner>/<repository>]
 ygg layers     show
+ygg endpoint   models <name> [--config <factory.yaml>]
 ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait] [--dry-run [--json]]
 ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--mode <mode>] [--wait | --no-wait]
 ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
@@ -198,6 +199,12 @@ library was read from its folder as it is (`local`), and the parts and parameter
 `ygg library pin <library> [<commit>]` moves the project's pin of a library, one of factory.yaml's `libraries`, to a commit its folder holds
 (40 hex digits; default its `HEAD`), in a commit of `umbrella.yaml` alone, and prints the old commit and the new one (the old one is `none` for a
 library never pinned). It refuses an `umbrella.yaml` with changes that are not committed. A run in flight does not read the pin again: it resumes on its process pack.
+
+`ygg endpoint models <name>` asks an endpoint of `factory.yaml` for its list of models, and prints an entry for each, to paste into that file.
+To set up a server of your own, write an entry such as `home` under `endpoints` first, with its `url`, such as `http://127.0.0.1:8080/v1`, and `paid: false`, each on its own line; then run `ygg endpoint models home`.
+What the list does not say, such as the longest answer, is printed as missing: a key with no value stops the config until you write it. The context is what the server runs
+with; the most that a model's weights allow is only named beside it. The command sends no credential, follows no redirect, changes no file and costs nothing. `openrouter` can be
+asked before the config has an entry for it. `claude` needs no models there.
 
 `ygg layers check` checks the repository that holds the current folder against the layers above it: their rules, and the limits in their data
 files, which a lower layer may only tighten. It prints a line for each problem and each warning, and last the chain, such as

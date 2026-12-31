@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/endpoint"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/programtest"
@@ -25,6 +27,7 @@ import (
 // TestMain lets a test run this binary as ygg: YGG_E2E_MAIN=1 <test binary> <ygg args>. With YGG_E2E_MAIN=sandbox a stand-in takes
 // the place of the sandbox (yggWith).
 func TestMain(m *testing.M) {
+	askList = listInATest                              // in every ygg that a test starts too
 	if value := os.Getenv(secondMarker); value != "" { // the second process of a ygg that stays
 		os.Exit(secondOfATest(value))
 	}
@@ -55,6 +58,21 @@ func TestMain(m *testing.M) {
 		os.Exit((&command{ctx: context.Background(), out: os.Stdout, err: os.Stderr, hooks: fakeSandbox(&sandboxfake.Sandbox{})}).runGroup(os.Args[2:]))
 	}
 	os.Exit(programtest.Main(func() int { return withStateFolder(m) }, "podman")) // doctor asks it, and finds no engine
+}
+
+// listInATest takes the place of endpoint.List: no test asks a server that is not its own. openrouter answers with a
+// list that is made up here.
+func listInATest(ctx context.Context, name string, e schema.Endpoint) ([]endpoint.Model, error) {
+	switch {
+	case name == schema.EndpointOpenRouter:
+		return []endpoint.Model{
+			{Name: "made-up/model", Context: 32768, Output: 4096, Efforts: []string{"low"}, Price: &schema.Price{Input: 1, Output: 2, CacheRead: 1, CacheWrite: 1}},
+			{Name: "openrouter/auto", Context: 32768},
+		}, nil
+	case name == schema.EndpointClaude || strings.HasPrefix(e.URL, "http://127.0.0.1:"):
+		return endpoint.List(ctx, name, e)
+	}
+	return nil, errors.New("made up: a test asks no server but its own")
 }
 
 // withStateFolder points the operator's state folder, where the spend journal defaults to, and config folder, where

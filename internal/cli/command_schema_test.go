@@ -191,8 +191,8 @@ func TestCommandSchemaFailsOnMissingLine(t *testing.T) {
 func TestCommandSchemaMatchesHelp(t *testing.T) {
 	t.Parallel()
 	help, schema := schemaInputs(t)
-	if n := strings.Count(schema, "\n"); n != 58 {
-		t.Errorf("schema has %d lines, want 58", n)
+	if n := strings.Count(schema, "\n"); n != 59 {
+		t.Errorf("schema has %d lines, want 59", n)
 	}
 	for _, m := range commandSchemaProblems(help, schema) {
 		t.Error(m)

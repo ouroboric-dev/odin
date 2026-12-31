@@ -1649,6 +1649,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - `ygg` refuses an endpoint's `url` that no gateway can serve when it reads the config for a run: an `https` address of this machine,
   and an IPv6 address. With `privacy: strict`, a run whose graph uses a role at an endpoint of the operator's own needs
   `private: true` there, and an address that is `https` or on this machine (`run.checkPrivacy`).
+- `ygg endpoint models <name>` (`internal/cli/endpoint.go`) prints entries for the config from an endpoint's own list. `internal/endpoint`
+  asks: `GET <url>/models` with no credential and no proxy, over IPv4, no redirect followed, 16 MiB and 10 seconds at most. No message holds the
+  address or a text of the answer. The context is `meta.n_ctx`, else the `--ctx-size` among the arguments that the list reports; `context_length` and
+  `n_ctx_train` are the most that the weights allow, but at `openrouter`, whose `context_length` is that of the service. A name that a run
+  would refuse (`run.CheckSentName`) gets no entry. An address of this machine or of its network may be asked, since a person
+  asks by hand; a link-local one may not.
 - A config from before endpoints, with `credentials`, `models` or a role's `price` or `images`, starts nothing: it is refused
   with the lines that take their place. What only reads or cleans a run still takes it (`credentials.LoadOld`), less those keys:
   `ygg view status`, `ygg run rm`, `ygg run clean`, the dashboard's clean-up and the metrics. A tracker's token is asked for
