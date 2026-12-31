@@ -152,7 +152,7 @@ func TestNoSecondEndpointIsTried(t *testing.T) {
 	if err == nil {
 		t.Fatalf("the step went to %s", steps[0].Endpoint)
 	}
-	for _, want := range []string{"build", "glimmer", "home", `"high"`, "low"} {
+	for _, want := range []string{"build", "glimmer", "home", `"high"`, "low", "change roles.build.reasoning in factory.yaml"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("place() = %v, want %q in it", err, want)
 		}
@@ -195,6 +195,26 @@ func TestAnEndpointThatTheChoiceDoesNotNameIsNeverUsed(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "build: ") {
 			t.Errorf("%s: a step with a place is refused too: %v", name, err)
+		}
+	}
+}
+
+// A refusal names what chose the value, so that the line it sends to is the one that helps.
+func TestARefusalNamesWhatChose(t *testing.T) {
+	t.Parallel()
+	f := placeConfig(t, "")
+	for want, st := range map[string]Step{
+		"change roles.build.model in factory.yaml":                                                        {},
+		"change replace.flow/site.build.model in factory.yaml":                                            {Replaced: true, Graph: "flow/parts"},
+		"the graph flow/parts chose it: put another choice under replace.flow/site.build in factory.yaml": {Graph: "flow/parts"},
+	} {
+		for _, c := range []schema.Choice{{Agent: "claude-code", Model: "gpt"}, {Agent: "opencode", Model: "missing"}} {
+			st.Name, st.Role, st.Choice = "build", "build", c
+			for name, err := range map[string]error{"place": place(f, "factory.yaml", "flow/site", nil, []Step{st}), "the graph editor": checkServed(f, "factory.yaml", "flow/site", []Step{st})} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("%s says of %s: %v\nwant %q in it", name, c.Model, err, want)
+				}
+			}
 		}
 	}
 }
