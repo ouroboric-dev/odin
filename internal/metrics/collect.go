@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,14 +41,9 @@ func Collect(dir string) (*Run, error) {
 		ConfigSHA256: state.ConfigSHA256, BriefSHA256: state.BriefSHA256, ResourcesSHA256: state.ResourcesSHA256, Roles: map[string]Setting{}, Realms: map[string]string{},
 		ByRole: map[string]Usage{}, Leaves: map[string]Group{}, Tasks: []Task{}, BlockedTasks: []BlockedTask{}, Factory: []string{}, Warnings: []string{},
 		Setup: newSetup(), Harness: newHarness(), RepairPath: RepairPath(events)}
+	r.choices(state, events)
 	for name, rr := range state.Roles {
-		r.Roles[name] = Setting{Agent: rr.Agent, Model: rr.Model}
-	}
-	for name, st := range state.Steps {
-		if r.Steps == nil {
-			r.Steps = map[string]schema.StepChoice{}
-		}
-		r.Steps[name] = st.StepChoice
+		r.Roles[name] = Setting(rr)
 	}
 	for name, rl := range state.Realms {
 		r.Realms[name] = rl.Version
@@ -58,7 +54,7 @@ func Collect(dir string) (*Run, error) {
 	}
 	r.Time = Clock(events)
 	taskUsage := map[string]Usage{}
-	slugs := taskSlugs(state)
+	slugs := taskSlugs(state.Features)
 	for _, e := range events {
 		switch e.Name {
 		case gungnir.EventRunStarted, gungnir.EventRunResumed:
@@ -73,7 +69,7 @@ func Collect(dir string) (*Run, error) {
 			continue
 		}
 		r.Usage.add(u)
-		key := e.Role + " " + e.Adapter + " " + e.Model
+		key := sessionKey(e)
 		by := r.ByRole[key]
 		by.add(u)
 		r.ByRole[key] = by
@@ -99,6 +95,38 @@ func Collect(dir string) (*Run, error) {
 	}
 	r.experiment(dir, state, events)
 	return r, nil
+}
+
+// choices puts who did each step into r, and into state in the place of what run.json said, so that all which is read from
+// it afterwards tells of the past.
+func (r *Run) choices(state *record, events []gungnir.Event) {
+	if state.Steps == nil {
+		return
+	}
+	said := map[string]schema.StepChoice{}
+	for name, st := range state.Steps {
+		said[name] = st.StepChoice
+	}
+	r.did = Choices(events, state.Features, said)
+	r.Steps = Last(r.did)
+	roles, differ := map[string]roleRecord{}, map[string]bool{}
+	for _, name := range slices.Sorted(maps.Keys(r.did)) {
+		st := state.Steps[name]
+		st.StepChoice = r.Steps[name]
+		state.Steps[name] = st
+		for _, c := range r.did[name] {
+			rr := roleRecord{Agent: c.Agent, Model: c.Model}
+			if was, ok := roles[st.Role]; ok && was != rr {
+				differ[st.Role] = true
+			}
+			roles[st.Role] = rr
+		}
+		if len(r.did[name]) > 1 {
+			r.Warnings = append(r.Warnings, fmt.Sprintf("the step %s was done by %s: the record's steps has the last", name, texts(r.did[name], choiceText)))
+		}
+	}
+	maps.DeleteFunc(roles, func(role string, _ roleRecord) bool { return differ[role] })
+	state.Roles = roles
 }
 
 // experiment fills what the experiment record adds to the metrics: the setup, the harness's health, each task's
@@ -176,10 +204,15 @@ func sessionUsage(e gungnir.Event) (Usage, bool) {
 	if e.CostEstimated {
 		u.EstimatedUSD = e.CostUSD
 	}
-	if olderPaid(e.Adapter, e.Model) {
+	paid, local := olderPaid(e.Adapter, e.Model), olderLocal(e.Model) || e.Provider == "local"
+	if e.Paid != nil {
+		paid = *e.Paid
+		local = !paid && e.Endpoint != schema.EndpointClaude
+	}
+	if paid {
 		u.BilledUSD = e.CostUSD
 	}
-	if olderLocal(e.Model) || e.Provider == "local" {
+	if local {
 		u.LocalSessions = 1
 	}
 	if e.CostUSD == 0 && (e.InputTokens > 0 || e.OutputTokens > 0) && e.Adapter != "scripted" {
@@ -192,6 +225,9 @@ func sessionUsage(e gungnir.Event) (Usage, bool) {
 // apart, so a difference means one of them is wrong or the run was edited.
 func (r *Run) crossCheck(state *record) {
 	u := state.Usage
+	if more := u.CostUSD - r.Usage.CostUSD; r.Steps != nil && more > 1e-6 {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("run.json has $%.4f more than the ledger's sessions cost: the small requests before them have no line in the ledger", more))
+	}
 	if u.InTok+u.OutTok+u.Turns == 0 {
 		return
 	}

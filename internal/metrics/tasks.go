@@ -3,6 +3,8 @@ package metrics
 import (
 	"slices"
 	"strings"
+
+	"github.com/ouroboric-dev/gungnir/schema"
 )
 
 // Task is one task of the plan with what it used.
@@ -63,9 +65,9 @@ func (r *Run) tasks(state *record, usage map[string]Usage) {
 }
 
 // taskSlugs are the slugs of the plan's tasks, the longest first, so that a slug that extends another wins.
-func taskSlugs(state *record) []string {
+func taskSlugs(tasks []schema.FeatureRecord) []string {
 	var out []string
-	for _, f := range state.Features {
+	for _, f := range tasks {
 		out = append(out, f.Slug())
 	}
 	slices.SortStableFunc(out, func(a, b string) int { return len(b) - len(a) })

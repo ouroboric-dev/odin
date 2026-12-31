@@ -42,7 +42,7 @@ func TestTheTextReportSaysEachFigureOfSpecSection102InWords(t *testing.T) {
 		"implementer = claude-code sonnet",
 		"time:         1h05m active of 2h05m elapsed (approval waits 50m, stopped 10m)",
 		"usage:        1,234,567 tokens in, 89,012 out, 3,000,000 from cache; 410 turns; 90 sessions",
-		"cost:         $1.5000 at API prices, $0.3000 of it billed to a paid API; 3 sessions had tokens and no cost, so this is a floor",
+		"cost:         $1.5000 at API prices, $0.3000 of it billed to a paid API; $1.2000 of it estimated; 3 sessions had tokens and no cost, so this is a floor",
 		"first pass 2 of 4 (50%)", "1.75 attempts on average", "1 gave up",
 		"reviewer vetoes 3 of 9 attempts (33%)",
 		"raised 7 (2 by checks, 5 by reviewers)", "overruled 1", "disputes ignored 1",
@@ -85,8 +85,8 @@ func TestARangeTableHasARowPerRunAndATotalLine(t *testing.T) {
 			t.Errorf("the range lacks %q:\n%s", want, out)
 		}
 	}
-	if lines := strings.Count(strings.TrimSpace(out), "\n"); lines != 3 {
-		t.Errorf("the range has %d lines after the header, want 3 (two runs and a total):\n%s", lines, out)
+	if lines := strings.Count(strings.TrimSpace(out), "\n"); lines != 4 {
+		t.Errorf("the range has %d lines after the header, want 4 (two runs, a total, and that a part is an estimate):\n%s", lines, out)
 	}
 }
 

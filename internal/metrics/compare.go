@@ -90,7 +90,10 @@ func (c *Comparison) differences() {
 	}
 	if a.Steps != nil && b.Steps != nil {
 		for _, name := range union(maps.Keys(a.Steps), maps.Keys(b.Steps)) {
-			c.differ("step "+name, stepSetting(a.Steps, name), stepSetting(b.Steps, name))
+			c.differ("step "+name, stepSetting(a, name), stepSetting(b, name))
+			if len(a.did[name]) > 0 && len(b.did[name]) > 0 { // the place is a difference of its own
+				c.differ("place of "+name, texts(a.did[name], placeText), texts(b.did[name], placeText))
+			}
 		}
 	} else { // a run of an older ygg has its roles alone
 		for _, name := range union(maps.Keys(a.Roles), maps.Keys(b.Roles)) {
@@ -222,6 +225,9 @@ func (c *Comparison) WriteText(w io.Writer) {
 		}
 		tell(w, "%-24s %12.*f %12.*f %+10.*f\n", r.Name, r.Dec, r.A, r.Dec, r.B, r.Dec, r.D)
 	}
+	if x, y := c.a.Usage.EstimatedUSD, c.b.Usage.EstimatedUSD; x+y > 0 {
+		line(w, "estimated:", "$%.4f of A's cost and $%.4f of B's", x, y)
+	}
 	fmt.Fprintln(w)
 	if !c.Comparable {
 		fmt.Fprintln(w, "verdict: not judged: the runs are not comparable")
@@ -259,12 +265,11 @@ func setting(m map[string]Setting, name string) string {
 	return s.Agent + " " + s.Model
 }
 
-func stepSetting(m map[string]schema.StepChoice, name string) string {
-	c, ok := m[name]
-	if !ok {
+func stepSetting(r *Run, name string) string {
+	if len(r.did[name]) == 0 {
 		return "none"
 	}
-	return stepText(c, "")
+	return texts(r.did[name], func(c schema.StepChoice) string { return stepText(c, "") })
 }
 
 func union(a, b func(func(string) bool)) []string {

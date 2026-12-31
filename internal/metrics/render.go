@@ -72,6 +72,9 @@ func (r *Run) writeText(w io.Writer, c *PerRunCap) {
 	}
 	line(w, "usage:", "%s tokens in, %s out, %s from cache; %s; %d sessions", num(u.InTok), num(u.OutTok), num(u.CacheTok), turns, u.Sessions)
 	cost := fmt.Sprintf("$%.4f at API prices, $%.4f of it billed to a paid API", u.CostUSD, u.BilledUSD)
+	if u.EstimatedUSD > 0 {
+		cost += fmt.Sprintf("; $%.4f of it estimated", u.EstimatedUSD)
+	}
 	if u.Unpriced > 0 {
 		cost += fmt.Sprintf("; %d sessions had tokens and no cost, so this is a floor", u.Unpriced)
 	}
@@ -174,10 +177,14 @@ func usageLine(u Usage) string {
 	if u.Sessions == 0 && u.Turns == 0 {
 		return ""
 	}
-	if u.Compactions > 0 {
-		return fmt.Sprintf("%d turns, %d compactions, %d sessions, $%.4f", u.Turns, u.Compactions, u.Sessions, u.CostUSD)
+	cost := fmt.Sprintf("$%.4f", u.CostUSD)
+	if u.EstimatedUSD > 0 {
+		cost += " (estimated)"
 	}
-	return fmt.Sprintf("%d turns, %d sessions, $%.4f", u.Turns, u.Sessions, u.CostUSD)
+	if u.Compactions > 0 {
+		return fmt.Sprintf("%d turns, %d compactions, %d sessions, %s", u.Turns, u.Compactions, u.Sessions, cost)
+	}
+	return fmt.Sprintf("%d turns, %d sessions, %s", u.Turns, u.Sessions, cost)
 }
 
 // WriteRange writes one row for each run and a total line. It adds no figure the rows do not show, such as a
@@ -187,6 +194,7 @@ func WriteRange(w io.Writer, runs []*Run, folders ...string) {
 	tell(w, "%-24s %-8s %-12s %9s %10s %12s %5s %7s  %s\n", "run", "status", "mode", "active", "cost", "first pass", "ints", "blocked", "reward")
 	var active time.Duration
 	var cost float64
+	var estimated bool
 	var ints, blocked int
 	for i, r := range runs {
 		reward := "not graded"
@@ -201,13 +209,24 @@ func WriteRange(w io.Writer, runs []*Run, folders ...string) {
 		if i < len(folders) && folders[i] != "" {
 			in = "  (in " + Clean(folders[i]) + ")"
 		}
-		tell(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s%s\n", r.ID, r.Status, r.Mode, dur(r.Time.Active), fmt.Sprintf("$%.4f", r.Usage.CostUSD), first, r.Interventions.Total(), len(r.BlockedTasks), reward, in)
+		tell(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s%s\n", r.ID, r.Status, r.Mode, dur(r.Time.Active), dollars(r.Usage.CostUSD, r.Usage.EstimatedUSD > 0), first, r.Interventions.Total(), len(r.BlockedTasks), reward, in)
 		active += time.Duration(r.Time.Active)
 		cost += r.Usage.CostUSD
+		estimated = estimated || r.Usage.EstimatedUSD > 0
 		ints += r.Interventions.Total()
 		blocked += len(r.BlockedTasks)
 	}
-	tell(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s\n", "total", fmt.Sprintf("%d runs", len(runs)), "", dur(Duration(active)), fmt.Sprintf("$%.4f", cost), "", ints, blocked, "")
+	tell(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s\n", "total", fmt.Sprintf("%d runs", len(runs)), "", dur(Duration(active)), dollars(cost, estimated), "", ints, blocked, "")
+	if estimated {
+		fmt.Fprintln(w, "a cost with ~ is in part or in whole an estimate")
+	}
+}
+
+func dollars(usd float64, estimated bool) string {
+	if estimated {
+		return fmt.Sprintf("~$%.4f", usd)
+	}
+	return fmt.Sprintf("$%.4f", usd)
 }
 
 func realms(m map[string]string) string {

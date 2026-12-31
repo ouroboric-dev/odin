@@ -39,7 +39,7 @@ func (r *Run) sizes(state *record, events []gungnir.Event) {
 	if len(r.Tasks) != len(state.Features) { // a run with no ledger lines lists no tasks
 		return
 	}
-	slugs := taskSlugs(state)
+	slugs := taskSlugs(state.Features)
 	pointers := map[string]bool{}
 	for _, e := range events {
 		if e.Name == gungnir.EventPointerMoved {

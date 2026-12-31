@@ -82,7 +82,11 @@ func stopEscalation(ctx context.Context, r *run.Run, n schema.Node, e *escalatio
 		}
 	}
 	u := s.Usage
-	fmt.Fprintf(&b, "\n## Cost so far\n\n- Tokens: %d in, %d out, %d from cache\n- Turns: %d\n- Cost: $%.4f\n", u.InTok, u.OutTok, u.CacheTok, u.Turns, u.CostUSD)
+	estimated := ""
+	if u.CostEstimated {
+		estimated = " (estimated)"
+	}
+	fmt.Fprintf(&b, "\n## Cost so far\n\n- Tokens: %d in, %d out, %d from cache\n- Turns: %d\n- Cost: $%.4f%s\n", u.InTok, u.OutTok, u.CacheTok, u.Turns, u.CostUSD, estimated)
 	if e.out.Reason == ReasonContractDisputed {
 		b.WriteString("\n## Decide\n\n" + disputeDecideText(r, n))
 	} else {

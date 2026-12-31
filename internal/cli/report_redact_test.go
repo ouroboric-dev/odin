@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -558,6 +560,60 @@ func TestReportRedactShowsNoOwnNameOfAModel(t *testing.T) {
 				t.Errorf("%s: %q in\n%s", c.name, not, out)
 			}
 		}
+	}
+}
+
+// A server that got no name for a model calls it by its file's path, which can name a person. The report has it nowhere,
+// whether the ledger, run.json or the config is what knows it; another name stays, since it tells who did the work.
+func TestReportRedactShowsNoPathOfAModel(t *testing.T) {
+	t.Parallel()
+	dir, _, id := walked(t)
+	_, config := project(t, "script.yaml", paid)
+	old := read(t, config)
+	put(t, config, "endpoints: { home: { url: 'http://127.0.0.1:1/v1', paid: false, models: { blind: { as: '~/ada.example/c.GGUF', context: 8192, output: 1024 } } } }\n"+old)
+	s, err := run.LoadState(run.Dir(dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Steps = map[string]run.StepRecord{"x": {Role: "planner", StepChoice: schema.StepChoice{Agent: "pi", Model: "q", Endpoint: "home", EndpointModel: `C:\ada.example\b`}}}
+	if err := s.Save(run.Dir(dir, id)); err != nil {
+		t.Fatal(err)
+	}
+	const note = `no model /home/ada.example/a.gguf, nor C:\ada.example\b, nor ~/ada.example/c.GGUF, and not acme/q-8`
+	paidNot := false
+	var lines strings.Builder
+	for _, e := range []gungnir.Event{
+		{Name: gungnir.EventNodeFailed, Endpoint: "home", EndpointModel: "/home/ada.example/a.gguf", Paid: &paidNot, Result: note},
+		{Name: gungnir.EventNodeFailed, Endpoint: "home", EndpointModel: "acme/q-8", Paid: &paidNot},
+	} {
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines.Write(append(b, '\n'))
+	}
+	f, err := os.OpenFile(filepath.Join(run.Dir(dir, id), "ledger.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(lines.String()); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	output := filepath.Join(t.TempDir(), "out.log")
+	put(t, output, note+"\n")
+	if !strings.Contains(lines.String(), "ada.example") {
+		t.Fatal("the test planted no path")
+	}
+	code, out, errOut := redactedReport(t, id, "--project", dir, "--config", config, "--output", output)
+	if code != ExitDone || strings.Contains(out+errOut, "ada.example") {
+		t.Errorf("exit %d, the path of a model in\n%s%s", code, out, errOut)
+	}
+	if n := strings.Count(out, "no model [REDACTED], nor [REDACTED], nor [REDACTED], and not acme/q-8"); n != 2 { // the ledger and the output
+		t.Errorf("the note stands %d times, want 2:\n%s", n, out)
+	}
+	if !strings.Contains(out, `"ygg.endpoint.model":"[REDACTED]"`) || !strings.Contains(out, `"ygg.endpoint.model":"acme/q-8"`) {
+		t.Errorf("the names in the ledger's lines are wrong:\n%s", out)
 	}
 }
 

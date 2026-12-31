@@ -92,11 +92,12 @@ func makeView(in input) (*schema.RunView, *builder) {
 	v := &schema.RunView{Pack: in.pack, Ledger: in.ledger, Nodes: []schema.RunViewNode{}, Tasks: []schema.RunViewTask{}, Sessions: []schema.RunViewSession{},
 		Unplaced: []schema.RunViewUnplaced{}}
 	v.Run = b.head(in.lock)
-	for name, s := range st.Steps {
-		if v.Steps == nil {
-			v.Steps = map[string]schema.StepChoice{}
+	if st.Steps != nil { // the ledger says who did a step, and run.json who does it from now on
+		said := map[string]schema.StepChoice{}
+		for name, s := range st.Steps {
+			said[name] = s.StepChoice
 		}
-		v.Steps[name] = s.StepChoice
+		v.Steps = metrics.Last(metrics.Choices(in.events, st.Features, said))
 	}
 	// The tasks first: a foreach takes its state from its tasks' copies.
 	for _, f := range st.Features {

@@ -54,6 +54,7 @@ func TestEveryFieldOfTheRecordIsInOrOutOfTheRetrosView(t *testing.T) {
 		"Routing", "Setup", "Harness",
 		"Process",         // the library run's process: objective, like the setup
 		"ScenariosNotRun", // the scenarios that never ran, and why
+		"did",             // each choice of a step, the last of which Steps has: in no record
 		"RepairPath"}      // objective, from the events: printed with --repair-path, in no record
 	out := []string{"Retro", "Judgements"}
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[Run]()) {
