@@ -282,6 +282,10 @@ func TestDoctorChecksThePlaceOfARole(t *testing.T) {
 			"WARN  graphs: flow/site: not looked at: the config has no library flow, only flows"},
 		{"with no libraries at all", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\nreplace: { flow/site: { reviewer: { agent: opencode, model: blind } } }\n",
 			"WARN  graphs: flow/site: not looked at: the config has no library flow\n"},
+		{"a name that is one byte too long", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { as: 'acme-merger" + strings.Repeat("x", 190) + "', context: 8192, output: 1024 } } } }\n",
+			"ERROR role reviewer: opencode with blind: endpoints.home.models.blind.as: the name has 201 bytes, and a gateway takes at most 200: "},
+		{"such a name, and a second endpoint that serves the model", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { as: 'acme-merger" + strings.Repeat("x", 190) + "', context: 8192, output: 1024 } } }, own: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\n",
+			"WARN  endpoints.home.models.blind.as: the name has 201 bytes, and a gateway takes at most 200: give the model a shorter name at the server. A run that takes the model there is refused\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

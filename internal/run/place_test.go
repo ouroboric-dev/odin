@@ -158,6 +158,19 @@ func TestANameThatLetsTheEndpointChooseIsRefused(t *testing.T) {
 	}
 }
 
+// A name that is too long for the gateway is refused before a run, by the key of the config (ruling 73).
+func TestANameThatIsTooLongIsRefused(t *testing.T) {
+	t.Parallel()
+	f := placeConfig(t, "")
+	for as, ok := range map[string]bool{strings.Repeat("n", 200): true, strings.Repeat("n", 201): false, strings.Repeat("\u00e9", 101): false} {
+		f.Endpoints["home"].Models["glimmer"] = schema.EndpointModel{As: as}
+		err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"home"}}, nil, []Step{step("build", "pi", "glimmer", "")})
+		if ok != (err == nil) || !ok && (!strings.Contains(err.Error(), "endpoints.home.models.glimmer.as: the name has 20") || strings.Contains(err.Error(), as)) {
+			t.Errorf("a name of %d bytes: %v", len(as), err)
+		}
+	}
+}
+
 func samePlace(a, b agent.Place) bool {
 	x, y := strings.Join(a.Efforts, ","), strings.Join(b.Efforts, ",")
 	return x == y && a.Kind == b.Kind && a.Model == b.Model && a.Context == b.Context && a.Output == b.Output && a.Images == b.Images && a.Effort == b.Effort

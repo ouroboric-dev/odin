@@ -928,7 +928,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     effort, refuses the run: the next one may be in the cloud.
   - Refused too are an entry for a step that the graph lacks or that asks no model; an own endpoint without the operator's
     word in a strict run; and a name in `as` that the gateway would refuse (`openrouter/…` at `openrouter`; and `auto`,
-    `openrouter/auto`, `:online` or `@preset/` anywhere). A leading `~`, which marks a name that moves, is dropped first.
+    `openrouter/auto`, `:online` or `@preset/` anywhere), or that has more than 200 bytes. A leading `~`, which marks a name
+    that moves, is dropped first.
   - A `--serve` for a config that did not load when the credentials were taken is refused, also when it loads since.
   - The session's task has the endpoint's own name of the model, and the endpoint's path in `Task.Gateway.URL`. The ledger
     and `run.json` have the common name.
@@ -1911,6 +1912,9 @@ the provider.
     with the process, so the folder of a living `ygg`, such as one in a copy of the project, stays and is named. Only the
     socket and the empty folder are removed, and no link is followed.
   - No message holds the address or the path of the socket.
+- **No session ends the gateway of the others.** The program ends at a line that it does not take, so `ygg` writes none:
+  `Begin` and `Small` refuse a model's name of more than 200 bytes, another program and another word of effort first. A
+  test writes each value that comes from a config, a graph or a session at its limit, and beyond it.
 - **Known limits.** A gateway that hangs without ending is not started again. `Begin` gives up on it after 30 seconds,
   and a role with no silence limit and no time cap could stand still in a session of it.
 - **The log** `gateway.jsonl`, in the run's folder, holds one JSON object a line: a session's counts by path, model and
