@@ -111,18 +111,17 @@ func checkReached(engines gateway.Engines, steps []Step) error {
 
 // place says where each step is served: at its entry in the run file, else at the first endpoint of default that serves
 // its model in its agent's protocol. serve is what ygg run --serve gave, and nil takes the config's standing choice.
-// Without either, a model that one endpoint serves goes there. The endpoint is settled before anything else is looked
+// An endpoint that the choice does not name is never used. Without any choice, a model that one endpoint serves goes there. The endpoint is settled before anything else is looked
 // at: one that then cannot give what the step asks for refuses the run, since the next one may be in the cloud. The
 // steps without a place are all in one message.
 func place(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, steps []Step) error {
 	if serve == nil {
 		serve = f.Serve
 	}
-	if serve == nil {
-		serve = &schema.Serve{}
-	}
-	if err := checkEntries(serve, graph, steps); err != nil {
-		return err
+	if serve != nil {
+		if err := checkEntries(serve, graph, steps); err != nil {
+			return err
+		}
 	}
 	var none []string
 	for i := range steps {
@@ -175,6 +174,13 @@ func settle(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, st St
 	if len(servers) == 0 {
 		return "", servedNowhere(f, cfgPath, st.Choice, st.change(cfgPath, graph))
 	}
+	if serve == nil {
+		if len(servers) == 1 {
+			return servers[0], ""
+		}
+		return "", fmt.Sprintf("%s serve it, and nothing says which one does: name one, with %s or with serve: {default: [%s]} in %s",
+			listed(servers), shell.Line("--serve", servers[0]), servers[0], cfgPath)
+	}
 	if at, ok := serve.Steps[st.Name]; ok {
 		if slices.Contains(servers, at) {
 			return at, ""
@@ -186,14 +192,12 @@ func settle(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, st St
 			return at, ""
 		}
 	}
-	switch {
-	case len(serve.Default) > 0:
-		return "", fmt.Sprintf("%s it, and the choice of this run, %s, does not name %s", plural(servers, "serves", "serve"), listed(serve.Default), oneOf(servers))
-	case len(servers) == 1:
-		return servers[0], ""
+	serves := plural(servers, "serves", "serve")
+	if len(serve.Default) == 0 {
+		return "", fmt.Sprintf("%s it, and the run file has no entry for this step and no default: write %s: %s under steps, or default: [%s]", serves, st.Name, servers[0], servers[0])
 	}
-	return "", fmt.Sprintf("%s serve it, and nothing says which one does: name one, with %s or with serve: {default: [%s]} in %s",
-		listed(servers), shell.Line("--serve", servers[0]), servers[0], cfgPath)
+	return "", fmt.Sprintf("%s it, and the choice of this run, %s, does not name %s: add %s to default (or to the names of --serve)",
+		serves, listed(serve.Default), oneOf(servers), servers[0])
 }
 
 func oneOf(names []string) string {

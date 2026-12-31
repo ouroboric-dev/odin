@@ -48,6 +48,14 @@ func TestDryRunStartsNothing(t *testing.T) {
 	if code, _, errOut, _ := yggServed(t, "--project", dir, "--config", config, "--graph", graph, "--dry-run"); code != ExitRefused || !strings.Contains(errOut, "home and rack serve it") {
 		t.Errorf("a step with no place: exit %d:\n%s", code, errOut)
 	}
+	text := read(t, config) // both steps are at glimmer, and the run file has an entry for one
+	i := strings.Index(text, "  planner: ")
+	both := writeFile(t, "factory.yaml", text[:i]+"  planner: { agent: opencode, model: glimmer }"+text[i+strings.Index(text[i:], "\n"):])
+	some := writeFile(t, "run.yaml", "steps: { build: home }\n")
+	if code, out, errOut, _ := yggServed(t, "--project", dir, "--config", both, "--graph", graph, "--serve", some, "--dry-run"); code != ExitRefused ||
+		!strings.Contains(errOut, "design: opencode with glimmer. home and rack serve it, and the run file has no entry for this step") || strings.Contains(out, "SERVED AT") {
+		t.Errorf("a step that the run file does not reach: exit %d:\n%s%s", code, out, errOut)
+	}
 	if code, _, errOut, _ := yggServed(t, "--project", dir, "--config", config, "--graph", graph, "--serve", "home", "--json"); code != ExitRefused || !strings.Contains(errOut, "--dry-run") {
 		t.Errorf("--json alone: exit %d:\n%s", code, errOut)
 	}
@@ -55,8 +63,8 @@ func TestDryRunStartsNothing(t *testing.T) {
 	// The run itself prints the same table.
 	_, dry, _, _ := yggServed(t, "--project", dir, "--config", config, "--graph", graph, "--serve", "home", "--dry-run")
 	_, out, errOut, _ := yggServed(t, "--project", dir, "--config", config, "--graph", graph, "--serve", "home", "--disposable-clone")
-	i, j := strings.Index(dry, "The steps of "), strings.Index(dry, "Nothing was started.")
-	if i < 0 || j < i || !strings.Contains(out, dry[i:j]) {
+	from, to := strings.Index(dry, "The steps of "), strings.Index(dry, "Nothing was started.")
+	if from < 0 || to < from || !strings.Contains(out, dry[from:to]) {
 		t.Errorf("the run says:\n%s%s\nand its dry run:\n%s", out, errOut, dry)
 	}
 }
