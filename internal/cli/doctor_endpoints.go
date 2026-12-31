@@ -25,8 +25,8 @@ func (c *command) checkEndpoints(configPath string, f *schema.Factory, report fu
 			if err := run.CheckSentName(agent.KindOf(name), e.Models[model].As); err != nil {
 				report("WARN", what+".models."+model+".as", err.Error()+". A run that takes the model there is refused")
 			}
-			if _, known := schema.KnownEndpoint(name); !known && isFilePath(e.Models[model].As) {
-				report("WARN", what+".models."+model+".as", "it is the path of a file, which the ledger and the views of a run then show: "+
+			if _, known := schema.KnownEndpoint(name); !known && pathOfModel(e.Models[model].As) {
+				report("WARN", what+".models."+model+".as", "it looks like the path of a file, which the ledger and the views of a run then show: "+
 					"give the model a name of its own at the server (--alias of llama-server, --served-model-name of vLLM), and write that")
 			}
 		}
@@ -77,17 +77,6 @@ func (c *command) checkEndpoints(configPath string, f *schema.Factory, report fu
 			report("OK", what, fmt.Sprintf("its list has %d of the %d models of its entry", has, len(e.Models)))
 		}
 	}
-}
-
-// isFilePath says whether name is the path of a file on the server, by which llama-server and vLLM call a model that got no
-// name. acme/model is none: names have that form too.
-func isFilePath(name string) bool {
-	for _, start := range []string{"/", "./", "../", "~/"} {
-		if strings.HasPrefix(name, start) {
-			return true
-		}
-	}
-	return strings.Contains(name, `\`) || strings.Contains(name, "/") && strings.HasSuffix(strings.ToLower(name), ".gguf")
 }
 
 // checkModel holds what the config says of a model at the endpoint name to what its list says.

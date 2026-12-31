@@ -667,7 +667,8 @@ func TestReportRedactShowsNoHostThatWasLookedUp(t *testing.T) {
 		"asked https://Zelda-Box.example:8443/v1/models and http://link-box.example/v1, on zelda-box.example:9000\n" +
 		"looking up old-box.example: [127.0.0.1]\n" +
 		"version 0.13.9, at 18:50:50, from 127.0.0.1, looking up: nothing\n"
-	plant(t, dir, id, "it is done: https://zelda-box.example:8443/v1 answers, at 203.0.113.9")
+	// A line break in the ledger is a backslash and an n, after which a host is no word of its own.
+	plant(t, dir, id, `it is done: https://zelda-box.example:8443/v1 answers, at 203.0.113.9\nzelda-box.example\n\tlink-box.example is down\n203.0.113.9 too\r\nzelda-box.example:9000\n127.0.0.1 stays`)
 	output := filepath.Join(t.TempDir(), "out.log")
 	put(t, output, said)
 	code, out, errOut := redactedReport(t, id, "--project", dir, "--config", other, "--output", output)
@@ -683,7 +684,7 @@ func TestReportRedactShowsNoHostThatWasLookedUp(t *testing.T) {
 			t.Errorf("%q in\n%s%s", not, out, errOut)
 		}
 	}
-	for _, want := range []string{"it is done: ", "/a leads to /b", "version 0.13.9, at 18:50:50, from 127.0.0.1, looking up: nothing"} {
+	for _, want := range []string{"it is done: ", `too\r\n[REDACTED]\n127.0.0.1 stays`, "/a leads to /b", "version 0.13.9, at 18:50:50, from 127.0.0.1, looking up: nothing"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
