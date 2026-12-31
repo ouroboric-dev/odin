@@ -16,5 +16,7 @@ guarded:
     why: the leaf's hardening, which refuses a rewritten .git or a planted repository
   - path: internal/relay/**
     why: the socket through which a gateway's container reaches one server of the operator's machine
+  - path: internal/endpoint/**
+    why: which addresses ygg asks for a list of models, what it sends there, and what it takes from the answer
   - path: .github/workflows/**
     why: the required checks
