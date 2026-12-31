@@ -254,11 +254,13 @@ func placeAt(f *schema.Factory, at string, c schema.Choice, change string) (agen
 	return p, nil
 }
 
-// checkSentName refuses a name of a model that the gateway refuses in a request (choosesModel there), so that no run
+// checkSentName refuses a name of a model that is too long for the gateway, or that it refuses in a request (choosesModel there), so that no run
 // fails at its first one. A leading ~ is dropped first, as there: it marks a name that moves within one maker's models.
 func checkSentName(kind, as string) error {
 	name := strings.TrimLeft(strings.ToLower(as), "~")
 	switch {
+	case len(as) > gateway.MaxName:
+		return fmt.Errorf("the name has %d bytes, and a gateway takes at most %d: give the model a shorter name at the server", len(as), gateway.MaxName)
 	case name == "auto", name == "openrouter/auto", kind == schema.EndpointOpenRouter && strings.HasPrefix(name, "openrouter/"):
 		return fmt.Errorf("%q lets the endpoint pick the model, so the run would not know which one answers: name the model itself", as)
 	case strings.Contains(name+":", ":online:"):

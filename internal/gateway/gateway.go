@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -23,6 +24,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gleipnir/sandbox"
@@ -444,8 +446,8 @@ func (g *Gateway) read(gen *generation) {
 				g.ran = true
 				s.begunOnce.Do(func() { close(s.begun) })
 			})
-		case l.Answered != nil && l.Answered.Status == 401:
-			g.of(l.Answered.Name, func(s *Session) { s.unauthorized.Store(true) })
+		case l.Answered != nil && l.Answered.Status == 401, l.Cut != nil && l.Cut.Status == 401: // cut: the 401 came, and broke
+			g.of(cmp.Or(l.Answered, l.Cut).Name, func(s *Session) { s.unauthorized.Store(true) })
 		case l.Small != nil && !l.Small.Confirms:
 			g.mu.Lock()
 			// The answer to a request that nobody waits for any more can come while ygg waits for the next one.
@@ -519,9 +521,8 @@ func (g *Gateway) Begin(ctx context.Context, program string, models []string) (*
 	if g == nil {
 		return nil, errors.New("this run has no gateway")
 	}
-	// The program ends the gateway, for every session, at a begin that names no model.
-	if len(models) == 0 || slices.Contains(models, "") {
-		return nil, errors.New("a session of the gateway needs its models, each with a name")
+	if len(models) == 0 || slices.ContainsFunc(models, func(m string) bool { return !isName(m) }) {
+		return nil, fmt.Errorf("a session of the gateway needs its models, each with a name of at most %d bytes", MaxName)
 	}
 	if !g.serves(program) || g.o.Name != schema.EndpointClaude && len(models) != 1 {
 		return nil, fmt.Errorf("the endpoint %s serves no session of the program %q with %d models", g.o.Name, program, len(models))
@@ -575,6 +576,17 @@ func (g *Gateway) Begin(ctx context.Context, program string, models []string) (*
 	}
 }
 
+// MaxName is how many bytes the name of a model may have, as the endpoint gets it. The gateway ends, for every session, at a
+// line with a longer one (ruling 73).
+const MaxName = 200
+
+func isName(model string) bool {
+	return model != "" && len(model) <= MaxName && utf8.ValidString(model) // a byte that is not valid would be written as three
+}
+
+// efforts are the words that the config has for a server, as the server gets them.
+var efforts = []string{"", "none", "low", "medium", "high"}
+
 // serves says whether program can speak to the endpoint. The gateway ends, for every session, at a line with another one.
 func (g *Gateway) serves(program string) bool {
 	if g.o.Name == schema.EndpointClaude {
@@ -590,11 +602,11 @@ func (g *Gateway) Small(ctx context.Context, program, model, effort string) (*Sm
 	if g == nil {
 		return nil, errors.New("this run has no gateway")
 	}
-	if model == "" || !g.serves(program) {
-		return nil, fmt.Errorf("the endpoint %s takes no small request for the model %q of the program %q", g.o.Name, model, program)
-	}
 	if effort == "off" {
 		effort = "none" // as the server gets it
+	}
+	if !isName(model) || !g.serves(program) || !slices.Contains(efforts, effort) {
+		return nil, fmt.Errorf("the endpoint %s takes no small request for the model %.250q of the program %q with the effort %q", g.o.Name, model, program, effort)
 	}
 	select {
 	case g.asking <- struct{}{}:

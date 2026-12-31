@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -342,6 +343,14 @@ func TestTheLinesAtAnEndpointOfOnesOwn(t *testing.T) {
 		t.Errorf("a refused small request came to %+v, %v", a, err)
 	}
 
+	answers(200, signed)
+	if a, err := g.Small(t.Context(), "opencode", "qwen", ""); err != nil || !a.Signed {
+		t.Errorf("a small request whose answer is signed came to %+v, %v", a, err)
+	}
+	if a, err := g.Small(t.Context(), "opencode", "openrouter/auto", ""); err != nil || a.Passed || a.Refused == "" || a.Size != 0 {
+		t.Errorf("a small request that is not sent came to %+v, %v", a, err)
+	}
+
 	s, err := g.Begin(t.Context(), "opencode", []string{"qwen"})
 	if err != nil {
 		t.Fatal(err)
@@ -419,4 +428,72 @@ func TestTheLinesThroughASocket(t *testing.T) {
 		t.Error(err)
 	}
 	real.readWhole(t, 2)
+}
+
+// The program ends, and with it every session at the endpoint, at a line that it does not take. So each value that comes
+// from a config, a graph or a session is written here at its limit and taken, and one beyond it is refused with no line
+// written (ruling 73).
+func TestNoValueEndsTheProgram(t *testing.T) {
+	label := strings.Repeat("a", 63)
+	host := strings.Join([]string{label, label, label, label[:61]}, ".") // 253 characters
+	long := "/" + strings.Repeat("Az09._~-", 500)
+	name := strings.Repeat("n", MaxName)
+	many := slices.Repeat([]netip.Addr{netip.MustParseAddr("192.0.2.7")}, 250) // which the program gets as 127.0.0.1
+	for what, c := range map[string]struct {
+		change  func(*Options)
+		program string
+		models  [][]string // each a begin
+	}{
+		"claude": {func(*Options) {}, "claude-code", [][]string{{name}, {name, "claude-sonnet-5", name[1:]}}},
+		"an own one": {func(o *Options) {
+			o.Name, o.Endpoint = strings.Repeat("e", 32), schema.Endpoint{URL: "https://" + host + ":65535" + long}
+		}, "pi", [][]string{{name}, {strings.Repeat("\u00e9", MaxName/2)}, {strings.Repeat("<&>\"\\", MaxName/5)}, {"/models/a b/c.gguf"}}},
+		"with no credential, at an address": {func(o *Options) {
+			o.Name, o.Endpoint, o.Token, o.Strict = "e", schema.Endpoint{URL: "http://255.255.255.255:1"}, nil, false
+		}, "opencode", [][]string{{name}}},
+		"on this machine": {func(o *Options) {
+			o.Name, o.Endpoint, o.Token, o.Socket = "e", schema.Endpoint{URL: "http://localhost:65535" + long}, nil, "/made/up/socket"
+		}, "opencode", [][]string{{name}}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld()
+			w.addresses = many
+			o := w.options()
+			o.Strict, o.Sessions = true, 9
+			o.Token = func(context.Context) (string, error) { return strings.Repeat("~", 64<<10), nil }
+			c.change(&o)
+			w.program(t, &o, "", map[string][]string{"claude-code": {"claude-code"}, "pi": {"pi-own"}, "opencode": {"opencode-own"}}[c.program]...)
+			g := open(t, o)
+			for _, models := range c.models {
+				if _, err := g.Begin(t.Context(), c.program, models); err != nil {
+					t.Errorf("a session of %d models, %d bytes the first: %v", len(models), len(models[0]), err)
+				}
+			}
+			before := len(w.lines())
+			for _, bad := range []string{"", name + "n", strings.Repeat("\u00e9", MaxName/2) + "n", strings.Repeat("\xff", 70)} {
+				if _, err := g.Begin(t.Context(), c.program, []string{bad}); err == nil {
+					t.Errorf("a session with a name of %d bytes was begun", len(bad))
+				}
+				if _, err := g.Small(t.Context(), c.program, bad, ""); err == nil {
+					t.Errorf("a small request with a name of %d bytes was asked for", len(bad))
+				}
+			}
+			for _, effort := range []string{"High", "very high", "x-high", strings.Repeat("h", 33)} {
+				if _, err := g.Small(t.Context(), c.program, name, effort); err == nil {
+					t.Errorf("a small request with the effort %q was asked for", effort)
+				}
+			}
+			if n := len(slices.DeleteFunc(w.lines()[before:], func(l string) bool { return strings.Contains(l, "beat") })); n != 0 {
+				t.Errorf("%d lines were written for what was refused", n)
+			}
+			for _, effort := range []string{"", "off", "low", "medium", "high"} {
+				if _, err := g.Small(t.Context(), c.program, name, effort); err != nil {
+					t.Errorf("a small request with the effort %q: %v", effort, err)
+				}
+			}
+			if n := len(slices.DeleteFunc(w.calls(), func(c string) bool { return c != "start" })); n != 1 || g.gen.why != nil {
+				t.Errorf("%d starts of the gateway, %v", n, g.gen.why)
+			}
+		})
+	}
 }

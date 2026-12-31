@@ -616,19 +616,23 @@ func TestEndedIsWaitedFor(t *testing.T) {
 		delay   time.Duration // of ended after end; 0: never
 		comes   bool
 		atLeast time.Duration
+		line    string // answered or cut
 	}{
-		"late":              {200, 100 * time.Millisecond, true, 100 * time.Millisecond},
-		"never":             {200, 0, false, short},
-		"too late":          {200, 400 * time.Millisecond, false, short},
-		"late after a 401":  {401, 400 * time.Millisecond, true, 400 * time.Millisecond},
-		"never after a 401": {401, 0, false, long},
+		"late":                         {200, 100 * time.Millisecond, true, 100 * time.Millisecond, "answered"},
+		"never":                        {200, 0, false, short, "answered"},
+		"too late":                     {200, 400 * time.Millisecond, false, short, "answered"},
+		"too late after a cut":         {200, 400 * time.Millisecond, false, short, "cut"},
+		"late after a 401":             {401, 400 * time.Millisecond, true, 400 * time.Millisecond, "answered"},
+		"late after a 401 that broke":  {401, 400 * time.Millisecond, true, 400 * time.Millisecond, "cut"},
+		"never after a 401":            {401, 0, false, long, "answered"},
+		"never after a 401 that broke": {401, 0, false, long, "cut"},
 	} {
 		w := newWorld()
 		w.reply = func(w *world, key string, value map[string]any, say func(string)) {
 			switch key {
 			case "begin":
 				good(w, key, value, say)
-				say(`{"answered":{"name":` + quote(value["name"]) + `,"path":"/v1/messages","status":` + strconv.Itoa(c.status) + `}}`)
+				say(`{"` + c.line + `":{"name":` + quote(value["name"]) + `,"path":"/v1/messages","status":` + strconv.Itoa(c.status) + `}}`)
 			case "end":
 				if c.delay > 0 {
 					time.Sleep(c.delay)

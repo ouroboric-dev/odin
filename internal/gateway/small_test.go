@@ -18,6 +18,7 @@ func TestASmallRequest(t *testing.T) {
 		if key == "small" {
 			say(`{"small":{"model":"m","program":"pi","effort":"none","passed":false,"status":401,"confirms":true}}`) // not the answer
 			say(strings.Replace(smallSays, `"m"`, `"n"`, 1))                                                          // of one that nobody waits for any more
+			say(strings.Replace(smallSays, `"none"`, `"low"`, 1))
 			say(smallSays)
 			return
 		}
@@ -28,7 +29,7 @@ func TestASmallRequest(t *testing.T) {
 	g := open(t, o)
 	for range 2 {
 		a, err := g.Small(t.Context(), "pi", "m", "off")
-		if err != nil || a.Model != "m" || !a.Passed || a.Status != 200 || a.Confirms || a.Spent == nil || a.Spent.Tokens != nil || a.Spent.Cost != nil {
+		if err != nil || a.Model != "m" || a.Effort != "none" || !a.Passed || a.Status != 200 || a.Confirms || a.Spent == nil || a.Spent.Tokens != nil || a.Spent.Cost != nil {
 			t.Errorf("Small() = %+v, %v", a, err)
 		}
 	}
