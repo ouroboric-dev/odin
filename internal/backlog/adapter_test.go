@@ -120,6 +120,21 @@ func TestDo(t *testing.T) {
 		}
 	})
 
+	t.Run("env_values_reach_the_adapter_and_are_redacted_from_its_answer", func(t *testing.T) {
+		t.Parallel()
+		c, dir := fakeAdapter(t, `{"version":1,"op":"get","error":{"kind":"invalid","message":"bad made-up-secret here"}}`)
+		c.Env = append(c.Env, "AWS_ACCESS_KEY_ID=made-up-key", "AWS_SECRET_ACCESS_KEY=made-up-secret")
+		c.secrets = []string{"made-up-key", "made-up-secret"}
+		_, err := c.Do(ctx, get)
+		if err == nil || strings.Contains(err.Error(), "made-up-secret") || !strings.Contains(err.Error(), "bad [REDACTED] here") {
+			t.Fatalf("Do() = %v, want the env value redacted", err)
+		}
+		env := read(t, dir+"/env")
+		if !strings.Contains(env, "AWS_ACCESS_KEY_ID=made-up-key") || !strings.Contains(env, "AWS_SECRET_ACCESS_KEY=made-up-secret") {
+			t.Errorf("environment = %s", env)
+		}
+	})
+
 	failures := []struct{ name, answer, want string }{
 		{"missing_answer", "", "is missing or does not parse"},
 		{"bad_json", "not json", "is missing or does not parse"},

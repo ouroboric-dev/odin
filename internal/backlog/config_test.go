@@ -41,6 +41,11 @@ func byVariable(environ []string) func(context.Context, schema.FactoryTracker) (
 	return credentials.New(&schema.Factory{}, environ, nil, true).Tracker
 }
 
+// byVariableEnv is the holder's lookup of a tracker's auth: env values in environ, as ygg wires it.
+func byVariableEnv(environ []string) func(context.Context, schema.FactoryTracker) ([]string, error) {
+	return credentials.New(&schema.Factory{}, environ, nil, true).TrackerEnv
+}
+
 func load(p string) (*schema.Factory, error) { return schema.LoadFactory(p, adapters.All) }
 
 func write(t *testing.T, path, body string) {
@@ -112,7 +117,7 @@ func TestResolve(t *testing.T) {
 		for _, rel := range []string{"factory.yaml", "sub/factory.yaml"} {
 			cfg := filepath.Join(dir, rel)
 			write(t, cfg, entry(dir, ""))
-			_, err := Resolve(ctx, dir, cfg, nil, load, byVariable(nil))
+			_, err := Resolve(ctx, dir, cfg, nil, load, byVariable(nil), byVariableEnv(nil))
 			wantRefusal(t, err, "a run could change a factory.yaml inside the project", "it must lie outside the project")
 		}
 	})
@@ -125,21 +130,21 @@ func TestResolve(t *testing.T) {
 		if err := os.Symlink(filepath.Join(dir, "real", "factory.yaml"), link); err != nil {
 			t.Fatal(err)
 		}
-		_, err := Resolve(ctx, dir, link, nil, load, byVariable(nil))
+		_, err := Resolve(ctx, dir, link, nil, load, byVariable(nil), byVariableEnv(nil))
 		wantRefusal(t, err, "must lie outside the project")
 		// A link to the project folder itself, from outside, is refused too.
 		alias := filepath.Join(t.TempDir(), "alias")
 		if err := os.Symlink(dir, alias); err != nil {
 			t.Fatal(err)
 		}
-		_, err = Resolve(ctx, alias, filepath.Join(dir, "real", "factory.yaml"), nil, load, byVariable(nil))
+		_, err = Resolve(ctx, alias, filepath.Join(dir, "real", "factory.yaml"), nil, load, byVariable(nil), byVariableEnv(nil))
 		wantRefusal(t, err, "must lie outside the project")
 	})
 
 	t.Run("no_tracker_block", func(t *testing.T) {
 		t.Parallel()
 		dir := project(t, "owner: acme\nvisibility: private\n", "")
-		_, err := Resolve(ctx, dir, factory(t, entry(dir, "")), nil, load, byVariable(nil))
+		_, err := Resolve(ctx, dir, factory(t, entry(dir, "")), nil, load, byVariable(nil), byVariableEnv(nil))
 		wantRefusal(t, err, "has no tracker block in umbrella.yaml")
 	})
 
@@ -155,7 +160,7 @@ func TestResolve(t *testing.T) {
 			if got := MatchKey(ctx, dir); got != "github.com/acme/shop" {
 				t.Errorf("MatchKey(%s) = %q", origin, got)
 			}
-			c, err := Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "")), nil, load, byVariable(nil))
+			c, err := Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "")), nil, load, byVariable(nil), byVariableEnv(nil))
 			if err != nil {
 				t.Fatalf("%s: Resolve() = %v", origin, err)
 			}
@@ -182,7 +187,7 @@ func TestResolve(t *testing.T) {
 		if got := MatchKey(ctx, dir+"/"); got != want {
 			t.Errorf("MatchKey = %q, want %q", got, want)
 		}
-		c, err := Resolve(ctx, dir, factory(t, entry(want, "")), nil, load, byVariable(nil))
+		c, err := Resolve(ctx, dir, factory(t, entry(want, "")), nil, load, byVariable(nil), byVariableEnv(nil))
 		if err != nil {
 			t.Fatalf("Resolve() = %v", err)
 		}
@@ -196,7 +201,7 @@ func TestResolve(t *testing.T) {
 		dir := project(t, umbrellaBody, "https://github.com/acme/shop.git")
 		for _, body := range []string{entry("github.com/acme/other", ""), ""} {
 			cfg := factory(t, body)
-			_, err := Resolve(ctx, dir, cfg, nil, load, byVariable(nil))
+			_, err := Resolve(ctx, dir, cfg, nil, load, byVariable(nil), byVariableEnv(nil))
 			wantRefusal(t, err, "no entry of trackers in "+cfg+" matches the project github.com/acme/shop",
 				"trackers:\n  - project: github.com/acme/shop\n    kind: command\n", "token_env:")
 		}
@@ -209,7 +214,7 @@ func TestResolve(t *testing.T) {
 			"PATH=/bin", "HOME=/home/x", "TMPDIR=/tmp", "LANG=C", "LANGUAGE=en", "LC_ALL=C", "LC_TIME=C",
 			"SECRET=nope", "MY_TOKEN=fake-token-123", "YGG_TRACKER_TOKEN=other", "GH_TOKEN=nope",
 		}
-		c, err := Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "MY_TOKEN")), environ, load, byVariable(environ))
+		c, err := Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "MY_TOKEN")), environ, load, byVariable(environ), byVariableEnv(environ))
 		if err != nil {
 			t.Fatalf("Resolve() = %v", err)
 		}
@@ -225,7 +230,8 @@ func TestResolve(t *testing.T) {
 		}
 
 		// With no token_env, no token reaches the adapter, even if the environment holds one; unset names stay out.
-		c, err = Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "")), []string{"PATH=/bin", "YGG_TRACKER_TOKEN=other"}, load, byVariable([]string{"PATH=/bin", "YGG_TRACKER_TOKEN=other"}))
+		env2 := []string{"PATH=/bin", "YGG_TRACKER_TOKEN=other"}
+		c, err = Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "")), env2, load, byVariable(env2), byVariableEnv(env2))
 		if err != nil {
 			t.Fatalf("Resolve() = %v", err)
 		}
@@ -237,7 +243,8 @@ func TestResolve(t *testing.T) {
 	t.Run("token_env_unset", func(t *testing.T) {
 		t.Parallel()
 		dir := project(t, umbrellaBody, "https://github.com/acme/shop.git")
-		_, err := Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "MY_TOKEN")), []string{"PATH=/bin", "OTHER=fake-value-9"}, load, byVariable([]string{"PATH=/bin", "OTHER=fake-value-9"}))
+		env2 := []string{"PATH=/bin", "OTHER=fake-value-9"}
+		_, err := Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "MY_TOKEN")), env2, load, byVariable(env2), byVariableEnv(env2))
 		wantRefusal(t, err, "token_env names the variable MY_TOKEN, which is not set")
 		if strings.Contains(err.Error(), "fake-value-9") {
 			t.Errorf("err = %q holds a value", err)
@@ -260,7 +267,7 @@ func TestResolveTakesTheTokenFromACommand(t *testing.T) {
 		t.Parallel()
 		dir := project(t, umbrellaBody, "")
 		environ := []string{"PATH=/usr/bin:/bin", "YGG_TRACKER_TOKEN=other"}
-		c, err := Resolve(ctx, dir, entryBy(t, dir, "echo made-up-token-from-command"), environ, load, byVariable(environ))
+		c, err := Resolve(ctx, dir, entryBy(t, dir, "echo made-up-token-from-command"), environ, load, byVariable(environ), byVariableEnv(environ))
 		if err != nil {
 			t.Fatalf("Resolve() = %v", err)
 		}
@@ -274,7 +281,7 @@ func TestResolveTakesTheTokenFromACommand(t *testing.T) {
 		t.Parallel()
 		dir := project(t, umbrellaBody, "")
 		environ := []string{"PATH=/usr/bin:/bin"}
-		_, err := Resolve(ctx, dir, entryBy(t, dir, "echo made-up-secret; exit 3"), environ, load, byVariable(environ))
+		_, err := Resolve(ctx, dir, entryBy(t, dir, "echo made-up-secret; exit 3"), environ, load, byVariable(environ), byVariableEnv(environ))
 		wantRefusal(t, err, "trackers."+dir+".token: the command sh failed: exit status 3")
 		if err != nil && strings.Contains(err.Error(), "made-up-secret") {
 			t.Errorf("err = %q holds the output", err)
@@ -285,12 +292,65 @@ func TestResolveTakesTheTokenFromACommand(t *testing.T) {
 		t.Parallel()
 		dir := project(t, umbrellaBody, "")
 		environ := []string{"PATH=/bin", "MY_TOKEN="}
-		c, err := Resolve(ctx, dir, factory(t, entry(dir, "MY_TOKEN")), environ, load, byVariable(environ))
+		c, err := Resolve(ctx, dir, factory(t, entry(dir, "MY_TOKEN")), environ, load, byVariable(environ), byVariableEnv(environ))
 		if err != nil {
 			t.Fatalf("Resolve() = %v", err)
 		}
 		if want := []string{"PATH=/bin", "YGG_TRACKER_TOKEN="}; !slices.Equal(c.Env, want) {
 			t.Errorf("Env = %v, want %v", c.Env, want)
+		}
+	})
+}
+
+func TestResolveHandsEnvValuesToAnAuthEnvEntry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const engine = "unix:///run/user/1000/podman/podman.sock"
+	r2Settings := "    settings:\n      run: container\n      auth: env\n      env: AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY\n      remote: s3://bucket/tracker\n"
+	sandbox := "sandbox:\n  engine: " + engine + "\n"
+	environ := []string{
+		"PATH=/usr/bin:/bin", "AWS_ACCESS_KEY_ID=made-up-key", "AWS_SECRET_ACCESS_KEY=made-up-secret", "UNRELATED=fake-value-7",
+	}
+
+	t.Run("adapter gets the named values, and nothing else new", func(t *testing.T) {
+		t.Parallel()
+		dir := project(t, umbrellaBody, "")
+		c, err := Resolve(ctx, dir, factory(t, entry(dir, "")+r2Settings+sandbox), environ, load, byVariable(environ), byVariableEnv(environ))
+		if err != nil {
+			t.Fatalf("Resolve() = %v", err)
+		}
+		want := []string{
+			"PATH=/usr/bin:/bin", "CONTAINER_HOST=" + engine,
+			"AWS_ACCESS_KEY_ID=made-up-key", "AWS_SECRET_ACCESS_KEY=made-up-secret",
+		}
+		slices.Sort(want)
+		got := slices.Clone(c.Env)
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("Env = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("a name whose value is missing is refused before the adapter, holding no value", func(t *testing.T) {
+		t.Parallel()
+		dir := project(t, umbrellaBody, "")
+		partial := []string{"PATH=/usr/bin:/bin", "AWS_ACCESS_KEY_ID=made-up-key"}
+		_, err := Resolve(ctx, dir, factory(t, entry(dir, "")+r2Settings+sandbox), partial, load, byVariable(partial), byVariableEnv(partial))
+		wantRefusal(t, err, "AWS_SECRET_ACCESS_KEY")
+		if strings.Contains(err.Error(), "made-up-key") {
+			t.Errorf("err = %q holds a value", err)
+		}
+	})
+
+	t.Run("a non-env entry gets no named values even when they are set", func(t *testing.T) {
+		t.Parallel()
+		dir := project(t, umbrellaBody, "")
+		c, err := Resolve(ctx, dir, factory(t, entry(dir, "")), environ, load, byVariable(environ), byVariableEnv(environ))
+		if err != nil {
+			t.Fatalf("Resolve() = %v", err)
+		}
+		if !slices.Equal(c.Env, []string{"PATH=/usr/bin:/bin"}) {
+			t.Errorf("Env = %v", c.Env)
 		}
 	})
 }
@@ -308,7 +368,7 @@ func TestResolveHandsTheEngineToAContainerEntry(t *testing.T) {
 		c, err := Resolve(ctx, dir, factory(t, body), environ, load, func(ctx context.Context, e schema.FactoryTracker) (string, bool, error) {
 			asked = true
 			return byVariable(environ)(ctx, e)
-		})
+		}, byVariableEnv(environ))
 		return c, err, asked
 	}
 	engines := func(c *Config) []string {

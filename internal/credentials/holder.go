@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -161,6 +162,17 @@ func (h *Holder) Add(f *schema.Factory) error {
 				unsetErr = errors.Join(unsetErr, h.unset(t.TokenEnv))
 			}
 		}
+		// An auth: env entry's names are credentials too: out of every other program's environment, as for a token.
+		if names, err := trackerEnvNames(t); err == nil {
+			for _, name := range names {
+				if !h.secret[name] {
+					h.secret[name] = true
+					if h.unset != nil && SecretName(name) {
+						unsetErr = errors.Join(unsetErr, h.unset(name))
+					}
+				}
+			}
+		}
 	}
 	// Never nil: exec hands a command with a nil environment the whole environment of this process.
 	child := []string{}
@@ -182,6 +194,13 @@ func (h *Holder) late(f *schema.Factory) error {
 	for _, t := range f.Trackers {
 		if t.TokenEnv != "" && !h.secret[t.TokenEnv] && h.set(t.TokenEnv) {
 			return fmt.Errorf("trackers.%s.token_env names %s: %w", t.Project, t.TokenEnv, ErrAddedLate)
+		}
+		if names, err := trackerEnvNames(t); err == nil {
+			for _, name := range names {
+				if !h.secret[name] && h.set(name) {
+					return fmt.Errorf("trackers.%s.env names %s: %w", t.Project, name, ErrAddedLate)
+				}
+			}
 		}
 	}
 	return nil
@@ -260,6 +279,13 @@ func (h *Holder) CanGive(f *schema.Factory, roles []string, trackers ...schema.F
 		} else if t.TokenEnv != "" && !h.set(t.TokenEnv) {
 			return false
 		}
+		if names, err := trackerEnvNames(t); err == nil {
+			for _, name := range names {
+				if !h.set(name) {
+					return false
+				}
+			}
+		}
 	}
 	return true
 }
@@ -320,6 +346,61 @@ func (h *Holder) Tracker(ctx context.Context, t schema.FactoryTracker) (token st
 // Values returns every credential that the holder's configs can name, for what must hide them: the value of each
 // credential variable that is set, and the answer of every command, asked for as Get asks. An error is the first
 // failure, and then there are no values: the caller has not learned what to hide.
+// trackerEnvNames is the names an entry's settings env lists, when the entry's auth is env, else nil. A malformed
+// list is an error that names no value: empty, duplicate or a name that is not a variable's name.
+func trackerEnvNames(t schema.FactoryTracker) ([]string, error) {
+	if t.Settings["auth"] != "env" {
+		return nil, nil
+	}
+	list, ok := t.Settings["env"]
+	if !ok {
+		return nil, fmt.Errorf("trackers.%s: the setting auth is env, and the setting env names no variables", t.Project)
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, name := range strings.Split(list, ",") {
+		if name == "" || seen[name] || !envNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("trackers.%s: the setting env takes the names of variables, comma-separated, each with an upper letter or _ first and upper letters, digits and _ after it", t.Project)
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return names, nil
+}
+
+var envNamePattern = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+
+// TrackerEnv returns the values of the variables an auth: env entry names, in settings order, as "NAME=value"
+// lines for the adapter's environment. It reads the holder's own environment, as Tracker does for a token, and
+// never the process's. An entry that is not auth: env gives nil, nil. A name that is not set is an error that
+// wraps ErrNotSet and names only the variable; a set and empty name is handed on as it is.
+func (h *Holder) TrackerEnv(ctx context.Context, t schema.FactoryTracker) ([]string, error) {
+	names, err := trackerEnvNames(t)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if h.isClosed() {
+		return nil, fmt.Errorf("trackers.%s.env: %w", t.Project, ErrClosed)
+	}
+	var out []string
+	for _, name := range names {
+		value, set := "", false
+		for _, kv := range h.environ {
+			if k, v, ok := strings.Cut(kv, "="); ok && k == name {
+				value, set = v, true
+			}
+		}
+		if !set {
+			return nil, fmt.Errorf("%s %w", name, ErrNotSet)
+		}
+		out = append(out, name+"="+value)
+	}
+	return out, nil
+}
+
 func (h *Holder) Values(ctx context.Context) ([]string, error) { return h.ValuesBut(ctx, nil) }
 
 // ValuesBut is Values, but a command that fails is no error when it is of a config for which may, called with that

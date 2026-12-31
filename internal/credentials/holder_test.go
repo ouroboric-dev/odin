@@ -240,6 +240,52 @@ func TestTracker(t *testing.T) {
 	}
 }
 
+func TestTrackerEnv(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r2 := schema.FactoryTracker{Project: "acme/r2", Settings: map[string]string{
+		"auth": "env", "env": "AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY", "run": "container", "remote": "s3://bucket/tracker",
+	}}
+	plain := schema.FactoryTracker{Project: "acme/open"}
+	h := New(&schema.Factory{Trackers: []schema.FactoryTracker{r2, plain}},
+		environ("AWS_ACCESS_KEY_ID=made-up-key", "AWS_SECRET_ACCESS_KEY=made-up-secret"), nil, true)
+
+	got, err := h.TrackerEnv(ctx, r2)
+	if want := []string{"AWS_ACCESS_KEY_ID=made-up-key", "AWS_SECRET_ACCESS_KEY=made-up-secret"}; !slices.Equal(got, want) || err != nil {
+		t.Errorf("TrackerEnv(r2) = %v, %v, want %v", got, err, want)
+	}
+	if got, err := h.TrackerEnv(ctx, plain); got != nil || err != nil {
+		t.Errorf("TrackerEnv(plain) = %v, %v, want nil, nil", got, err)
+	}
+	// The named values are kept from every other program: they are out of the child's environment,
+	// and they are among the values a report hides.
+	for _, kv := range h.child {
+		if strings.HasPrefix(kv, "AWS_") {
+			t.Errorf("child environment holds %q", kv)
+		}
+	}
+	values, err := h.Values(ctx)
+	if err != nil || !slices.Contains(values, "made-up-key") || !slices.Contains(values, "made-up-secret") {
+		t.Errorf("Values() = %v, %v, want both named values", values, err)
+	}
+
+	// A name that is not set is refused, naming the variable and no value.
+	hMissing := New(&schema.Factory{Trackers: []schema.FactoryTracker{r2}}, environ("AWS_ACCESS_KEY_ID=made-up-key"), nil, true)
+	got, err = hMissing.TrackerEnv(ctx, r2)
+	if got != nil || !errors.Is(err, ErrNotSet) || !strings.Contains(err.Error(), "AWS_SECRET_ACCESS_KEY") ||
+		strings.Contains(err.Error(), "made-up-key") {
+		t.Errorf("TrackerEnv(missing) = %v, %v, want a refusal naming only AWS_SECRET_ACCESS_KEY", got, err)
+	}
+
+	// A malformed env list is refused, with no value in the message.
+	for _, envList := range []string{"", "AWS_ACCESS_KEY_ID,AWS_ACCESS_KEY_ID", "lowercase", "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY"} {
+		bad := schema.FactoryTracker{Project: "acme/bad", Settings: map[string]string{"auth": "env", "env": envList}}
+		if _, err := h.TrackerEnv(ctx, bad); err == nil || strings.Contains(err.Error(), "made-up-key") {
+			t.Errorf("TrackerEnv(env=%q) = %v, want a refusal holding no value", envList, err)
+		}
+	}
+}
+
 func TestACommandIsGivenNoCredentialVariable(t *testing.T) {
 	t.Parallel()
 	seen := filepath.Join(t.TempDir(), "seen")
