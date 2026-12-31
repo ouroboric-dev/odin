@@ -124,11 +124,18 @@ const goodStep = "    - actions: [ { write: { path: build.txt, content: \"done\\
 // judged runs a loop of one node whose sessions fail as steps say and then work, with a gateway that reports reports.
 func judged(t *testing.T, steps string, reports ...gateway.Report) (*run.Run, *fakeGateway, Outcome, *waits) {
 	t.Helper()
+	return judgedAt(t, func(*run.Run) {}, steps, reports...)
+}
+
+// judgedAt is judged with place called on the run before it goes on.
+func judgedAt(t *testing.T, place func(*run.Run), steps string, reports ...gateway.Report) (*run.Run, *fakeGateway, Outcome, *waits) {
+	t.Helper()
 	w := &waits{}
 	r := startWith(t, setup{pack: unitCheck, nodes: loopNode, script: "steps:\n  build:\n" + steps + goodStep, hooks: hooks(w)})
 	f := newFake()
 	f.reports["build"] = reports
 	r.Gateway = f
+	place(r)
 	for role, a := range r.Setup.Agents {
 		r.Setup.Agents[role] = wrapped{a, capping}
 	}
@@ -246,6 +253,146 @@ func TestHowAFailedSessionIsJudged(t *testing.T) {
 			}
 		})
 	}
+}
+
+// inside is the report of a session at an endpoint of protocol openai whose last answer began with a 200 and then held
+// an error with code, or with none for 0; cut says that the answer was not whole either.
+func inside(code int, cut bool) gateway.Report {
+	r := asked(gateway.Answer{Path: "/v1/chat/completions", Status: 200, Size: 10, Failed: &gateway.Failure{}, Cut: cut})
+	if code != 0 {
+		r.Last.Failed.Code = &code
+	}
+	r.Cut = cut
+	return r
+}
+
+// cutWith is that of one whose last answer broke after status; 0 is a connection that broke before one.
+func cutWith(status int) gateway.Report {
+	r := asked(gateway.Answer{Path: "/v1/chat/completions", Status: status, Size: 10, Cut: true})
+	r.Cut = true
+	return r
+}
+
+// atHome puts every step of r at an endpoint of the operator's own.
+func atHome(r *run.Run) {
+	for i := range r.Setup.Steps {
+		r.Setup.Steps[i].Endpoint = "home"
+	}
+}
+
+// The table of model-endpoints, R25. A run that failed ends with exit code 1, and a paused one with 4 (internal/cli).
+func TestHowAFailedSessionAtOpenAIIsJudged(t *testing.T) {
+	t.Parallel()
+	const (
+		stops       = "stops"                   // at the first try, a fault of the factory
+		pauses      = "pauses"                  // at the first try
+		again       = "tries again, then stops" // after four tries
+		againPauses = "tries again, then pauses"
+	)
+	rejected := answered(401, "")
+	rejected.Rejected = true
+	refused := cutWith(0) // no connection was made: the gateway's report holds no answer
+	refused.Last = nil
+	afterGood := cutWith(0)
+	afterGood.Last = &gateway.Answer{Path: "/v1/chat/completions", Status: 200, Size: 10}
+	type row struct {
+		report gateway.Report
+		what   string
+		says   string
+	}
+	rows := map[string]row{
+		"a 401 that is confirmed":                     {rejected, stops, "endpoints.claude: the provider rejected the token (401), twice."},
+		"a 401 that nothing confirmed":                {answered(401, ""), stops, "did not confirm"},
+		"402":                                         {answered(402, ""), pauses, "402"},
+		"429":                                         {answered(429, ""), againPauses, "429"},
+		"a 402 inside a stream":                       {inside(402, false), pauses, "402"},
+		"a 429 inside a stream":                       {inside(429, false), againPauses, "429"},
+		"a 400 inside a stream":                       {inside(400, false), stops, "400"},
+		"a 503 inside a stream":                       {inside(503, false), again, "503"},
+		"an error with no code inside a stream":       {inside(0, false), again, "with no code"},
+		"a cut with the code 402":                     {inside(402, true), pauses, "402"},
+		"a cut with the code 429":                     {inside(429, true), againPauses, "429"},
+		"a cut with the code 403":                     {inside(403, true), stops, "403"},
+		"a cut with the code 502":                     {inside(502, true), again, "502"},
+		"a cut with an error with no code":            {inside(0, true), again, "with no code"},
+		"a cut with the status 402":                   {cutWith(402), pauses, "402"},
+		"a cut with the status 429":                   {cutWith(429), againPauses, "429"},
+		"a cut with the status 404":                   {cutWith(404), stops, "404"},
+		"a cut with the status 500":                   {cutWith(500), again, "500"},
+		"a 409 inside a stream":                       {inside(409, false), stops, "409"},
+		"a cut with the status 302":                   {cutWith(302), again, "broke"},
+		"a cut with a status of success":              {cutWith(200), again, "broke"},
+		"a cut with no status":                        {cutWith(0), again, "broke"},
+		"no connection was made":                      {refused, again, "broke"},
+		"no connection was made, after a good answer": {afterGood, again, "broke"},
+	}
+	for _, status := range []int{400, 403, 404, 413, 422, 302, 405, 409, 410, 415, 451} { // the last six have no row of their own
+		rows[fmt.Sprint(status)] = row{answered(status, ""), stops, fmt.Sprint(status)}
+	}
+	for _, status := range []int{408, 500, 502, 503, 504, 529} {
+		rows[fmt.Sprint(status)] = row{answered(status, ""), again, fmt.Sprint(status)}
+	}
+	for name, c := range rows {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tries, status := 1, run.StatusFailed
+			if c.what == again || c.what == againPauses {
+				tries = 4
+			}
+			if c.what == pauses || c.what == againPauses {
+				status = run.StatusPaused
+			}
+			four := []gateway.Report{c.report, c.report, c.report, c.report}
+			r, f, out, w := judgedAt(t, atHome, strings.Repeat(failStep("agent", words), tries), four[:tries]...)
+			if out.Status != status || f.begun["build"] != tries || len(w.got) != tries-1 {
+				t.Fatalf("Advance() = %+v after %d tries; want %s after %d", out, f.begun["build"], status, tries)
+			}
+			msg := out.Err.Error()
+			if !strings.Contains(msg, c.says) || strings.Contains(msg, words) || !strings.Contains(msg, "uncommitted work") {
+				t.Errorf("the message lacks %q or what the leaf holds, or has the program's words: %s", c.says, msg)
+			}
+			if !c.report.Rejected && c.says != "broke" && !strings.Contains(msg, "the endpoint home ") {
+				t.Errorf("the message does not name the endpoint: %s", msg)
+			}
+			if strings.Contains(ledgerText(t, r), "anthropic-") { // also in the line of each retry
+				t.Error("the ledger speaks of a header of claude")
+			}
+			if got := attempt(resumed(t, r)); got != 1 {
+				t.Errorf("loop attempt = %d, want 1", got)
+			}
+		})
+	}
+	t.Run("a good answer in between", func(t *testing.T) {
+		t.Parallel()
+		r, f, out, _ := judgedAt(t, atHome, strings.Repeat(failStep("agent", words), 3), answered(429, ""), answered(503, ""), inside(0, true))
+		if out.Status != run.StatusDone || f.begun["build"] != 4 || attempt(r) != 1 {
+			t.Errorf("Advance() = %+v, %d tries, attempt %d", out, f.begun["build"], attempt(r))
+		}
+	})
+	// The rest of the table is that of claude.
+	t.Run("a refusal of the gateway", func(t *testing.T) {
+		t.Parallel()
+		_, _, out, _ := judgedAt(t, atHome, failStep("agent", words), refusedReport("a field", "speed", 403))
+		if out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), `a field: "speed"`) {
+			t.Errorf("Advance() = %+v", out)
+		}
+	})
+	t.Run("a cap is before an answer", func(t *testing.T) {
+		t.Parallel()
+		r, _, out, _ := judgedAt(t, atHome, failStep("token-limit", "over its limit"), answered(402, ""))
+		if out.Status != run.StatusDone || attempt(r) != 2 {
+			t.Errorf("Advance() = %+v, attempt %d; want the cap's", out, attempt(r))
+		}
+	})
+	t.Run("a gateway that gave up is before a 5xx", func(t *testing.T) {
+		t.Parallel()
+		lost := answered(503, "")
+		lost.Gone = lostGateway{}
+		_, f, out, _ := judgedAt(t, atHome, failStep("agent", words), lost)
+		if out.Status != run.StatusFailed || f.begun["build"] != 1 || !NoResumeHint(out.Err) {
+			t.Errorf("Advance() = %+v after %d tries", out, f.begun["build"])
+		}
+	})
 }
 
 func TestTheFirstRowThatFitsIsJudged(t *testing.T) {

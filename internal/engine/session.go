@@ -244,7 +244,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		}
 		// A session that the operator interrupted is not judged.
 		if gs != nil && ctx.Err() == nil {
-			res, runErr = judge(r, res, runErr, report, atCap, try > r.Setup.Backoff.Retries)
+			res, runErr = judgeAt(st.Endpoint, r, res, runErr, report, atCap, try > r.Setup.Backoff.Retries)
 			gatewayWarnings(r, report, runErr == nil && res.Status != gungnir.StatusFailed)
 		} else if r.Gateway != nil && ctx.Err() == nil {
 			select {

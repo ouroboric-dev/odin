@@ -1,7 +1,8 @@
 package engine
 
-// How a failed session of a run with a gateway is judged (change credential-gateway-claude-code, R19 and R20): by what
-// the gateway reported of it, and never by the program's words, which say "Failed to authenticate" for every 403.
+// How a failed session of a run with a gateway is judged (changes credential-gateway-claude-code, R19 and
+// R20, and model-endpoints, R25): by what the gateway reported of it, and never by the program's words, which say
+// "Failed to authenticate" for every 403.
 // docs/architecture.md §Gateway holds the table.
 
 import (
@@ -10,9 +11,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/gateway"
@@ -58,10 +61,44 @@ func atItsCap(tctx context.Context, res gungnir.Result, err error) bool {
 		err != nil && strings.HasSuffix(err.Error(), ": the session was ended as stalled")
 }
 
-// judge returns how a session with a gateway ended: the adapter's result and error, or a *gungnir.SessionError of its
+// failed is what the last answer of a session at an endpoint of protocol openai failed with: its HTTP status, or the code
+// of the error inside an answer that began well, which is a 500 when it gave none. It is 0 for an answer that did not
+// fail, and for a cut that says neither. words is the same for a person.
+func failed(a gateway.Answer) (code int, words string) {
+	switch {
+	case a.Failed != nil && a.Failed.Code == nil:
+		return 500, "an error with no code inside its answer"
+	case a.Failed != nil:
+		return *a.Failed.Code, fmt.Sprintf("the error %d inside its answer", *a.Failed.Code)
+	case a.Status >= 400, a.Status >= 300 && !a.Cut: // the gateway follows no redirect
+		return a.Status, strconv.Itoa(a.Status)
+	}
+	return 0, ""
+}
+
+// openAIKind is the table of model-endpoints, R25, for the code that an endpoint of protocol openai failed with; "" for 0. A
+// code that it does not name is a fault of the factory as a 400 is: a loop's attempts are for the work of the model.
+func openAIKind(code int, lastTry bool) gungnir.FailureKind {
+	switch {
+	case code == 0:
+		return ""
+	case code == 402, code == 429 && lastTry:
+		return gungnir.FailureQuota
+	case code == 408, code == 429, code >= 500:
+		return gungnir.FailureTransient
+	}
+	return gungnir.FailureInfra // a 401 that is confirmed is Report.Rejected
+}
+
+// judge is judgeAt for claude.
+func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped, lastTry bool) (gungnir.Result, error) {
+	return judgeAt(schema.EndpointClaude, r, res, err, rep, capped, lastTry)
+}
+
+// judgeAt returns how a session at the endpoint at ended: the adapter's result and error, or a *gungnir.SessionError of its
 // own when the report decides. The first row of R19 that fits decides. A session that succeeded is not judged. lastTry
 // says that no retry is left.
-func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped, lastTry bool) (gungnir.Result, error) {
+func judgeAt(at string, r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped, lastTry bool) (gungnir.Result, error) {
 	if err == nil && res.Status != gungnir.StatusFailed {
 		return res, nil
 	}
@@ -81,6 +118,13 @@ func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped
 	if capped {
 		return res, err
 	}
+	claude := at == schema.EndpointClaude || at == "" // "" is an agent that asks no model
+	var kind gungnir.FailureKind                      // of the table for openai, and what it says
+	var answer string
+	if rep.Last != nil && !claude {
+		code, said := failed(*rep.Last)
+		kind, answer = openAIKind(code, lastTry), "the endpoint "+at+" answers this session with "+said
+	}
 	if last := rep.Last; last != nil {
 		switch {
 		case last.Kind != "":
@@ -89,6 +133,13 @@ func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped
 				return as(gungnir.FailureInfra, msg+notAgain, true)
 			}
 			return as(gungnir.FailureInfra, msg, false)
+		case kind == gungnir.FailureInfra && last.Status == 401:
+			return factory(answer + ", and the gateway's own request did not confirm that the credential is rejected.")
+		case kind == gungnir.FailureInfra:
+			return factory(answer + ".")
+		case kind == gungnir.FailureQuota:
+			return as(kind, answer+"."+held, false)
+		case !claude: // what is tried again comes after a gateway that ended
 		case last.Status == 401:
 			return factory("the provider answers this session 401" + inBrackets(last.Type) + ", and the gateway's own request did not confirm that the token is rejected.")
 		case last.Status == 403:
@@ -124,6 +175,8 @@ func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped
 		return transient("the gateway ended while the session ran: " + rep.Gone.Error() + ".")
 	case rep.Died != nil: // it was started again, and no answer of the session followed
 		return transient("the gateway ended while the session ran: " + rep.Died.Error() + ".")
+	case kind == gungnir.FailureTransient:
+		return transient(answer + ".")
 	case rep.Cut:
 		return transient("the connection to the provider broke, and no answer followed.")
 	case rep.NoReport:
