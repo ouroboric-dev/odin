@@ -24,6 +24,8 @@ type Engines struct {
 	OnOpen func() error
 	// OnClose, if set, runs while a gateway is closed.
 	OnClose func()
+	// Fail, if set, is why the gateway of an endpoint does not start.
+	Fail func(endpoint string) error
 	// Status, when not 0, is the status of the provider's last answer to each session; 401 also rejects the token.
 	Status int
 	// OnBegin, if set, sees each session that begins.
@@ -67,12 +69,20 @@ func (e *Engines) Open(ctx context.Context, _ string, _ sandbox.Config, _ string
 	}
 	var out []gateway.Running
 	for _, one := range at {
-		token := ""
+		token, err := "", error(nil)
 		if one.Token != nil {
-			var err error
-			if token, err = one.Token(ctx); err != nil {
-				return nil, err
-			}
+			token, err = one.Token(ctx)
+		}
+		if err == nil && e.Fail != nil {
+			err = e.Fail(one.Name)
+		}
+		if err != nil && one.Without != nil {
+			one.Without(err)
+			out = append(out, nil)
+			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		g := &running{e: e, name: one.Name, rejected: make(chan struct{}), givenUp: make(chan struct{})}
 		e.At, e.Tokens, e.running = append(e.At, one), append(e.Tokens, token), append(e.running, g)

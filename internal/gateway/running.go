@@ -77,7 +77,9 @@ func (Podman) Open(ctx context.Context, engine string, cfg sandbox.Config, dir s
 	}
 	out := make([]Running, len(all))
 	for i, g := range all {
-		out[i] = running{g}
+		if g != nil {
+			out[i] = running{g}
+		}
 	}
 	return out, nil
 }

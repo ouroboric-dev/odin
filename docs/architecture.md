@@ -1619,7 +1619,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   CREDENTIAL, or ends in _PAT`. No message shows a value that may be the credential itself, pasted where its variable or
   its command belongs: a variable that is not set and has lower case letters, or the program of a command when there is
   no such program. The message names the key of the config and says why the value is missing.
-- No session and no adapter gets a credential: the run's gateway holds the one of `claude`. A `ygg` that the
+- No session and no adapter gets a credential: the gateway of each endpoint holds the one of its own. A `ygg` that the
   dashboard or the graph editor starts gets the environment the server was started with, so that it works when
   the source is the environment. The adapter of the tracker is handed its token as `YGG_TRACKER_TOKEN`.
 - The environment is the weakest source: the system still shows the environment a process was started with, in
@@ -1843,7 +1843,7 @@ sandbox opens no host of a provider.
 - **For each `ygg` that works on the run, and only when a step needs one.** Without such a step nothing is looked up and
   the engine is not asked. `gateway.Open` opens all of them in one call, before the first sandbox that can hold a
   session: the credentials and the addresses of all are there before anything is made, and one that cannot be started
-  ends the others too. Two endpoints at one server have two gateways.
+  ends the others too, unless only done steps use it. Two endpoints at one server have two gateways.
 - **Before the engine**, a run id that is none is refused: an empty one would match the gateway of every run.
 - **Before a token**, `ygg` sets its own core limit to 0, which what it starts afterwards inherits, and removes what a
   killed `ygg` left of the run: the containers with the label `dev.ouroboric.ygg.gateway` and the run's id, then the
@@ -1859,7 +1859,14 @@ sandbox opens no host of a provider.
 - **The endpoint** of a gateway is one of the config (`gateway.Endpoint`: its name, its `url`,
   the socket for a server on this machine, and what gives its credential, or nothing). A `url` that no gateway serves, a
   server on this machine without a socket, and `claude` or `openrouter` without a credential are refused before the
-  credential's command runs. `ygg` opens a gateway for `claude` alone today.
+  credential's command runs.
+- **An endpoint that only done steps use** (change model-endpoints) never refuses, stops or fails a run. Its gateway is
+  there for a rejection that sends the work back. When the choice of the run (`--serve`, a run file, `serve`) does not
+  name it, it is not opened, and its credential is not asked for. Else it is opened as the others are. When its credential
+  cannot be had, when its gateway does not start, or when the gateway is given up later, `ygg` says so once and the run
+  goes on. When work goes back to such a step while its endpoint is not open, the run stops before the session, with exit
+  code 1 and no attempt spent. The message names the step, the endpoint and the `ygg run resume` that opens it. The
+  record keeps the place of a done step. A done step whose endpoint is no longer in the config is still refused.
 - **The addresses.** `ygg` looks up the name of the endpoint, `api.anthropic.com` for `claude`, on the host and takes the IPv4 addresses alone, and again every
   five minutes. A first look-up that gives none stops the run. A later one keeps those of before.
 - **An address that is refused** (`address.go`; change model-endpoints, R14). At each look-up `ygg` refuses an address

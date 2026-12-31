@@ -665,7 +665,7 @@ func TestAnItemRunAsksForItsTrackersToken(t *testing.T) {
 	})
 }
 
-// Each command that takes a run up again refuses with no source and records nothing. With one, the same command is
+// Each command that takes a run up again, with a step left that needs a source, refuses with none and records nothing. With one, the same command is
 // taken: it records what it was given, and only then does the run fail, at the engine that is not there.
 //
 // serial: puts a stand-in for the engine's client on PATH.
@@ -677,7 +677,7 @@ func TestApproveRefusedForNoSourceIsNotRecorded(t *testing.T) {
 		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t)); code != ExitStopped {
 			t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
 		}
-		claudeRole(t, config, "planner")
+		claudeRole(t, config, "implementer")
 		return dir, config, runID(t, dir)
 	}
 	refusedThenTaken := func(t *testing.T, dir, id, event string, args ...string) {
@@ -731,7 +731,7 @@ func TestApproveRefusedForNoSourceIsNotRecorded(t *testing.T) {
 			t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
 		}
 		id := runID(t, dir)
-		claudeRole(t, cfg, "planner")
+		claudeRole(t, cfg, "implementer")
 		refusedThenTaken(t, dir, id, "task_retried", "retry", id, "gallery-T002")
 	})
 }
