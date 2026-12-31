@@ -11,7 +11,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/gateway"
@@ -253,18 +252,26 @@ func TestASmallRequestIsAskedAgain(t *testing.T) {
 		"a refused name":              {[]gateway.Small{{Refused: "made up"}}, 1, "since it refuses made up"},
 		"signed reasoning, not whole": {[]gateway.Small{{Status: 200, Signed: true}}, 1, "signed reasoning"},
 	} {
-		for _, at := range []string{"claude sonnet  claude-code", "rack qwen"} {
+		for _, at := range []string{"claude sonnet  claude-code", "home qwen"} {
 			r, f := smallRun(t, "a", at)
+			r.Setup.Config.Endpoints = setupAt().Config.Endpoints
 			var w []time.Duration
 			r.Setup.Sleep = func(_ context.Context, d time.Duration) error { w = append(w, d); return nil }
 			var said []string
 			r.Say = func(line string) { said = append(said, line) }
-			tries, counted := 0, 0
+			tries := 0
 			f.small = func(context.Context, string) (*gateway.Small, error) {
 				tries++
-				return &c.answers[min(tries, len(c.answers))-1], nil
+				a := c.answers[min(tries, len(c.answers))-1]
+				a.Size, a.Spent = 5, known(10, 0, 0, 0, nil)
+				return &a, nil
 			}
-			err := smallRequest(t.Context(), r, r.Setup.Steps, func(gungnir.Usage) { counted++ })
+			var got smallTries
+			err := smallRequest(t.Context(), r, r.Setup.Steps, &got)
+			counted := int(got.used.InTok / 10)
+			if at != "home qwen" { // claude does not say what a small request used
+				counted = tries
+			}
 			if (err == nil) != (c.says == "") || err != nil && !strings.Contains(err.Error(), c.says) {
 				t.Errorf("%s at %s: %v, want %q", name, at, err, c.says)
 			}
@@ -280,7 +287,7 @@ func TestASmallRequestIsAskedAgain(t *testing.T) {
 	defer cancel()
 	r.Setup.Sleep = func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }
 	f.small = func(context.Context, string) (*gateway.Small, error) { return &gateway.Small{Status: 502}, nil }
-	if err := smallRequest(ctx, r, r.Setup.Steps, func(gungnir.Usage) {}); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "fault") {
+	if err := smallRequest(ctx, r, r.Setup.Steps, &smallTries{}); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "fault") {
 		t.Errorf("an interrupt while it waits: %v", err)
 	}
 }
@@ -306,16 +313,16 @@ func TestASmallRequestThatTakesLong(t *testing.T) {
 					return &gateway.Small{Size: 500, Spent: &gateway.Spent{}}, nil // sent, and the time ran out
 				}
 				r.Setup.Config.Endpoints = setupAt().Config.Endpoints
-				var spent gungnir.Usage
-				counted := 0
-				err := smallRequest(t.Context(), r, r.Setup.Steps, func(u gungnir.Usage) { spent = spent.Add(u); counted++ })
+				var got smallTries
+				err := smallRequest(t.Context(), r, r.Setup.Steps, &got)
+				spent := got.used
 				time.Sleep(time.Minute) // nothing is said once the answer is there
 				synctest.Wait()
 				own := strings.HasPrefix(at, "home")
 				if takes == 5*time.Minute && at == "home qwen" && !near(spent.BilledUSD, 0.0005+shortest) {
 					t.Errorf("no answer in time is billed $%v, want that of one request", spent.BilledUSD)
 				}
-				if tries != 1 || counted != 1 || len(said) != min(1, int(takes/(15*time.Second))) {
+				if tries != 1 || len(said) != min(1, int(takes/(15*time.Second))) {
 					t.Errorf("%s, %s: %d tries, and said %q", at, takes, tries, said)
 				}
 				for _, line := range said {

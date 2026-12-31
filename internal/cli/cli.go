@@ -1226,7 +1226,7 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 	}
 	u := s.Usage
 	shell.Tell(c.out, "usage:    %d tokens in, %d out, %d from cache; %d turns; $%.4f%s\n",
-		u.InTok, u.OutTok, u.CacheTok, u.Turns, u.CostUSD, estimated(u))
+		u.InTok, u.OutTok, u.CacheTok, u.Turns, u.CostUSD, estimated(u.CostEstimated))
 	if line := capsLine(s); line != "" {
 		shell.Tell(c.out, "caps:     %s\n", line)
 	}
@@ -1346,9 +1346,9 @@ func capsLine(s *run.State) string {
 	return describeCaps(cfg, s.Usage, day)
 }
 
-// estimated marks a cost of u: a part of it, or all, is an estimate.
-func estimated(u gungnir.Usage) string {
-	if u.CostEstimated {
+// estimated marks a sum of which a part, or all, is an estimate.
+func estimated(is bool) string {
+	if is {
 		return " (estimated)"
 	}
 	return ""
@@ -1360,7 +1360,7 @@ func describeCaps(cfg *schema.Factory, runUse, dayUse gungnir.Usage) string {
 		out := fmt.Sprintf("%d of %d tokens, %d of %d turns", u.CapTokens(), c.Tokens, u.Turns, c.Turns)
 		// A config from before endpoints does not say here who was paid, but its dollar cap does.
 		if cfg.PaysPerToken() || len(cfg.Endpoints) == 0 && c.USD > 0 {
-			out += fmt.Sprintf(", $%.4f%s billed of $%.4f", u.BilledUSD, estimated(u), c.USD)
+			out += fmt.Sprintf(", $%.4f%s billed of $%.4f", u.BilledUSD, estimated(u.BilledEstimated), c.USD)
 		}
 		return out
 	}

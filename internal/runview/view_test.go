@@ -459,3 +459,18 @@ func TestTheViewSaysUntilWhenAProcessWaits(t *testing.T) {
 		t.Errorf("waiting = %+v; want until %s", w, until)
 	}
 }
+
+// The marks of a usage that run.json has and the view does not say keep no view from being written.
+func TestTheViewTakesEachMarkOfTheUsage(t *testing.T) {
+	t.Parallel()
+	dir := copyRun(t, fixture(t, "Done"), func(s *run.State) {
+		s.Usage.CostEstimated, s.Usage.BilledEstimated, s.Usage.CostFromGateway = true, true, true
+	})
+	data, err := json.Marshal(build(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(schema.ContractRunView, data); err != nil {
+		t.Error(err)
+	}
+}

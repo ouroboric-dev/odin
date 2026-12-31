@@ -17,7 +17,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// smallNode is the name under which the spend journal has the small requests.
+// smallNode is the name under which the spend journal has each small request.
 const smallNode = "small-requests"
 
 // smallBytes is more than a small request has: the size of one whose gateway ended before it said it.
@@ -76,6 +76,7 @@ func (p place) add(u *gungnir.Usage, usd float64, estimated bool) {
 	u.CostFromGateway = true
 	if p.paid {
 		u.BilledUSD += usd
+		u.BilledEstimated = u.BilledEstimated || estimated
 	}
 }
 
@@ -85,11 +86,11 @@ func withCost(s *run.Setup, st run.Step, u gungnir.Usage, rep gateway.Report) gu
 	if !ok {
 		// A subscription's session has a cost figure, what it would cost on the API, and bills nothing (spec §7.4).
 		if s.Paid(st) {
-			u.BilledUSD = u.CostUSD
+			u.BilledUSD, u.BilledEstimated = u.CostUSD, u.CostEstimated
 		}
 		return u
 	}
-	u.CostUSD, u.CostEstimated, u.BilledUSD = 0, false, 0
+	u.CostUSD, u.CostEstimated, u.BilledUSD, u.BilledEstimated = 0, false, 0, false
 	program := p.atPrice(u.InTok, u.CacheTok, 0, u.OutTok)
 	u = moreTokens(u, rep.Sent)
 	for _, a := range rep.Sent {
@@ -200,7 +201,7 @@ func (p place) small() place {
 	return p
 }
 
-// costOfSmall is what the small request for st cost, with those that had no answer.
+// costOfSmall is what the small request for st used, with those that had no answer.
 func costOfSmall(s *run.Setup, st run.Step, a *gateway.Small) gungnir.Usage {
 	var u gungnir.Usage
 	p, ok := placeOf(s, st)
@@ -211,6 +212,10 @@ func costOfSmall(s *run.Setup, st run.Step, a *gateway.Small) gungnir.Usage {
 	if a.Size > 0 { // it was sent
 		usd, estimated := p.cost(gateway.Answer{Status: a.Status, Size: a.Size, Spent: a.Spent}, 1)
 		p.add(&u, usd, estimated)
+		if a.Spent != nil && a.Spent.Tokens != nil {
+			t := a.Spent.Tokens
+			u.InTok, u.OutTok, u.CacheTok = max(0, t.Input-t.Cached), t.Output, t.Cached
+		}
 	}
 	if a.Lost > 0 {
 		usd, estimated := p.cost(gateway.Answer{Size: a.Lost * smallBytes}, a.Lost)
@@ -227,13 +232,18 @@ func beginCounted(ctx context.Context, r *run.Run, sp sessionSpec) (gs run.Gatew
 	}
 	released(ctx, func() {
 		err = beforeSessions(ctx, r, func() error {
-			var small gungnir.Usage
-			err := askSmall(ctx, r, &small)
-			if small == (gungnir.Usage{}) {
+			lines, err := askSmall(ctx, r)
+			if len(lines) == 0 {
 				return err
 			}
 			var serr error
-			locked(ctx, func() { serr = errors.Join(r.Spend(smallNode, small), r.Save()) })
+			locked(ctx, func() {
+				// Each is an entry of its own: what a provider billed is no estimate because of another one's.
+				for _, l := range lines {
+					serr = errors.Join(serr, r.Spend(smallNode, l.used), r.Log(l.event(r.Setup)))
+				}
+				serr = errors.Join(serr, r.Save())
+			})
 			return cmp.Or(err, serr)
 		})
 	})

@@ -30,7 +30,7 @@ var evidenceEvents = map[string]bool{
 	"finding_closed": true, "finding_reopened": true, "retry": true, "escalation": true,
 	"policy_violation": true, "budget_warning": true, "sandbox_up": true, "sandbox_down": true,
 	"realm_loaded": true, "repo_created": true, "docs_published": true, "tasks_ready": true,
-	"node_returned": true, "task_started": true, "task_done": true, "task_blocked": true,
+	"node_returned": true, "small_request": true, "task_started": true, "task_done": true, "task_blocked": true,
 }
 
 var secretPatterns = []*regexp.Regexp{
@@ -263,15 +263,13 @@ func (c *command) foldersOf(dir, config string) []string {
 }
 
 // pathOfModel reports whether an endpoint's own name of a model is the path of a file, by which llama-server and vLLM call
-// one that got no name. It can name a person. acme/model is no path.
+// one that got no name. It can name a person. acme/model is no path; more folders than one are taken for one.
 func pathOfModel(name string) bool {
-	for _, start := range []string{"/", "./", "../", "~/"} {
-		if strings.HasPrefix(name, start) {
-			return true
-		}
-	}
-	return strings.Contains(name, `\`) || strings.Contains(name, "/") && strings.HasSuffix(strings.ToLower(name), ".gguf")
+	return pathForm.MatchString(name) || strings.Count(name, "/") > 1 || strings.Contains(name, "/") && strings.Contains(strings.ToLower(name), ".gguf")
 }
+
+// pathForm is what a path has and no name: how it begins, with a drive too, or a backslash.
+var pathForm = regexp.MustCompile(`^(/|\./|\.\./|~|\$|[A-Za-z]:/)|\\`)
 
 // reportRedact runs ygg run report --redact: evidence of a run, safe to paste. It writes no file.
 func (c *command) reportRedact(project, id, config, output string) int {
@@ -306,7 +304,7 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		return c.refuse(err)
 	}
 
-	var models []string // the endpoints' own names of them
+	var models, urls []string // the endpoints' own names of them, and where the endpoints are
 	configs := []string{config}
 	if s, err := run.LoadStateToRead(run.Dir(project, id)); err == nil {
 		configs = append(configs, s.ConfigPath)
@@ -317,6 +315,7 @@ func (c *command) reportRedact(project, id, config, output string) int {
 	for _, path := range configs {
 		if cfg, err := loadOldFactory(path); path != "" && err == nil {
 			for _, e := range cfg.Endpoints {
+				urls = append(urls, e.URL)
 				for _, m := range e.Models {
 					models = append(models, m.As)
 				}
@@ -378,6 +377,11 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		}
 	}
 	folders := c.foldersOf(run.Dir(project, id), config)
+	// The addresses last: a path of the others can hold a host's name, and would not be found without it.
+	text := cutAddresses(cutFolders(redact(b.String(), c.env(), hidden), folders), urls)
+	b.Reset()
+	b.WriteString(text)
+	// The one print of this command that a test allows. It cuts what is cut already, and finds nothing more.
 	fmt.Fprint(c.out, cutFolders(redact(b.String(), c.env(), hidden), folders))
 	return ExitDone
 }

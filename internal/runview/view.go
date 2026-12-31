@@ -199,6 +199,7 @@ func (b *builder) head(lockAnswer string) schema.RunViewHead {
 	st := b.st
 	h := schema.RunViewHead{ID: st.ID, Graph: st.Graph, GraphVersion: st.GraphVersion, Mode: string(st.Mode), Status: string(st.Status),
 		State: b.state, Lock: lockAnswer, Created: st.Created, Updated: st.Updated, Usage: st.Usage, Error: note(st.Error), Position: st.Position}
+	h.Usage.CostFromGateway, h.Usage.BilledEstimated = false, false // the view's contract has neither
 	if st.Paused != nil {
 		h.Paused = &schema.RunViewPause{Node: metrics.Clean(st.Paused.Node), Reason: note(st.Paused.Reason), Since: st.Paused.Since}
 	}

@@ -36,6 +36,8 @@ type Usage struct {
 	Sessions      int     `json:"sessions"`
 	LocalSessions int     `json:"local_sessions,omitempty"` // of Sessions: those a local model ran, which bill nothing
 	Unpriced      int     `json:"unpriced_sessions"`        // sessions with tokens and no cost: their cost is unknown, not zero (B-107)
+
+	BilledEstimated bool `json:"-"` // a part of BilledUSD, or all, is an estimate; printed, in no record
 }
 
 func (u *Usage) add(o Usage) {
@@ -50,6 +52,7 @@ func (u *Usage) add(o Usage) {
 	u.Sessions += o.Sessions
 	u.LocalSessions += o.LocalSessions
 	u.Unpriced += o.Unpriced
+	u.BilledEstimated = u.BilledEstimated || o.BilledEstimated
 }
 
 // Time is the run's clock. Elapsed runs from the first line to the run's end, or to the last line of a run that
@@ -83,7 +86,8 @@ type Run struct {
 	Realms          map[string]string            `json:"realms"`          // realm name: version
 	Time            Time                         `json:"time"`
 	Usage           Usage                        `json:"usage"`
-	ByRole          map[string]Usage             `json:"by_role"` // "role adapter model", and " at endpoint" where the ledger has it: what its sessions used
+	ByRole          map[string]Usage             `json:"by_role"`                  // "role adapter model", and " at endpoint" where the ledger has it: what its sessions used
+	SmallRequests   *Usage                       `json:"small_requests,omitempty"` // of Usage: what the small requests before the first session used, in no role and no session
 	Tasks           []Task                       `json:"tasks"`
 	Leaves          map[string]Group             `json:"leaves"`
 	BlockedTasks    []BlockedTask                `json:"blocked_tasks"`
