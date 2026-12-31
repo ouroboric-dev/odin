@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/realm"
@@ -167,13 +168,15 @@ func Look(o Options, u *schema.Umbrella) (*Table, error) {
 }
 
 // refusedByGateways makes the refusals of checkGateway that need no run. A realm that cannot be loaded is left to the run, and so
-// are the umbrellas below u, which are not read here.
+// are the umbrellas below u, which are not read here, and the services of a runtime realm and of the graph's own pack: which of
+// them a sandbox gets is the run's to say.
 func (c *checked) refusedByGateways(u *schema.Umbrella) error {
 	at := (&Setup{Steps: c.steps}).Endpoints()
 	if len(at) == 0 {
 		return nil
 	}
 	var realms []*realm.Realm
+	var svcs []gungnir.Service // that a leaf's sandbox has in any case
 	if c.pack != nil && c.pack.Pack.HoldsRecipe() {
 		realms = append(realms, c.pack)
 	}
@@ -187,6 +190,9 @@ func (c *checked) refusedByGateways(u *schema.Umbrella) error {
 			if dir, err := store.Find(p.Realm); err == nil {
 				if r, err := realm.Load(dir); err == nil {
 					realms = append(realms, r)
+					if p.Where != schema.RuntimeWhere {
+						svcs = append(svcs, r.Pack.ServiceList()...)
+					}
 				}
 			}
 		}
@@ -195,6 +201,9 @@ func (c *checked) refusedByGateways(u *schema.Umbrella) error {
 		if err := RefusedRealm(c.cfg, r); err != nil {
 			return err
 		}
+	}
+	if err := noTakenName(c.cfg.Endpoints, svcs); err != nil {
+		return err
 	}
 	for _, name := range at {
 		if err := RefusedServer(c.cfg.Endpoints[name]); err != nil {

@@ -148,6 +148,11 @@ func TestALookRefusesWhatTheGatewaysWould(t *testing.T) {
 	}
 	put("open", "models.example")
 	put("closed", "proxy.golang.org")
+	put("serves", "proxy.golang.org")
+	pack := filepath.Join(store, "serves", "pack.yaml")
+	if err := os.WriteFile(pack, append(mustRead(t, pack), service("rack")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	leaf := func(realm string) *schema.Umbrella {
 		return &schema.Umbrella{Children: map[string]schema.Child{"repos/app": {Kind: schema.ChildLeaf, Realm: realm, RealmVersion: "0.1.0"}}}
 	}
@@ -167,6 +172,7 @@ func TestALookRefusesWhatTheGatewaysWould(t *testing.T) {
 		"the realm of a leaf":                   {glimmer, "near", toySandbox(t), leaf("open"), os.Getenv("XDG_RUNTIME_DIR"), realm},
 		"the runtime realm":                     {glimmer, "near", toySandbox(t), &schema.Umbrella{Runtime: "open", RuntimeVersion: "0.1.0"}, os.Getenv("XDG_RUNTIME_DIR"), realm},
 		"the graph's own pack":                  {glimmer, "near", opens, nil, os.Getenv("XDG_RUNTIME_DIR"), "the realm toy-sandbox opens the host of endpoints.far "},
+		"a service of a leaf's realm":           {glimmer, "near", toySandbox(t), leaf("serves"), os.Getenv("XDG_RUNTIME_DIR"), "a service has the name of the host of endpoints.rack,"},
 		"no step needs a gateway":               {scripted, "", opens, leaf("open"), "", ""},
 		"no runtime folder":                     {glimmer, "near", toySandbox(t), nil, "", "endpoints.near: the socket of a model server: XDG_RUNTIME_DIR is not set"},
 		"a runtime folder with too long a path": {glimmer, "near", toySandbox(t), nil, long, "endpoints.near: the socket of a model server: "},
@@ -178,7 +184,7 @@ func TestALookRefusesWhatTheGatewaysWould(t *testing.T) {
 				return "{ url: '" + url + "', paid: false, models: { glimmer: { context: 32768, output: 4096 } } }\n"
 			}
 			o := Options{Project: "/made/up", Graph: c.graph, Hooks: Hooks{Gateways: &gatewayfake.Engines{}},
-				Config: sandboxConfig(t, c.role, "endpoints:\n  near: "+server("http://127.0.0.1:1/v1")+"  far: "+server("https://models.example/v1")+"realms:\n  dir: "+store+"\n")}
+				Config: sandboxConfig(t, c.role, "endpoints:\n  near: "+server("http://127.0.0.1:1/v1")+"  far: "+server("https://models.example/v1")+"  rack: "+server("http://rack:8000/v1")+"realms:\n  dir: "+store+"\n")}
 			if c.serve != "" {
 				o.Serve = &schema.Serve{Default: []string{c.serve}}
 			}
