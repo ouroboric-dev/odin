@@ -41,7 +41,7 @@ const (
 
 const usage = `usage:
   ygg init       [--folder <dir>] [--engine <socket>] [--yes]
-  ygg doctor     [--host] [--gpu] [--models] [--project <dir>] [--config <factory.yaml>] [--root <dir>]
+  ygg doctor     [--host] [--gpu] [--project <dir>] [--config <factory.yaml>] [--root <dir>]
   ygg project    init [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]
   ygg project    sync [--project <dir>] [--depth <n>] [--dry-run]
   ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
@@ -207,7 +207,7 @@ type flags struct {
 	part                                                                                                              engine.PartAnswer // approve: --live and --merged
 	ledger                                                                                                            string            // metrics: --ledger
 	realms, rollout                                                                                                   []string          // sandbox build: every --realm given; deps bump: every --rollout given
-	all, host, gpu, models, json                                                                                      bool              // sandbox build: --all; deps bump: --host; metrics: --json
+	all, host, gpu, json                                                                                              bool              // sandbox build: --all; deps bump: --host; metrics: --json
 	repairPath                                                                                                        bool              // metrics: --repair-path
 	replace, dryRun                                                                                                   bool              // starter: --replace, --dry-run; run: --dry-run
 	score                                                                                                             int               // score: --score

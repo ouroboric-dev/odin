@@ -199,6 +199,27 @@ func TestDoctorHostChecksTheGPUSpecOnlyWithAModelList(t *testing.T) {
 	}
 }
 
+// A server of models is the operator's, and doctor asks it for its list as an endpoint: it has no section for one.
+//
+// serial: sets the environment.
+func TestDoctorHasNoSectionForAModelServer(t *testing.T) {
+	h := newGPUFixture(t)
+	list, err := os.ReadFile("testdata/models/models.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(os.Getenv("YGG_HOME"), "models.yaml"), strings.Replace(string(list), "host_port: 8088", "host_port: 1", 1))
+	t.Chdir(t.TempDir())
+	h.cmd.doctor([]string{"--config", h.config})
+	if out := h.out.String(); strings.Contains(out, " models: ") || !strings.Contains(out, " gpu") {
+		t.Errorf("a plain doctor says:\n%s", out)
+	}
+	h.out.Reset()
+	if code := h.cmd.doctor([]string{"--models", "--config", h.config}); code != ExitRefused || !strings.Contains(h.out.String(), "flag provided but not defined: -models") {
+		t.Errorf("exit %d:\n%s", code, h.out.String())
+	}
+}
+
 // serial: sets the environment.
 func TestDoctorSkipsAndRefusesAProjectOutsideAny(t *testing.T) {
 	h := newHostFixture(t, "true")

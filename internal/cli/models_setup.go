@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	_ "embed" // the example list
 	"errors"
 	"fmt"
@@ -303,10 +304,7 @@ func (c *command) setupGPU(m *modelsCtx, yes bool) int {
 		fmt.Fprintln(c.err, "ygg models: the GPU is not ready for the engine")
 		return ExitFailed
 	}
-	spec := res.Spec
-	if spec == "" {
-		spec = "/etc/cdi/nvidia.yaml"
-	}
+	spec := cmp.Or(res.Spec, newSpec)
 	ctk := c.host.nvidiaCtkName()
 	generate := []string{ctk, "cdi", "generate", "--output=" + spec}
 	manual := func(head string) int {
