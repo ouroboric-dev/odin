@@ -13,8 +13,8 @@ import (
 )
 
 // A token_env is taken out of the environment however the YAML spells it, whether the loader takes the config or
-// refuses it: what a program started after the load is given lacks the variable's value. An older Go's encoding/json
-// refuses a mapping with a !!binary key, so the loader built with it refuses that config, which a newer one takes.
+// refuses it: what a program started after the load is given lacks the variable's value. Gungnir refuses a mapping with a
+// !!binary key, since such a key is no string.
 //
 // serial: it sets the process environment and the package's UnsetOnLoad.
 func TestLoadTakesOutATokenEnvHoweverItIsSpelled(t *testing.T) {
@@ -34,10 +34,12 @@ func TestLoadTakesOutATokenEnvHoweverItIsSpelled(t *testing.T) {
 		t.Setenv(name, "made-up")
 		f, _, err := credentials.Load(configOf(t, body), adapters.All)
 		switch {
-		case err != nil: // only that refusal: any other is a fault in this test's config
-			if what != "a binary key" || !strings.Contains(err.Error(), "every key must be a string") {
-				t.Errorf("%s: Load() = %v; want the tracker that names %s", what, err, name)
+		case what == "a binary key":
+			if err == nil || !strings.Contains(err.Error(), "a key that is not a string") {
+				t.Errorf("%s: Load() = %v; want the refusal of a key that is not a string", what, err)
 			}
+		case err != nil:
+			t.Errorf("%s: Load() = %v; want the tracker that names %s", what, err, name)
 		case len(f.Trackers) != 1 || f.Trackers[0].TokenEnv != name:
 			t.Errorf("%s: Load() = %v; want the tracker that names %s", what, f, name)
 		}
