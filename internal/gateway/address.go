@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"syscall"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 )
@@ -91,6 +92,8 @@ func (o Options) lookUp(ctx context.Context, endpoint, host, network string) ([]
 	return out, nil
 }
 
+const blocker = ". A blocker of names can answer so: look at the resolver and the hosts file of this machine"
+
 // judge refuses the addresses of host when one is of this machine, link-local, in a network of the engine, or not the
 // address of one machine. It asks this machine and the engine each time, since both change during a run. A link-local
 // IPv6 address beside an IPv4 one is passed over: a machine of a home network can have both, and no gateway dials it.
@@ -110,9 +113,9 @@ func (o Options) judge(ctx context.Context, endpoint, host string, all []netip.A
 				return fmt.Errorf("the addresses of this machine cannot be read: %w", err)
 			}
 			where, help := "", ""
-			switch _, known := schema.KnownEndpoint(endpoint); {
-			case a.IsUnspecified(), a.Is4() && a.As4()[0] == 0, known && (own || a.IsLoopback()):
-				where, help = "this machine", ". A blocker of names can answer so: look at the resolver and the hosts file of this machine"
+			switch {
+			case a.IsUnspecified(), a.Is4() && a.As4()[0] == 0:
+				where, help = "this machine", blocker
 			case own, a.IsLoopback():
 				where, help = "this machine", ". A server on this machine is named by localhost or 127.0.0.1 in the url"
 			case a.IsLinkLocalUnicast():
@@ -125,6 +128,9 @@ func (o Options) judge(ctx context.Context, endpoint, host string, all []netip.A
 					where, help = "the network "+n.name+" of the container engine", ". For a server in a container, publish its port on "+
 						"this machine and name it by localhost and that port in the url"
 				}
+			}
+			if _, known := schema.KnownEndpoint(endpoint); known {
+				help = blocker // no server of the operator's has that name
 			}
 			if where != "" {
 				return &lookUpError{text: "endpoints." + endpoint + ": its name leads to " + where + ", which no gateway may reach" + help,
@@ -156,7 +162,8 @@ func forms(a netip.Addr) []netip.Addr {
 }
 
 // ownAddress says whether a is of this machine: an interface has it, or the kernel takes it as its own by a route. For the
-// second a socket is connected to it, which sends nothing with UDP: its own end is then a itself.
+// second a socket is connected to it, which sends nothing with UDP: its own end is then a itself. Without a route there,
+// or without IPv6, a is not here; any other failure is an error, which has no address in it.
 func ownAddress(a netip.Addr) (bool, error) {
 	all, err := net.InterfaceAddrs()
 	if err != nil {
@@ -169,13 +176,24 @@ func ownAddress(a netip.Addr) (bool, error) {
 			}
 		}
 	}
+	if a.IsLinkLocalUnicast() || a.IsMulticast() { // the kernel wants to know the interface, and both are refused anyway
+		return false, nil
+	}
 	c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(a, 9)))
 	if err != nil {
-		return false, nil //nolint:nilerr // no route leads there, so it is not here
+		for _, not := range []error{syscall.ENETUNREACH, syscall.EHOSTUNREACH, syscall.EADDRNOTAVAIL, syscall.EAFNOSUPPORT} {
+			if errors.Is(err, not) {
+				return false, nil
+			}
+		}
+		if op := (*net.OpError)(nil); errors.As(err, &op) {
+			err = op.Err
+		}
+		return false, err
 	}
 	defer c.Close()
 	from, err := netip.ParseAddrPort(c.LocalAddr().String())
-	return err == nil && from.Addr().Unmap() == a, nil
+	return err == nil && from.Addr().Unmap() == a, err
 }
 
 type engineNetwork struct {
