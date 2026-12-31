@@ -887,7 +887,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     effort, refuses the run: the next one may be in the cloud.
   - Refused too are an entry for a step that the graph lacks or that asks no model; an own endpoint without the operator's
     word in a strict run; and a name in `as` that the gateway would refuse (`openrouter/…` at `openrouter`; and `auto`,
-    `openrouter/auto`, `:online` or `@preset/` anywhere), or that begins with `~`, which marks one that moves.
+    `openrouter/auto`, `:online` or `@preset/` anywhere). A leading `~`, which marks a name that moves, is dropped first.
   - A `--serve` for a config that did not load when the credentials were taken is refused, also when it loads since.
   - The session's task has the endpoint's own name of the model, and the endpoint's path in `Task.Gateway.URL`. The ledger
     and `run.json` have the common name.

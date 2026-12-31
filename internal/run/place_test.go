@@ -140,11 +140,11 @@ func TestWhereAStepIsServed(t *testing.T) {
 }
 
 // A name that has the endpoint pick the model, or search the web, is refused before a run, by the rule of the gateway,
-// which would refuse the first request (ruling 62).
+// which would refuse the first request (rulings 62 and 62b). A leading ~ marks a name that moves, and is dropped first.
 func TestANameThatLetsTheEndpointChooseIsRefused(t *testing.T) {
 	t.Parallel()
 	for as, refused := range map[string][]string{
-		"auto": {"own", "openrouter"}, "OpenRouter/Auto": {"own", "openrouter"}, "~openai/gpt-latest": {"own", "openrouter"},
+		"auto": {"own", "openrouter"}, "OpenRouter/Auto": {"own", "openrouter"}, "~openai/gpt-latest": nil, "~openrouter/auto": {"own", "openrouter"}, "~auto": {"own", "openrouter"}, "~openrouter/fusion": {"openrouter"},
 		"openrouter/fusion": {"openrouter"}, "x:online": {"own", "openrouter"}, "x:online:free": {"own", "openrouter"},
 		"x@preset/mine": {"own", "openrouter"}, "x:onlinefoo": nil, "z/automatic": nil,
 	} {
