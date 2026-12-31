@@ -230,7 +230,7 @@ func (c *command) answered(l *leftStop, a waiter.Answer) (code int, giveBack boo
 		c.settled[path] = cfg
 	}
 	if c.asked != nil {
-		c.asked()
+		c.asked(c.ctx)
 	}
 	if err := atItsGate(f, a.Gate); err != nil {
 		return c.refuse(err), false

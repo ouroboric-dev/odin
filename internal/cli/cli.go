@@ -188,7 +188,7 @@ type command struct {
 	tookOver bool                       // the command took the run from a waiting process, whose place it takes
 	build    string                     // tests only: in place of thisBuild
 	settled  map[string]*schema.Factory // the configs that a posted answer was asked about, by path
-	asked    func()                     // tests only: called by the waiting process once it asked its holder about a config
+	asked    func(context.Context)      // tests only: called by the waiting process, with the answer's context, once it asked its holder about a config
 
 	noWait        bool   // --no-wait: this command leaves no process
 	wait          bool   // --wait

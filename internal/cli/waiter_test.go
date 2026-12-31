@@ -563,7 +563,9 @@ func TestTheConfigAskedAboutIsTheOneUsed(t *testing.T) {
 	said := &buffer{}
 	c := &command{ctx: ctx, in: strings.NewReader(""), out: said, err: said, waits: &waits{poll: 5 * time.Millisecond},
 		environ: func() []string { return []string{"PATH=" + os.Getenv("PATH")} }}
-	c.asked = func() { put(t, w.config, strings.Replace(read(t, w.config), w.source.path, other.path, 1)) }
+	c.asked = func(context.Context) {
+		put(t, w.config, strings.Replace(read(t, w.config), w.source.path, other.path, 1))
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -699,18 +701,13 @@ func TestCtrlCAtASenderSaysWhatBecameOfTheAnswer(t *testing.T) {
 	letGo()
 	w.stillWaits(t)
 
-	in, goOn := make(chan struct{}), make(chan struct{})
+	in := make(chan struct{})
 	var once sync.Once
-	w2 := startWaitingAsked(t, func() { once.Do(func() { close(in); <-goOn }) })
+	w2 := startWaitingAsked(t, func(ctx context.Context) { once.Do(func() { close(in); <-ctx.Done() }) }) // goes on once the stop is there
 	c = stayFor(t, "", w2.answer(t, "approve")...)
 	<-in
 	// An answer that is worked on is stopped, and followed to what became of it.
 	c.stop()
-	until(t, "the word to stop", c.out, func() bool {
-		asked, _ := filepath.Glob(filepath.Join(w2.runDir, "stop-*.json"))
-		return len(asked) == 1
-	})
-	close(goOn)
 	// The sender hears the result of the answer: it was stopped before it acted, so it is a refusal.
 	if code := c.ended(t); code != ExitRefused || !strings.Contains(c.out.String(), "context canceled") {
 		t.Errorf("worked on: exit %d: %s", code, c.out)
@@ -722,7 +719,7 @@ func TestCtrlCAtASenderSaysWhatBecameOfTheAnswer(t *testing.T) {
 }
 
 // startWaitingAsked is startWaiting with a waiting process that calls asked once it has settled the config of an answer.
-func startWaitingAsked(t *testing.T, asked func()) waitingRun {
+func startWaitingAsked(t *testing.T, asked func(context.Context)) waitingRun {
 	t.Helper()
 	w := startWaiting(t, "")
 	w.first.stop()
@@ -814,7 +811,7 @@ func TestARelativePostedPathIsRefused(t *testing.T) {
 func TestTheKeyOfAnAnswerIsTakenOnce(t *testing.T) {
 	t.Parallel()
 	var change func()
-	w := startWaitingAsked(t, func() {
+	w := startWaitingAsked(t, func(context.Context) {
 		if change != nil {
 			change()
 		}
@@ -846,7 +843,7 @@ func TestAnUncleanPathIsHeldToItsBytes(t *testing.T) {
 	first.first.ended(t)
 	config := filepath.Join(t.TempDir(), "factory.yaml")
 	put(t, config, read(t, first.config))
-	w := startWaitingAsked(t, func() { put(t, config, read(t, first.config)+"# swapped\n") })
+	w := startWaitingAsked(t, func(context.Context) { put(t, config, read(t, first.config)+"# swapped\n") })
 	_ = os.Remove(filepath.Join(w.runDir, pendingFile))
 	s := w.state(t)
 	var said buffer
@@ -947,7 +944,7 @@ func TestAnotherAdapterNeverGetsTheToken(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		said := &buffer{}
 		c := &command{ctx: ctx, in: strings.NewReader(""), out: said, err: said, waits: &waits{poll: 5 * time.Millisecond, notice: time.Second}, environ: env}
-		c.asked = func() {
+		c.asked = func(context.Context) {
 			g := exec.Command("git", "config", "remote.origin.url", "https://host.example/new.git")
 			g.Dir = dir
 			if out, err := g.CombinedOutput(); err != nil {

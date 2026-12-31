@@ -58,7 +58,7 @@ func secondOfATest(value string) int {
 				openedWait = d
 			}
 		case "asked": // an answer is held before it acts
-			beforeAnswerActs = func() { holdWhile(path) }
+			beforeAnswerActs = func(context.Context) { holdWhile(path) }
 		case "stepped": // <step>:<path> holds the engine at the step
 			step, file, _ := strings.Cut(path, ":")
 			engine.Stepped = func(reached string) {

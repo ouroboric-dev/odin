@@ -2,9 +2,13 @@ package git
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -194,5 +198,56 @@ func TestRunAloneTakesTheEndOfGit(t *testing.T) {
 	}
 	if out, err := RunAlone(ctx, dir, "-c", "alias.x=!sleep 15 & exit 3", "x"); err == nil {
 		t.Errorf("RunAlone = %q; want the failure of git", out)
+	}
+}
+
+// A git that Odin stops says that it was stopped, not that something killed it.
+func TestAStoppedGitSaysSo(t *testing.T) {
+	t.Parallel()
+	dir := repo(t)
+	for name, run := range map[string]func(context.Context, ...string) error{
+		"Run":      func(ctx context.Context, args ...string) error { _, err := Run(ctx, dir, args...); return err },
+		"RunAlone": func(ctx context.Context, args ...string) error { _, err := RunAlone(ctx, dir, args...); return err },
+		"Pipe": func(ctx context.Context, args ...string) error {
+			r := Repo{GitDir: filepath.Join(dir, ".git"), WorkTree: dir}
+			return r.Pipe(ctx, func(out io.Reader) error { _, err := io.Copy(io.Discard, out); return err }, args...)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fifo := filepath.Join(t.TempDir(), "config")
+			if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			short, stop := context.WithCancel(ctx)
+			defer stop()
+			go func() {
+				w, err := os.OpenFile(fifo, os.O_WRONLY, 0) // returns once git reads
+				stop()
+				if err == nil {
+					<-t.Context().Done()
+					_ = w.Close()
+				}
+			}()
+			err := run(short, "config", "-f", fifo, "--list")
+			if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "git config") || strings.Contains(err.Error(), "killed") {
+				t.Errorf("%v, want the command and that it was stopped", err)
+			}
+		})
+	}
+}
+
+// A git that failed by itself keeps its own error, also when the command has been stopped meanwhile.
+func TestAGitThatFailedKeepsItsError(t *testing.T) {
+	t.Parallel()
+	over, stop := context.WithCancel(ctx)
+	stop()
+	failure := exec.Command("sh", "-c", "exit 3").Run()
+	if err := stopped(over, failure); err != failure { //nolint:errorlint // the same error, not one that wraps it
+		t.Errorf("stopped = %v, want %v", err, failure)
+	}
+	killed := exec.Command("sh", "-c", "kill -KILL $$").Run() // by another than the command
+	if err := stopped(ctx, killed); err != killed {           //nolint:errorlint // the same error, not one that wraps it
+		t.Errorf("stopped = %v, want %v", err, killed)
 	}
 }

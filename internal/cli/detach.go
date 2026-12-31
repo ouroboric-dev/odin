@@ -81,7 +81,7 @@ func (c *command) waitsFor(f *flags, id string) bool {
 }
 
 // beforeAnswerActs is for a test: a waiting second process calls it for an answer, before the answer acts.
-var beforeAnswerActs func()
+var beforeAnswerActs func(context.Context)
 
 // beforeDetachedWord is for a test: the second process calls it once it left the terminal, before it says so.
 var beforeDetachedWord = func(c *command, runDir string) {}
