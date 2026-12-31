@@ -419,7 +419,7 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 	_, spare := s.toOpen()
 	for _, name := range spare {
 		if !s.credentials.AsMade(s.Config, name) { // a process that waited asked with the config of before
-			s.without(name, errors.New("its address, its protocol or its credential's source is not what it was when this ygg started"))
+			s.without(name, errors.New("its address, its protocol or its credential's source changed since the run began to wait"))
 			continue
 		}
 		if err := s.credentials.Need(ctx, []string{name}); err != nil {
