@@ -445,7 +445,26 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   repository in it, is refused (`run.CheckRecords`), the start commit before a copy is made and `HEAD` for a run in place. In place, a link that git
   does not have may lead out of the project, and not to another place in it.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session at a `paid` endpoint
-  (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
+  (`withCost`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing. The name of
+  a model decides nothing.
+- Adds up what a session cost (`money.go`; change model-endpoints, R29). Claude Code's own figure stays. At any other
+  endpoint it is the sum over the requests that the gateway reported, and the cost that the program printed is in no sum:
+  - At `openrouter` a request costs what was reported, and its tokens at the price of the entry when no cost was. At an
+    endpoint of the operator's own it is always the tokens at that price, so a server that reports a cost of 0 switches off
+    no cap. An endpoint that is not paid shows what the session would have cost, when its entry has a price.
+  - Without these figures the request counts one token for each byte, up to the entry's `context`, and the answer the
+    entry's `output`. This is nearly always too high. It holds for an answer that began with a 2xx, also one that was cut,
+    and for a connection that broke before a status. A server that reports 0 tokens has reported none.
+  - An error status costs nothing, unless the provider reports a cost. So does a request that was never sent.
+  - When the gateway ended while the session ran, or gave no report, a request can be missing. The larger counts then: the
+    reports, or the tokens that the program printed at the entry's price. One request more is counted as an estimate, as
+    large as the largest of the session, since neither of the two has a request that was open at that moment. Whether one
+    was, and whether there were more, `ygg` cannot know.
+  - All but a reported cost marks the session as an estimate. The tokens and turns of a session stay the program's.
+  - The gateway's own request after a 401 is counted with the session whose report has it. The small requests before the
+    first session are one entry of the run and of the spend journal, `small-requests`, and no line of the ledger. When
+    they reach a cap, the run stops before that session. One that had no answer is an estimate, and so is one that ended
+    with a 429 or a 503 and no figure, since its last try may have been cut.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A
   loop node is Jormungandr's loop with Odin's steps: sessions, checks, ledger lines and `run.json`.
 - Loads the graph pack and the realm leaves (change realm-leaf-naming, Voluspa): `--graph` names the

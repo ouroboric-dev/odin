@@ -172,9 +172,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		task := gungnir.Task{Role: sp.role, Node: sp.key, Attempt: attempt, Prompt: withTurnBudget(sp.text, sp.maxTurns, turns), Workdir: workdir,
 			Model: st.SentModel(), ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
 			TranscriptDir: filepath.Join(r.Dir, "transcripts"), Output: string(sp.output), Images: sp.images, Sandbox: runner}
-		var gs run.GatewaySession
-		var gerr error
-		released(ctx, func() { gs, gerr = beginAtGateway(ctx, r, sp) })
+		gs, gerr := beginCounted(ctx, r, sp)
 		if gerr != nil {
 			return stop(gerr)
 		}
@@ -226,7 +224,8 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		case errors.As(runErr, &se):
 			spent = se.Usage
 		}
-		if err := r.Spend(sp.key, billed(r.Setup.Paid(st), spent)); err != nil {
+		spent = withCost(r.Setup, st, spent, report)
+		if err := r.Spend(sp.key, spent); err != nil {
 			// The journal can't record the spend, so the run stops at budget-cap (review I4). The leaf goes
 			// back to its checkpoint first, as for a retry, so a resume or an approval doesn't refuse it as
 			// changed while the run waited.
@@ -404,15 +403,6 @@ func warnBudget(r *run.Run, node string) error {
 		}
 	}
 	return nil
-}
-
-// billed sets the part of a session's cost that a paid endpoint billed: the dollar caps count that part (spec §7.4).
-// A subscription's session has a cost figure, what it would cost on the API, and bills nothing.
-func billed(paid bool, u gungnir.Usage) gungnir.Usage {
-	if paid {
-		u.BilledUSD = u.CostUSD
-	}
-	return u
 }
 
 // endingLine is what a person reads at an interrupt while a session runs: ending its processes can take minutes.

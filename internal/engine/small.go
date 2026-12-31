@@ -23,8 +23,8 @@ import (
 const quietFor = 15 * time.Second
 
 // askSmall asks for the small requests: those to one endpoint one after the other, and the endpoints side by side. The
-// first that fails ends the others, and is the error.
-func askSmall(ctx context.Context, r *run.Run) error {
+// first that fails ends the others, and is the error. What they all cost is added to spent.
+func askSmall(ctx context.Context, r *run.Run, spent *gungnir.Usage) error {
 	type kind struct{ endpoint, agent, model, effort string }
 	steps, kinds := map[kind][]run.Step{}, map[string][]kind{}
 	for _, st := range r.StepsLeft() {
@@ -38,11 +38,13 @@ func askSmall(ctx context.Context, r *run.Run) error {
 	defer cancel()
 	var first error
 	var once sync.Once
+	var mu sync.Mutex
+	count := func(u gungnir.Usage) { mu.Lock(); defer mu.Unlock(); *spent = spent.Add(u) }
 	var all sync.WaitGroup
 	for _, some := range kinds {
 		all.Go(func() {
 			for _, k := range some {
-				if err := smallRequest(ctx, r, steps[k]); err != nil {
+				if err := smallRequest(ctx, r, steps[k], count); err != nil {
 					once.Do(func() { first = err })
 					cancel()
 					return
@@ -55,7 +57,8 @@ func askSmall(ctx context.Context, r *run.Run) error {
 }
 
 // smallRequest asks for the one of the steps, which have the same choice and place, and judges it.
-func smallRequest(ctx context.Context, r *run.Run, steps []run.Step) error {
+// count is given what it cost.
+func smallRequest(ctx context.Context, r *run.Run, steps []run.Step, count func(gungnir.Usage)) error {
 	st := steps[0]
 	if r.Say != nil {
 		waits := time.AfterFunc(quietFor, func() {
@@ -64,6 +67,7 @@ func smallRequest(ctx context.Context, r *run.Run, steps []run.Step) error {
 		defer waits.Stop()
 	}
 	a, err := r.Gateway.Small(ctx, st.Name)
+	count(costOfSmall(r.Setup, st, a))
 	if err != nil {
 		return atGateway(ctx, err)
 	}

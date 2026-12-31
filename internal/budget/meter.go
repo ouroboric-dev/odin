@@ -10,7 +10,7 @@ import (
 type Meter struct {
 	Run     *gungnir.Usage // the run's usage so far, which Odin keeps in run.json
 	Caps    schema.Budget
-	USD     bool // dollars count: a role bills a paid API (see schema.PaidAPI)
+	USD     bool // dollars count: an endpoint that a run may use is paid (schema.Factory.PaysPerToken)
 	Journal *Journal
 }
 

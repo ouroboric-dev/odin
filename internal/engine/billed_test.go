@@ -12,12 +12,6 @@ import (
 
 func TestOnlyASessionAtAPaidEndpointIsBilled(t *testing.T) {
 	t.Parallel()
-	u := gungnir.Usage{InTok: 100, CostUSD: 0.30, CostEstimated: true}
-	for paid, want := range map[bool]float64{true: 0.30, false: 0} {
-		if got := billed(paid, u); got.BilledUSD != want || got.CostUSD != 0.30 || got.InTok != 100 {
-			t.Errorf("billed(%t) = %+v; want BilledUSD %v and the rest as it was", paid, got, want)
-		}
-	}
 	// Whether an endpoint is paid is the config's to say, for the endpoint that serves the step.
 	for _, paid := range []bool{true, false} {
 		s := &run.Setup{Config: &schema.Factory{
@@ -26,6 +20,14 @@ func TestOnlyASessionAtAPaidEndpointIsBilled(t *testing.T) {
 			{Name: "plan", Role: "planner", Choice: schema.Choice{Agent: "claude-code", Model: "sonnet"}, Endpoint: schema.EndpointClaude},
 			{Name: "build", Role: "spare", Choice: schema.Choice{Agent: "scripted", Model: "none"}},
 		}}
+		// Claude Code's own figure stays, whatever the gateway says.
+		u, want := gungnir.Usage{InTok: 100, CostUSD: 0.30, CostEstimated: true}, 0.0
+		if paid {
+			want = 0.30
+		}
+		if got := withCost(s, s.Steps[0], u, sentReport(whole(known(1000, 0, 0, 1000, nil)))); got.BilledUSD != want || got.CostUSD != 0.30 || got.InTok != 100 || got.CostFromGateway {
+			t.Errorf("claude paid %t: %+v; want BilledUSD %v and the rest as it was", paid, got, want)
+		}
 		if s.Paid(s.Steps[0]) != paid || s.Paid(s.Steps[1]) {
 			t.Errorf("claude paid: %t: Paid(plan) = %t, Paid(build) = %t", paid, s.Paid(s.Steps[0]), s.Paid(s.Steps[1]))
 		}

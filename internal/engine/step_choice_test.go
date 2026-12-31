@@ -9,6 +9,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -45,7 +46,13 @@ func TestTwoStepsOfOneRole(t *testing.T) {
 	result := "    - result: { status: ok, usage: { in: 10, out: 1, turns: 1, cost_usd: 0.5 }, output: '{\"summary\": \"done\"}' }\n"
 	r := start(t, "key-points", "", nodes, "steps:\n  a:\n"+result+"  b:\n"+result)
 	asked := eachWith(t, r, map[string]string{"a": "opus", "b": "glimmer"})
-	r.Setup.Config.Endpoints = map[string]schema.Endpoint{"at-opus": {}, "at-glimmer": {Paid: true}}
+	model := map[string]schema.EndpointModel{"opus": homeModel(), "glimmer": homeModel()}
+	r.Setup.Config.Endpoints = map[string]schema.Endpoint{"at-opus": {Models: model}, "at-glimmer": {Paid: true, Models: model}}
+	r.Setup.Config.Budget.PerRun.USD, r.Setup.Config.Budget.PerDay.USD = 10, 10
+	f := newFake()
+	half := sentReport(whole(known(20_000, 0, 0, 10_000, nil)))
+	f.reports["a"], f.reports["b"] = []gateway.Report{half}, []gateway.Report{half}
+	r.Gateway = f
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
 	}
@@ -58,8 +65,8 @@ func TestTwoStepsOfOneRole(t *testing.T) {
 			t.Errorf("the ledger lacks %s:\n%s", want, text)
 		}
 	}
-	if got := r.State.Usage.BilledUSD; got != 0.5 {
-		t.Errorf("billed $%v, want the $0.5 of the step that is paid by use", got)
+	if u := r.State.Usage; !near(u.BilledUSD, 0.05) || !near(u.CostUSD, 0.1) {
+		t.Errorf("billed $%v of $%v, want the $0.05 of the step that is paid by use, and nothing that a program printed", u.BilledUSD, u.CostUSD)
 	}
 }
 
