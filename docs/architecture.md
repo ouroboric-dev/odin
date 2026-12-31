@@ -1642,7 +1642,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   afterwards. A command in the config leaves no credential there.
 - The tracker config takes its token from the holder, whether the entry names `token.command` or `token_env`.
 - `ygg run report --redact` hides the address of each endpoint of the run's config and of the one that `--config` names: the
-  url, the host with its port and the host alone, wherever it stands, also in what a session that succeeded said. Of what
+  url, the host with its port and the host alone, wherever it stands, also in what a session that succeeded said. A host with no
+  dot is often a common word, or the name of the endpoint or of a step: it is hidden in a url, with its port, and where an error
+  names it as a host, and stays elsewhere. Of what
   `ygg` prints of a look-up it hides the host and each IP address, and that IP address in the rest of the report too. The
   loopback addresses stay when they have no port of an endpoint (`report_addresses.go`).
 - `ygg run report --redact` also hides the path of a model's file, by which a server calls a model that got no name: each own
@@ -2090,8 +2092,8 @@ The rows for the provider's 401, 403 and 429 are those of `claude`. At any other
   not report the session's end in time, its row decides and no attempt is spent. With none of these the program stood still,
   and the limit is its own. A server that
   begins an answer and then stops cannot be told from a program that stands still, and counts as that.
-- **A new try is said** at every endpoint, on the terminal as in the ledger (`retry`): one line with the session, the reason
-  and the wait, and no address of the endpoint.
+- **A new try is said** at every endpoint, on the terminal as in the ledger (`retry`): one line with the session, the reason,
+  the wait and which try of how many it is, and no address of the endpoint.
 - **What to do.** After a 402 the message says that the credit is used up, and after a 404 that the model's name or the path
   may be wrong, as for a small request. For a 401 at an endpoint with no credential it says where the config takes one.
 - **Signed reasoning.** A session that succeeded before it was ended is kept, since nothing had to be sent back after its

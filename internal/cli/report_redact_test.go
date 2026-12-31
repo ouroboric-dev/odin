@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -664,6 +665,7 @@ func TestReportRedactShowsNoHostThatWasLookedUp(t *testing.T) {
 		"old-box leads to 198.51.100.4, and the folder /a leads to /b\n" +
 		"dial tcp 203.0.113.9:8443: refused, [2001:db8::7]:8443 too\n" +
 		"asked https://Zelda-Box.example:8443/v1/models and http://link-box.example/v1, on zelda-box.example:9000\n" +
+		"looking up old-box.example: [127.0.0.1]\n" +
 		"version 0.13.9, at 18:50:50, from 127.0.0.1, looking up: nothing\n"
 	plant(t, dir, id, "it is done: https://zelda-box.example:8443/v1 answers, at 203.0.113.9")
 	output := filepath.Join(t.TempDir(), "out.log")
@@ -685,6 +687,75 @@ func TestReportRedactShowsNoHostThatWasLookedUp(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
+	}
+}
+
+// A host with no dot is often a common word, and the name of an endpoint or a step too. So it is hidden where it is a host, in a
+// url, with its port or in the words of a look-up, and stays elsewhere (review of T038, N1).
+func TestReportRedactHidesAShortHostOnlyWhereItIsOne(t *testing.T) {
+	t.Parallel()
+	dir, config, id := walked(t)
+	prepend(t, config, "endpoints:\n  rack: { url: 'http://rack:8080/v1', paid: false }\n  shed: { url: 'http://build/v1', paid: false }\n")
+	hosts := []string{
+		"asked http://rack:8080/v1/models", "asked http://Rack:9000/x", "asked http://build/v1", "dial rack:8080 at once", "dial build:80 at once",
+		"dial tcp: lookup rack on 192.168.7.1:53: no such host", "dial tcp: lookup rack: no such host", "it failed to lookup rack",
+		"looking up build: lookup build on 192.168.7.1:53: no such host", `looking up "build" failed`, "curl: (6) Could not resolve host: rack",
+		"ssh: Could not resolve hostname build", "getaddrinfo ENOTFOUND rack", "getaddrinfo EAI_AGAIN build",
+		"Failed to connect to rack port 8080", "ping: rack: Name or service not known", "rack: no such host", "build: Temporary failure in name resolution",
+		"rack leads to 203.0.113.9",
+	}
+	words := []string{
+		"the gateway of rack ended", "endpoints.rack: its models are not checked", "at endpoints.rack.url", "a rack of servers, a build, and build: done",
+		"the step build-ui ran at rack.", "build.go:42", "endpoints.rack: no such host", "the host names", "rack 8080",
+	}
+	plant(t, dir, id, `first\nlookup barn: no such host\nlookup rack: no such host\nrack: no such host\nhttp://rack:8080/v1 and the step build`)
+	output := filepath.Join(t.TempDir(), "out.log")
+	put(t, output, strings.Join(hosts, "\n")+"\n"+strings.Join(words, "\n")+"\n")
+	code, out, errOut := redactedReport(t, id, "--project", dir, "--output", output)
+	if code != ExitDone {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	_, printed, _ := strings.Cut(out, "## run output (last 80 lines)\n\n")
+	lines := strings.Split(printed, "\n")
+	if len(lines) < len(hosts)+len(words) {
+		t.Fatalf("the report has %d lines of the output:\n%s", len(lines), out)
+	}
+	host := regexp.MustCompile(`(?i)\brack\b|\bbuild\b`)
+	for i, line := range hosts {
+		if !host.MatchString(line) || host.MatchString(lines[i]) || !strings.Contains(lines[i], "[REDACTED]") {
+			t.Errorf("%q is %q", line, lines[i])
+		}
+	}
+	for i, line := range words {
+		if got := lines[len(hosts)+i]; got != line {
+			t.Errorf("%q is %q, want it as it was", line, got)
+		}
+	}
+	if !strings.Contains(out, "and the step build\"") || strings.Contains(out, "lookup rack") || strings.Contains(out, "barn") || strings.Contains(out, "nrack") || strings.Contains(out, "//rack") {
+		t.Errorf("the planted line of the ledger:\n%s", out)
+	}
+	if !strings.Contains(out, `"ygg.node.id":"build"`) {
+		t.Errorf("the step build has no name any more:\n%s", out)
+	}
+}
+
+// What a small request cost, and how it ended, is evidence as a session is.
+func TestReportRedactHasTheSmallRequests(t *testing.T) {
+	t.Parallel()
+	dir, _, id := walked(t)
+	f, err := os.OpenFile(filepath.Join(run.Dir(dir, id), "ledger.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const line = `{"event":"small_request","ygg.endpoint.name":"rack","ygg.result":"503"}`
+	if _, err := f.WriteString(line + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := redactedReport(t, id, "--project", dir); code != ExitDone || !strings.Contains(out, line) {
+		t.Errorf("exit %d, without the small request:\n%s%s", code, out, errOut)
 	}
 }
 

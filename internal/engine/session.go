@@ -110,8 +110,8 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 				}
 			}
 			if r.Say != nil {
-				r.Say(fmt.Sprintf("the session %s failed for a reason that is not the agent's: %s. ygg tries it again in %s",
-					sp.key, strings.TrimSuffix(metrics.Clean(why), "."), wait))
+				r.Say(fmt.Sprintf("the session %s failed for a reason that is not the agent's: %s. ygg tries it again in %s (try %d of %d)",
+					sp.key, strings.TrimSuffix(metrics.Clean(why), "."), wait, try+1, r.Setup.Backoff.Retries+1))
 			}
 			return r.Log(gungnir.Event{Name: gungnir.EventRetry, Node: sp.key, Attempt: r.State.Attempts[sp.key],
 				Note: fmt.Sprintf("try %d failed for a reason that is not the agent's; it runs again in %s: %s", try, wait, why)})
