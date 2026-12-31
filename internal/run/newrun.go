@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -302,17 +303,65 @@ func (n newRun) libraryGraph(s *State, project string, was *schema.Graph, u *sch
 	if err != nil {
 		return "", err
 	}
-	kept := taken{pack: pack, graph: was}
-	made := taken{pack: &schema.Pack{Name: rv.res.Name, Version: rv.res.Version, Graph: pack.Graph, DesignInput: rv.res.DesignInput}, graph: rv.res.Flat}
+	how := "Put it back"
+	if len(commands) == 0 {
+		how = "Put the library, or the params of the graph in the config, back as they were"
+	}
+	// Which agent and model a graph chooses is no guard, and has its own way out.
+	kept := taken{pack: pack, graph: withoutChoice(was)}
+	made := taken{pack: &schema.Pack{Name: rv.res.Name, Version: rv.res.Version, Graph: pack.Graph, DesignInput: rv.res.DesignInput}, graph: withoutChoice(rv.res.Flat)}
 	if d := kept.guardsThatDiffer(made, false); len(d) > 0 {
-		how := "Put it back"
-		if len(commands) == 0 {
-			how = "Put the library, or the params of the graph in the config, back as they were"
-		}
 		return "", refuse(fmt.Sprintf("the graph %s changed since the run started, in what guards: %s (made from the libraries that the config %s names)",
 			rec.Graph, listSome(texts(d), 5), n.config), how, strings.Join(commands, " && "))
 	}
+	if d, role := changedChoices(was, rv.res.Flat, n.cfg.Replace[rec.Graph]); len(d) > 0 {
+		return "", fmt.Errorf("the graph %s chooses other agents or models than it did when the run started: %s (made from the libraries that the config %s names). "+
+			"To go on with a choice of your own, put it under replace.%s.%s in %s. Or go on with the old one. %s",
+			rec.Graph, listSome(d, 5), n.config, rec.Graph, role, n.config, n.wayOut(how, strings.Join(commands, " && ")))
+	}
 	return goesOn + " It changed since, and a new run takes that.", nil
+}
+
+// withoutChoice is g with no choice of an agent and a model at any step.
+func withoutChoice(g *schema.Graph) *schema.Graph {
+	var strip func([]schema.Node) []schema.Node
+	strip = func(nodes []schema.Node) []schema.Node {
+		nodes = slices.Clone(nodes)
+		for i := range nodes {
+			n := &nodes[i]
+			n.Choice, n.Body, n.Reviewers = nil, strip(n.Body), slices.Clone(n.Reviewers)
+			for j := range n.Reviewers {
+				n.Reviewers[j].Choice = nil
+			}
+		}
+		return nodes
+	}
+	out := *g
+	out.Nodes = strip(g.Nodes)
+	return &out
+}
+
+// changedChoices says of each step that was and now both have, and whose role replaced lacks, how the graph chooses another
+// agent, model or effort for it now. role is that of the first one.
+func changedChoices(was, now *schema.Graph, replaced map[string]schema.Choice) (d []string, role string) {
+	text := func(st Step) string {
+		if st.Graph == "" {
+			return "chosen by no graph"
+		}
+		return choiceText(st.Choice)
+	}
+	then := map[string]Step{}
+	for _, st := range stepsOf(was) {
+		then[st.Name] = st
+	}
+	for _, st := range stepsOf(now) {
+		old, had := then[st.Name]
+		if _, ok := replaced[st.Role]; ok || !had || text(old) == text(st) {
+			continue
+		}
+		d, role = append(d, fmt.Sprintf("the step %s was %s, and is %s", st.Name, text(old), text(st))), cmp.Or(role, st.Role)
+	}
+	return d, role
 }
 
 // texts are the differences as a person reads them.

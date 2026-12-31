@@ -61,6 +61,23 @@ type RoleRecord struct {
 	Model string `json:"model"`
 }
 
+// StepRecord is who does a step of the run and where, as its line in the table says (Row). The effort is as it is sent.
+type StepRecord struct {
+	Role string `json:"role"`
+	schema.StepChoice
+	Context int      `json:"context,omitempty"`
+	Output  int      `json:"output,omitempty"`
+	Private bool     `json:"private,omitempty"` // the operator's word on the endpoint
+	Remarks []string `json:"remarks,omitempty"`
+}
+
+// ServeRecord is which endpoints may serve the steps of a run, and By what said so: --serve, or serve of a config, by its path.
+type ServeRecord struct {
+	By      string            `json:"by"`
+	Default []string          `json:"default,omitempty"`
+	Steps   map[string]string `json:"steps,omitempty"`
+}
+
 // UsedConfig is a config that a run used, as its bytes were then.
 type UsedConfig struct {
 	Path   string `json:"path"`
@@ -104,27 +121,29 @@ type State struct {
 	DesignSHA256    string                 `json:"design_sha256,omitempty"`     // of the design input copied to .factory/design (spec §4.1)
 	ResourcesSHA256 string                 `json:"resources_sha256,omitempty"`  // of the resource files copied to .factory/resources
 	EarlierUISHA256 string                 `json:"earlier_ui_sha256,omitempty"` // of earlier-ui.json, what the run read of the earlier UI designs (spec §4.2)
-	Roles           map[string]RoleRecord  `json:"roles"`
-	Root            string                 `json:"root"`                    // the tree's root: the project, or an umbrella above it
-	ProjectPath     string                 `json:"project"`                 // the project's path from the root
-	Leaves          map[string]LeafRecord  `json:"leaves"`                  // leaf path from the project: the run's branch and checkpoint in it
-	Position        int                    `json:"position"`                // index of the next node to run
-	Attempts        map[string]int         `json:"attempts"`                // node id: attempts started
-	Pending         string                 `json:"pending,omitempty"`       // the node waiting for a decision
-	PendingGate     gungnir.Gate           `json:"pending_gate,omitempty"`  // the approval point it waits at
-	Reviewing       string                 `json:"reviewing,omitempty"`     // at the ui approval point: the node whose UI design waits there for review
-	Reasons         map[string]string      `json:"reasons,omitempty"`       // node id: rejection reason for its next attempt
-	Rulings         map[string]string      `json:"rulings,omitempty"`       // loop id: the note of an approval at its escalation, which its sessions read as the operator's ruling when it runs again
-	ReasonsGiven    map[string]int         `json:"reasons_given,omitempty"` // key of Reasons, for a loop's sessions: the loop's attempt before which the person gave the reason (change review-loop, §7.2); none for a node that is no loop, or in a state written before the field, and the reason then reads as it did
-	RulingsGiven    map[string]int         `json:"rulings_given,omitempty"` // loop id: the loop's attempt before which the person gave the note in Rulings; a later attempt reads either text as an earlier ruling
-	Summaries       map[string]string      `json:"summaries,omitempty"`     // node id: its last result
-	Waived          map[string]bool        `json:"waived,omitempty"`        // pointer node id: shrink-guard approved for its next move
-	GuardWaived     map[string]bool        `json:"guard_waived,omitempty"`  // node id: guardrail-change approved for its next land, move, publication or change of init
-	GuardShown      map[string]string      `json:"guard_shown,omitempty"`   // node id: the guarded change its last stop at guardrail-change showed, by hash; an approval covers that change alone
-	Judged          map[string]string      `json:"judged,omitempty"`        // pointer node id: the commit the pointer-contract gate judged, which the move must be to
-	Skills          skills.Record          `json:"skills"`                  // every skill the graph names, with the set's hash (spec §5.1)
-	PromptSHA256    map[string]string      `json:"prompt_sha256,omitempty"` // a prompt (its path in the graph pack, or <realm>:<path>): the sha256 of the bytes the run read (ruling R55)
-	SkillSHA256     map[string]string      `json:"skill_sha256,omitempty"`  // a skill the run may load: the sha256 of its files, havamal.SetHash of the one skill
+	Roles           map[string]RoleRecord  `json:"roles"`                       // for a reader from before Steps: a role whose steps have not the same agent and model is left out
+	Steps           map[string]StepRecord  `json:"steps,omitempty"`             // by the step's name; none for a run that an older ygg started
+	Serve           *ServeRecord           `json:"serve,omitempty"`             // nil when neither --serve nor the config said it, and for an older run
+	Root            string                 `json:"root"`                        // the tree's root: the project, or an umbrella above it
+	ProjectPath     string                 `json:"project"`                     // the project's path from the root
+	Leaves          map[string]LeafRecord  `json:"leaves"`                      // leaf path from the project: the run's branch and checkpoint in it
+	Position        int                    `json:"position"`                    // index of the next node to run
+	Attempts        map[string]int         `json:"attempts"`                    // node id: attempts started
+	Pending         string                 `json:"pending,omitempty"`           // the node waiting for a decision
+	PendingGate     gungnir.Gate           `json:"pending_gate,omitempty"`      // the approval point it waits at
+	Reviewing       string                 `json:"reviewing,omitempty"`         // at the ui approval point: the node whose UI design waits there for review
+	Reasons         map[string]string      `json:"reasons,omitempty"`           // node id: rejection reason for its next attempt
+	Rulings         map[string]string      `json:"rulings,omitempty"`           // loop id: the note of an approval at its escalation, which its sessions read as the operator's ruling when it runs again
+	ReasonsGiven    map[string]int         `json:"reasons_given,omitempty"`     // key of Reasons, for a loop's sessions: the loop's attempt before which the person gave the reason (change review-loop, §7.2); none for a node that is no loop, or in a state written before the field, and the reason then reads as it did
+	RulingsGiven    map[string]int         `json:"rulings_given,omitempty"`     // loop id: the loop's attempt before which the person gave the note in Rulings; a later attempt reads either text as an earlier ruling
+	Summaries       map[string]string      `json:"summaries,omitempty"`         // node id: its last result
+	Waived          map[string]bool        `json:"waived,omitempty"`            // pointer node id: shrink-guard approved for its next move
+	GuardWaived     map[string]bool        `json:"guard_waived,omitempty"`      // node id: guardrail-change approved for its next land, move, publication or change of init
+	GuardShown      map[string]string      `json:"guard_shown,omitempty"`       // node id: the guarded change its last stop at guardrail-change showed, by hash; an approval covers that change alone
+	Judged          map[string]string      `json:"judged,omitempty"`            // pointer node id: the commit the pointer-contract gate judged, which the move must be to
+	Skills          skills.Record          `json:"skills"`                      // every skill the graph names, with the set's hash (spec §5.1)
+	PromptSHA256    map[string]string      `json:"prompt_sha256,omitempty"`     // a prompt (its path in the graph pack, or <realm>:<path>): the sha256 of the bytes the run read (ruling R55)
+	SkillSHA256     map[string]string      `json:"skill_sha256,omitempty"`      // a skill the run may load: the sha256 of its files, havamal.SetHash of the one skill
 	// KeptSkillsSHA256 is the sha256 of the run's copy of its skills (kept/skills.json); empty before there is one.
 	KeptSkillsSHA256 string                   `json:"kept_skills_sha256,omitempty"`
 	Sandboxes        map[string]gungnir.Env   `json:"sandboxes,omitempty"` // leaf path: its sandbox, while one is up, so a leftover can be stopped

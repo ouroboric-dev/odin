@@ -2,6 +2,7 @@ package run
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
 func TestRunIDs(t *testing.T) {
@@ -111,6 +113,47 @@ func TestLockedHasThreeAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	is("a lock that cannot be looked at", false, false)
+}
+
+// A run of a ygg that kept the agent and the model of each role alone still reads, and goes on; it has no steps, and
+// nothing makes them up.
+func TestAnOlderRunHasRolesOnly(t *testing.T) {
+	t.Parallel()
+	o := Options{Project: treetest.Project(t, "repos/app"), Config: loopConfig(t, loopRoles), Graph: loopRealm(t, nil)}
+	r, err := Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, dir := r.State.ID, r.Dir
+	r.Close()
+	file := filepath.Join(dir, "run.json")
+	var fields map[string]any
+	if err := json.Unmarshal(mustRead(t, file), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["steps"] == nil {
+		t.Fatal("run.json has no steps to take out")
+	}
+	delete(fields, "steps")
+	delete(fields, "serve")
+	b, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Steps != nil || s.Serve != nil || s.Roles["reviewer"] != (RoleRecord{Agent: "scripted", Model: "none"}) {
+		t.Errorf("an older run.json is read as steps %v, serve %v, roles %v", s.Steps, s.Serve, s.Roles)
+	}
+	if r, err = Open(ctx, o.Project, id, ""); err != nil {
+		t.Fatalf("an older run does not go on: %v", err)
+	}
+	r.Close()
 }
 
 // newerRunJSON is the run.json of a saved state, with fields this build does not know, as a newer ygg would write

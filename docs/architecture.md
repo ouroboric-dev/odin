@@ -280,6 +280,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   checkout for now. A refusal names the umbrella and its file. A graph or a library that such an umbrella pins does not count, since a run takes both from the project. A commit that the operator's checkout lacks stops the run, with the fetch to give.
 - Makes a library graph again to compare it (`newRun.libraryGraph`), with the config, the `--set` values and the `--library` folders of the run (`set`, `local_libraries` in `run.json`) and those pins. A library that the config
   does not name, or that lacks the commit of the run, and a graph that can't be made, stop the run.
+  The agent and the model that the graph chooses for a step are no guard, and have a refusal of their own: it names each
+  step with what it was and is, and the ways on, which are the old graph, a new run, or a choice under `replace`. A role
+  that `replace` has for the graph is not compared.
 - Ends each refusal with the way back: `git checkout --detach` at the commit that `run.json` has, for a realm that is the top of its repository; `git restore --source <commit> -- .` for one that is a folder in
   it, so the rest stays; for a folder without git a copy from `kept/`, with the newer folder set aside; `ygg library pin` for a library that the project pins. Where there are changes that are not committed it gives no command.
 - Compares nothing for a run that is done, or that is opened only to be read (`newRun.over`): no stage uses it any more. A run that waits is compared as above. So is a run that is done when it gave up a task: `ygg view status` says when `ygg run retry` is refused (`RetryRefused`). Guardrails and the hierarchy are read from the repositories'
@@ -877,6 +880,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   with two models, at two places. The engine finds the step from what names the session (`stepOf`): the copy of a node for
   a task, a loop's reviewer and a screen of a fanout belong to the node of the graph. The model that is sent, the gateway,
   the price and whether pictures are read go by the step too.
+- Keeps who does each step in `run.json` (`steps`, `internal/run/state.go`): what the table says of it, so the agent, the
+  model, the effort that is sent, the endpoint with its own name of the model, its context and longest answer, whether it is
+  paid or private, and the remarks. `serve` has what said which endpoints may serve the run, `--serve` or the config, and
+  the endpoints. `roles` stays for a reader from before `steps`, and leaves out a role whose steps have not the same agent
+  and model. A run of an older `ygg` has no `steps`, and still reads and goes on.
 - Says where each step is served, in one function (`place`, `internal/run/place.go`), before a copy of the project, the
   run's folder, a container or a credential's command. `ygg run --serve` takes names of endpoints with commas between, or
   a run file: an argument that holds a `/` or ends in `.yaml` or `.yml` (`ReadServe`). A path is the caller's, also in the

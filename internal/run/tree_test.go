@@ -267,6 +267,9 @@ func TestRolesFollowAConfigChange(t *testing.T) {
 	if got := r.State.Roles["planner"].Model; got != "other" {
 		t.Errorf("run.json records the planner's model as %q after the config changed, want other", got)
 	}
+	if got := r.State.Steps["design"].Model; got != "other" {
+		t.Errorf("run.json records the model of the step design as %q after the config changed, want other", got)
+	}
 }
 
 // A project MAY hold sub-projects (change project-is-its-own-tree): a run in one finds the root
