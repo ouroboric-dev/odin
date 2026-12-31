@@ -1629,7 +1629,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   CREDENTIAL, or ends in _PAT`. No message shows a value that may be the credential itself, pasted where its variable or
   its command belongs: a variable that is not set and has lower case letters, or the program of a command when there is
   no such program. The message names the key of the config and says why the value is missing.
-- No session and no adapter gets a credential: the gateway of each endpoint holds the one of its own. A `ygg` that the
+- No agent and no model can print the credential of an endpoint, whatever its kind (change model-endpoints, R1). From its source it goes to
+  the memory of `ygg`, through a pipe to the memory of the gateway of that endpoint, and nowhere else: no session, no
+  adapter and no sandbox gets it. A `ygg` that the
   dashboard or the graph editor starts gets the environment the server was started with, so that it works when
   the source is the environment. The adapter of the tracker is handed its token as `YGG_TRACKER_TOKEN`.
 - The environment is the weakest source: the system still shows the environment a process was started with, in
