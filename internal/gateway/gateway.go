@@ -903,7 +903,7 @@ func addSent(all []Sent, a Answer) []Sent {
 	}
 	var spent Spent // of its own, since a sum is added to
 	if a.Spent != nil {
-		if t := a.Spent.Tokens; t != nil {
+		if t := a.Spent.Tokens; t != nil && t.Input+t.Output > 0 { // no answer has none: a server that says 0 says nothing
 			spent.Tokens = new(*t)
 		}
 		if c := a.Spent.Cost; c != nil {

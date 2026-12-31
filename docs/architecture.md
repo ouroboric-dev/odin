@@ -459,12 +459,18 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   - When the gateway ended while the session ran, or gave no report, a request can be missing. The larger counts then: the
     reports, or the tokens that the program printed at the entry's price. One request more is counted as an estimate, as
     large as the largest of the session, since neither of the two has a request that was open at that moment. Whether one
-    was, and whether there were more, `ygg` cannot know.
-  - All but a reported cost marks the session as an estimate. The tokens and turns of a session stay the program's.
-  - The gateway's own request after a 401 is counted with the session whose report has it. The small requests before the
-    first session are one entry of the run and of the spend journal, `small-requests`, and no line of the ledger. When
-    they reach a cap, the run stops before that session. One that had no answer is an estimate, and so is one that ended
-    with a 429 or a 503 and no figure, since its last try may have been cut.
+    was, and whether there were more, `ygg` cannot know. The ledger (`budget_warning`) and the terminal say it once for each
+    such session, with the endpoint and the dollars, and a cap in dollars that stops the run says how much this run counted so.
+  - All but a reported cost marks the session as an estimate.
+  - The tokens of a session are those that the gateway reported when they are more than the program said: at a server that is
+    not paid, the caps in tokens are the only ones. The turns stay the program's. `max_tokens` of a node counts what the
+    program says while it runs.
+  - A `ygg` that is killed while a session runs counts nothing of that session. The run's `gateway.jsonl` has its requests.
+  - The gateway's own request after a 401 is counted with the session whose report has it, at the price of the model that it was
+    sent for, and on top of the larger of the two. The small requests before the first session are one entry of the run and
+    of the spend journal, `small-requests`, and no line of the ledger. They count, and `run.json` is saved, before any
+    session goes on. When they reach a cap, no session starts, also none that waited beside the first. One with no figures
+    counts its size and the 16 tokens of answer that it asks for at most. An error status costs nothing here too.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A
   loop node is Jormungandr's loop with Odin's steps: sessions, checks, ledger lines and `run.json`.
 - Loads the graph pack and the realm leaves (change realm-leaf-naming, Voluspa): `--graph` names the

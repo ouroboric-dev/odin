@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -514,13 +515,13 @@ func TestTheSmallRequestsCount(t *testing.T) {
 	}{
 		"openrouter: its cost":                  {"openrouter", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: &one}, nil, 0.5},
 		"home: its tokens":                      {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: known(1000, 0, 0, 1000, nil)}, nil, 0.004},
-		"home: nothing known":                   {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: &gateway.Spent{}}, nil, 0.0005 + longest},
-		"home: one was lost, and then its cost": {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: known(1000, 0, 0, 1000, nil), Lost: 1}, nil, 0.004 + 0.001024 + longest},
-		"home: no answer in time":               {"home", gateway.Small{Size: 500, Spent: &gateway.Spent{}}, nil, 0.0005 + longest},
-		"home: a last try may have been cut":    {"home", gateway.Small{Status: 503, Size: 500, Spent: &gateway.Spent{}}, nil, 0.0005 + longest},
+		"home: nothing known":                   {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: &gateway.Spent{}}, nil, 0.0005 + shortest},
+		"home: one was lost, and then its cost": {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: known(1000, 0, 0, 1000, nil), Lost: 1}, nil, 0.004 + 0.001024 + shortest},
+		"home: no answer in time":               {"home", gateway.Small{Size: 500, Spent: &gateway.Spent{}}, nil, 0.0005 + shortest},
+		"home: nor does a 503":                  {"home", gateway.Small{Status: 503, Size: 500, Spent: &gateway.Spent{}}, nil, 0},
 		"home: a 404 costs nothing":             {"home", gateway.Small{Status: 404, Size: 500, Spent: &gateway.Spent{}}, nil, 0},
 		"home: the gateway sent nothing":        {"home", gateway.Small{Refused: "a model"}, nil, 0},
-		"home: the gateway ended twice":         {"home", gateway.Small{Lost: 2}, errors.New("made up"), 2 * (0.001024 + longest)},
+		"home: the gateway ended twice":         {"home", gateway.Small{Lost: 2}, errors.New("made up"), 2 * (0.001024 + shortest)},
 		"claude: it counts tokens, for nothing": {"claude", gateway.Small{Passed: true, Status: 200}, nil, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -542,7 +543,7 @@ func TestTheSmallRequestsCount(t *testing.T) {
 		t.Parallel()
 		r, f := smallRun(t, "a", "home qwen")
 		r.Setup.Config.Endpoints = setupAt().Config.Endpoints
-		r.Setup.Config.Budget.PerRun.USD, r.Setup.Config.Budget.PerDay.USD = 0.01, 10
+		r.Setup.Config.Budget.PerRun.USD, r.Setup.Config.Budget.PerDay.USD = 0.0005, 10
 		f.small = func(context.Context, string) (*gateway.Small, error) {
 			return &gateway.Small{Passed: true, Status: 200, Size: 500, Spent: &gateway.Spent{}}, nil
 		}
@@ -555,8 +556,54 @@ func TestTheSmallRequestsCount(t *testing.T) {
 		if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateBudgetCap || ran {
 			t.Fatalf("Advance() = %+v, %v, the agent ran: %v; want a stop at budget-cap before the session", out, err, ran)
 		}
-		if f.begun["a"] != 1 || len(f.finished) != 1 {
-			t.Errorf("%d sessions begun at the gateway, %d finished; none may stay open", f.begun["a"], len(f.finished))
+		if f.begun["a"] != 0 {
+			t.Errorf("%d sessions begun at the gateway", f.begun["a"])
+		}
+	})
+	t.Run("the sessions that waited beside them stop at that cap too", func(t *testing.T) {
+		t.Parallel()
+		r, f := smallRun(t, "ab", "home qwen", "home qwen")
+		r.Setup.Config.Endpoints = setupAt().Config.Endpoints
+		r.Setup.Config.Budget.PerRun.USD, r.Setup.Config.Budget.PerDay.USD = 0.0005, 10
+		f.small = func(context.Context, string) (*gateway.Small, error) {
+			return &gateway.Small{Passed: true, Status: 200, Size: 500, Spent: &gateway.Spent{}}, nil
+		}
+		pool := reviewPool()
+		ctx := context.WithValue(t.Context(), fanPoolKey{}, pool)
+		errs := make([]error, 3)
+		var all sync.WaitGroup
+		for i := range errs {
+			all.Go(func() {
+				pool.mu.Lock()
+				defer pool.mu.Unlock()
+				_, errs[i] = beginCounted(ctx, r, sessionSpec{key: "a", step: "a"})
+			})
+		}
+		all.Wait()
+		for _, err := range errs {
+			if _, ok := jormungandr.IsCap(err); !ok {
+				t.Errorf("a session began over the cap: %v", err)
+			}
+		}
+		if len(f.begun) != 0 || !near(r.State.Usage.BilledUSD, 0.0005+shortest) {
+			t.Errorf("begun %v, $%v counted", f.begun, r.State.Usage.BilledUSD)
+		}
+	})
+	t.Run("run.json has them while the first session runs", func(t *testing.T) {
+		t.Parallel()
+		r, f := smallRun(t, "a", "home qwen")
+		r.Setup.Config.Endpoints = setupAt().Config.Endpoints
+		r.Setup.Config.Budget.PerRun.USD, r.Setup.Config.Budget.PerDay.USD = 10, 10
+		f.small = func(context.Context, string) (*gateway.Small, error) {
+			return &gateway.Small{Passed: true, Status: 200, Size: 500, Spent: &gateway.Spent{}}, nil
+		}
+		var saved *run.State
+		setAgent(r, "planner", wrapped{agentOf(r, "planner"), func(c context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
+			saved, _ = run.LoadState(r.Dir)
+			return a.Run(c, task)
+		}})
+		if _, err := Advance(t.Context(), r); err != nil || saved == nil || !near(saved.Usage.BilledUSD, 0.0005+shortest) {
+			t.Errorf("run.json had %+v, %v", saved, err)
 		}
 	})
 }

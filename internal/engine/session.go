@@ -230,6 +230,9 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			spent = se.Usage
 		}
 		spent = withCost(r.Setup, st, spent, report)
+		if err := sayUnseen(r, st, sp.key, report); err != nil {
+			return stop(err)
+		}
 		if err := r.Spend(sp.key, spent); err != nil {
 			// The journal can't record the spend, so the run stops at budget-cap (review I4). The leaf goes
 			// back to its checkpoint first, as for a retry, so a resume or an approval doesn't refuse it as
