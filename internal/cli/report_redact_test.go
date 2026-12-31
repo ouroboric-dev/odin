@@ -560,3 +560,35 @@ func TestReportRedactShowsNoOwnNameOfAModel(t *testing.T) {
 		}
 	}
 }
+
+// Free text of the config that doctor quotes: a value of params that the graph refuses, and the path of a script.
+func TestReportRedactShowsNoValueOfParamsAndNoScript(t *testing.T) {
+	t.Parallel()
+	dir, _, id := walked(t)
+	_, config := project(t, "script.yaml", "")
+	library := t.TempDir()
+	libRepo(t, library, map[string]string{"library.yaml": "name: flows\nlevels: [graphs]\n", "graphs/site/p.md": "Build.\n", "graphs/plain/p.md": "Build.\n",
+		"graphs/plain/graph.yaml": "name: plain\nversion: 1.0.0\nschema: 3\nserves: [toy]\n" +
+			"nodes:\n  - { id: spec, kind: agent, role: ghost, prompt: p.md, scratch: true, input: [decisions, refusal], output: ygg.spec/v1 }\n",
+		"graphs/site/graph.yaml": "name: site\nversion: 1.0.0\nschema: 3\nserves: [toy]\nparams:\n  turns: { kind: count, default: 2, min: 1, max: 5, sets: spec.max_turns }\n" +
+			"nodes:\n  - { id: spec, kind: agent, role: planner, prompt: p.md, scratch: true, max_turns: 2, input: [decisions, refusal], output: ygg.spec/v1 }\n"})
+	old := read(t, config)
+	for _, script := range []string{filepath.Join(t.TempDir(), "acme-scripts", "gone.yaml"), "acme-scripts/gone.yaml"} {
+		put(t, config, "default_graph: flows/plain\nlibraries: { flows: { dir: "+library+" } }\nparams: { flows/site: { turns: acme-secret-value } }\n"+
+			strings.Replace(old, "roles:\n", "roles:\n  ghost: { agent: scripted, model: none, options: { script: "+script+" } }\n", 1))
+		// Both stand in what doctor says to the person at the terminal.
+		said := doctorWith(t, nil, "--project", dir, "--config", config)
+		for _, want := range []string{"acme-secret-value", script} {
+			if !strings.Contains(said, want) {
+				t.Fatalf("no %q in\n%s", want, said)
+			}
+		}
+		code, out, errOut := redactedReport(t, id, "--project", dir, "--config", config)
+		if code != ExitDone || !strings.Contains(out, "flows/site: not looked at: ") || !strings.Contains(out, "no such file") {
+			t.Errorf("exit %d, not both lines in\n%s%s", code, out, errOut)
+		}
+		if strings.Contains(out, "acme") {
+			t.Errorf("a value of the config in\n%s", out)
+		}
+	}
+}

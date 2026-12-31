@@ -203,7 +203,7 @@ func endsAName(after string) bool {
 }
 
 // foldersOf are the folders of this machine that an error of the run in dir, or doctor of the config, can name: that of the run, the project's and the person's own, and
-// those that the run, its config and that other one have of the config itself, the realms, the graphs, the libraries and the private skills. Of each that a
+// those that the run, its config and that other one have of the config itself, the realms, the graphs, the libraries, the scripts of scripted roles and the private skills. Of each that a
 // command can put back also the folder it is in: the command names a folder beside it.
 func (c *command) foldersOf(dir, config string) []string {
 	folders := []string{runindex.ProjectOf(dir)}
@@ -234,6 +234,14 @@ func (c *command) foldersOf(dir, config string) []string {
 		}
 		for _, l := range cfg.Libraries {
 			named = append(named, l.Dir)
+		}
+		for _, r := range cfg.Roles {
+			if script, _ := r.Options["script"].(string); script != "" {
+				if !filepath.IsAbs(script) { // as its adapter reads it
+					script = filepath.Join(filepath.Dir(path), script)
+				}
+				named = append(named, script)
+			}
 		}
 		folders = append(folders, cfg.Skills.PrivateDir, cfg.Budget.Journal)
 		if cfg.Realms != nil {

@@ -221,7 +221,7 @@ func TestDoctorKnowsThePinsOfTheProject(t *testing.T) {
 		want, not        []string
 	}{
 		{"no pin", "", "flows/site", nil, []string{graphPin, libraryPin}},
-		{"a graph is pinned", "graph: software\ngraph_version: 1.0.0\n", "flows/site", []string{"WARN  graphs: flows/site: not looked at: " + graphPin}, []string{"doctor looks at flows/site"}},
+		{"a graph is pinned", "graph: software\ngraph_version: 1.0.0\n", "flows/site", []string{"WARN  graphs: flows/site: not looked at: " + graphPin, "doctor looks at none. To see"}, []string{"doctor looks at flows/site", "names none"}},
 		{"libraries are pinned", "libraries: { flows: 1234567890abcdef1234567890abcdef12345678 }\n", "toy-graph", []string{"WARN  graphs: toy-graph: a run of it is refused: " + libraryPin}, nil},
 		{"another graph is pinned", "graph: other\ngraph_version: 1.0.0\n", "toy-graph", []string{"SKIP  graphs: toy-graph: a run of it is refused: the project is built with the graph other 1.0.0, not toy-graph "}, []string{"WARN  graphs: toy-graph: a run"}},
 		{"its graph is pinned at another version", "graph: toy-graph\ngraph_version: 9.9.9\n", "toy-graph", []string{"WARN  graphs: toy-graph: a run of it is refused: the project is built with the graph toy-graph 9.9.9, not toy-graph "}, nil},
