@@ -3,6 +3,7 @@ package run
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -37,8 +38,8 @@ var (
 
 // placedRun is a run that stands before its first step.
 type placedRun struct {
-	project, config, id string
-	hooks               Hooks
+	project, config, id, said string // said: what the start said, a line each
+	hooks                     Hooks
 }
 
 func startPlaced(t *testing.T, config string, serve *schema.Serve, edit func(*State)) placedRun {
@@ -49,7 +50,7 @@ func startPlaced(t *testing.T, config string, serve *schema.Serve, edit func(*St
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.id = r.State.ID
+	p.id, p.said = r.State.ID, strings.Join(r.Notes, "\n")
 	if edit != nil {
 		edit(r.State)
 		if err := r.Save(); err != nil {
@@ -345,7 +346,7 @@ func TestAServerThatChangedUnderItsName(t *testing.T) {
 		"context":    {rack("glimmer: { as: glimmer-fp16, context: 16384,", longer), about + "the context of its model is 8192, and was 16384."},
 		"credential": {rack("paid: false,", "paid: false, credential: { command: [echo, made-up-credential-of-rack] },"), about + "its credential comes from another place."},
 		"two":        {strings.Replace(rack(sent, "https://cloud.example/v1"), "glimmer: { as: glimmer-fp16, context: 16384,", longer, 1), about + "it has another address (endpoints.rack.url in %s); the context of its model is 8192, and was 16384."},
-		// Nobody works there, or the step is done.
+		// Nobody works there.
 		"another endpoint": {strings.Replace(twoCapped, "18080", "18090", 1), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -374,11 +375,13 @@ func TestAServerThatChangedUnderItsName(t *testing.T) {
 			}
 		})
 	}
+	// A rejection can send the work back to it, and then nothing else would say so.
 	t.Run("a step that is done", func(t *testing.T) {
 		t.Parallel()
 		p := startPlaced(t, twoCapped, &schema.Serve{Default: []string{"claude", "rack"}}, func(s *State) { s.Position = 9 })
-		if moved, _, err := p.resume(t, rack(sent, "https://cloud.example/v1")); err != nil || moved != "" {
-			t.Errorf("the run says %q, %v", moved, err)
+		want := "The endpoint rack of the step build, which is done, is not as it was: it has another address (endpoints.rack.url in " + p.config + "). A rejection can send the work back to it."
+		if moved, _, err := p.resume(t, rack(sent, "https://cloud.example/v1")); err != nil || moved != want {
+			t.Errorf("the run says %q, %v, want %q", moved, err, want)
 		}
 	})
 	t.Run("no way to tell", func(t *testing.T) {
@@ -420,6 +423,7 @@ sandbox: { engine: 'unix:///tmp/none.sock' }
 
 	f := placeConfig(t, "")
 	f.Endpoints["openrouter"].Models["both"], f.Endpoints["rack"].Models["both"] = schema.EndpointModel{}, schema.EndpointModel{}
+	f.Endpoints["openrouter"].Models["wide"], f.Endpoints["home"].Models["wide"] = schema.EndpointModel{}, schema.EndpointModel{}
 	at := func(places ...string) map[string]StepRecord {
 		out := map[string]StepRecord{}
 		for i := 0; i < len(places); i += 2 {
@@ -440,6 +444,7 @@ sandbox: { engine: 'unix:///tmp/none.sock' }
 		"the second place that is tried": {at("a", "rack", "q", "home", "b", "gone"), []Step{a, q, b}, "rack,home", nil},
 		"where another step is":          {at("a", "rack", "b", "gone"), []Step{a, b}, "rack", nil},
 		"two that lost their place":      {at("a", "gone", "q", "gone"), []Step{a, q}, "home", nil},
+		"free, though no order does it":  {at("a", "openrouter", "b", "gone"), []Step{step("a", "opencode", "wide", ""), step("b", "pi", "wide", "")}, "", map[string]string{"a": "openrouter", "b": "home"}},
 		"no order does it":               {at("a", "home", "b", "rack", "c", "gone"), []Step{a, b, c, s}, "", map[string]string{"a": "home", "b": "rack", "c": "home"}},
 	} {
 		left := map[string]bool{}
@@ -491,6 +496,84 @@ func TestStepsLeft(t *testing.T) {
 		st.Features = make([]schema.FeatureRecord, 2)
 		if got := slices.Sorted(maps.Keys(stepsLeft(g, st))); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// For every place that three steps can have had, and every way in which two free servers and one that is billed by use serve
+// their models: a good place is kept, and nothing goes where it costs while a free server has its model.
+func TestAPrintedServeCostsNothingWithoutNeed(t *testing.T) {
+	t.Parallel()
+	f := placeConfig(t, "")
+	names := []string{"home", "rack", "openrouter"}
+	var models [][]string // the servers of each model
+	for set := 1; set < 8; set++ {
+		var at []string
+		for i, name := range names {
+			if set&(1<<i) != 0 {
+				at = append(at, name)
+				f.Endpoints[name].Models[fmt.Sprint("m", set)] = schema.EndpointModel{}
+			}
+		}
+		models = append(models, at)
+	}
+	cases := 0
+	for i := range len(models) * len(models) * len(models) {
+		for w := range 4 * 4 * 4 {
+			g, set, was := &goingOn{id: "made-up", steps: map[string]StepRecord{}, left: map[string]bool{}}, i, w
+			for _, name := range []string{"a", "b", "c"} {
+				g.now = append(g.now, step(name, "pi", fmt.Sprint("m", set%len(models)+1), ""))
+				g.left[name] = true
+				g.steps[name] = StepRecord{StepChoice: schema.StepChoice{Endpoint: append(names, "gone")[was%4]}}
+				set, was = set/len(models), was/4
+			}
+			serve := g.again(f)
+			if serve == nil {
+				t.Fatalf("no command for %+v", g.steps)
+			}
+			cases++
+			for _, st := range g.now {
+				servers, was := Servers(f, st.Choice), g.steps[st.Name].Endpoint
+				at, why := settle(f, "factory.yaml", "g", serve, st)
+				free := slices.Contains(servers, "home") || slices.Contains(servers, "rack")
+				switch kept := slices.Contains(servers, was); {
+				case why != "", kept && at != was, !kept && free && at == "openrouter":
+					t.Fatalf("%s of %+v, which %v serve, goes to %q by %+v: %s", st.Name, g.steps, servers, at, serve, why)
+				}
+			}
+		}
+	}
+	if cases != 7*7*7*4*4*4 {
+		t.Errorf("%d cases", cases)
+	}
+}
+
+// In a strict run the printed command names no endpoint that the run would refuse, and there is none when nothing is left.
+func TestAPrintedServeInAStrictRun(t *testing.T) {
+	t.Parallel()
+	f := placeConfig(t, "privacy: strict\n")
+	private := f.Endpoints["rack"]
+	private.Private = true
+	f.Endpoints["rack"] = private
+	a := step("a", "pi", "glimmer", "")
+	for name, c := range map[string]struct {
+		model, was string
+		done       bool
+		want       string
+	}{
+		"home is not private":           {"glimmer", "gone", false, "rack"},
+		"and the step was there":        {"glimmer", "home", false, "rack"},
+		"and is done, so it stays":      {"glimmer", "home", true, ""},
+		"home alone has it, no command": {"qwen", "gone", false, ""},
+	} {
+		a.Choice.Model = c.model
+		g := &goingOn{id: "made-up", steps: map[string]StepRecord{"a": {StepChoice: schema.StepChoice{Endpoint: c.was}}}, left: map[string]bool{"a": !c.done}, now: []Step{a}}
+		got := ""
+		if serve := g.again(f); serve != nil {
+			got = strings.Join(serve.Default, ",")
+		}
+		if got != c.want {
+			t.Errorf("%s: --serve %q, want %q", name, got, c.want)
 		}
 	}
 }

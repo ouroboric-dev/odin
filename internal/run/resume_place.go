@@ -100,8 +100,8 @@ func (g *goingOn) settle(f *schema.Factory, cfgPath, graph string, given *schema
 
 // again is a --serve that gives each step that has a good place that place again, and one that has none an endpoint that
 // serves it: names in an order that does so, or entries for the steps when no order does. A step without a place goes
-// where its sessions are not billed by use, when it can. It is nil when no endpoint
-// serves one of the steps.
+// where its sessions are billed by use only when nothing else serves it. An endpoint that the run would refuse for a step,
+// as in a strict run, does not serve it. It is nil when no endpoint serves one of the steps.
 func (g *goingOn) again(f *schema.Factory) *schema.Serve {
 	serves, at := map[string][]string{}, map[string]string{}
 	var lost []string
@@ -109,9 +109,10 @@ func (g *goingOn) again(f *schema.Factory) *schema.Serve {
 		if spec, _ := adapters.All.Find(st.Choice.Agent); !spec.NeedsPlace() {
 			continue
 		}
-		servers, was := Servers(f, st.Choice), g.steps[st.Name].Endpoint
+		all, was := Servers(f, st.Choice), g.steps[st.Name].Endpoint
+		servers := slices.DeleteFunc(slices.Clone(all), func(name string) bool { _, err := placeAt(f, name, st.Choice, ""); return err != nil })
 		switch kept := slices.Contains(servers, was); {
-		case len(servers) == 0:
+		case len(servers) == 0, !kept && !g.left[st.Name] && slices.Contains(all, was): // --serve moves no step that is done
 			return nil
 		case kept && g.left[st.Name]:
 			at[st.Name] = was
@@ -121,12 +122,11 @@ func (g *goingOn) again(f *schema.Factory) *schema.Serve {
 		serves[st.Name] = servers
 	}
 	for _, step := range lost {
-		servers := slices.Clone(serves[step])
-		slices.SortStableFunc(servers, func(a, b string) int {
-			paid := map[bool]int{true: 1}
-			return paid[f.Endpoints[a].Paid] - paid[f.Endpoints[b].Paid]
-		})
-		for _, name := range append(servers, servers[0]) { // the first one when none lets the others stay by an order
+		servers := slices.DeleteFunc(slices.Clone(serves[step]), func(name string) bool { return f.Endpoints[name].Paid })
+		if len(servers) == 0 {
+			servers = serves[step]
+		}
+		for _, name := range append(slices.Clone(servers), servers[0]) { // the first one when none lets the others stay by an order
 			if at[step] = name; inOrder(serves, at) != nil {
 				break
 			}
@@ -204,11 +204,10 @@ func (g *goingOn) changes(f *schema.Factory, cfgPath, graph string, given *schem
 		if st.Endpoint == "" || st.Endpoint != was.Endpoint {
 			continue
 		}
-		if g.left[st.Name] {
-			if line := behind(cfgPath, st.Name, was, is, g.ends[st.Endpoint], ends[st.Endpoint]); line != "" {
-				lines = append(lines, line)
-			}
-		} else if given != nil {
+		if line := behind(cfgPath, st.Name, !g.left[st.Name], was, is, g.ends[st.Endpoint], ends[st.Endpoint]); line != "" {
+			lines = append(lines, line)
+		}
+		if !g.left[st.Name] && given != nil {
 			if at, _ := settle(f, cfgPath, graph, given, st); at != "" && at != st.Endpoint {
 				lines = append(lines, fmt.Sprintf("The step %s is done and stays at %s, also when a rejection sends the work back to it.", st.Name, st.Endpoint))
 			}

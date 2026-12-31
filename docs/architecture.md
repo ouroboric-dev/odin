@@ -897,15 +897,19 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   - An endpoint that the config lacks, or that does not serve the step's model any more, refuses the command. It names the
     step, the place, and the `ygg run resume --serve` that gives a place. That command moves no step that is left and has a
     good place: its names stand in an order that keeps each, and where no order does, the message gives the lines of a run
-    file (`goingOn.again`). A step without a place goes where its sessions are not billed by use, when it can.
+    file (`goingOn.again`). It sends a step without a place where its sessions are billed by use only
+    when nothing else serves it, and never to an endpoint that the run would refuse, as in a strict run.
   - `ygg run resume --serve` gives new places to the steps of the nodes from the run's position on, by the checks of a new
     run, and takes the place of the recorded `serve`. A step that is done keeps its place while that serves it, since a
     rejection can send the work back to it; a line says so when `--serve` names another one.
-  - A server that changed under its name does not stop the run, since the operator wrote it: for each step that is left at
-    the endpoint a line says what is new there, of its address, protocol, `paid`, `private`, the context and where its
+  - A server that changed under its name does not stop the run, since the operator wrote it: for each step at the
+    endpoint, also one that is done, since a rejection can send the work back to it, a line says what is new there, of its address, protocol, `paid`, `private`, the context and where its
     credential comes from. `run.json` holds no address: `endpoints` has a mark of it and one of the credential's source
     (`endpoint_mark.go`), made with a key in the folder of the spend journal (`endpoint-marks.key`), which no run's folder
-    has. Without that key the line says that `ygg` cannot tell.
+    has. The key is no credential: it opens nothing, and only keeps an address from being guessed out of its mark. Losing it
+    costs that one line alone: the next resume says that `ygg` cannot tell, and makes another key. One that cannot be read,
+    is not whole, is a link, belongs to another user or is open to others is not used and not replaced, and stops no run: a
+    line names the file and what to do, and the run keeps the marks that it had.
   - A process that waits gives an answer back to its sender when the address, the protocol or the credential's source of one of
     the run's endpoints changed (`Holder.CanGive`): a credential is used only at the server that it was asked for.
   - Each step that goes on with another agent, model or place is said in a line, which the ledger keeps in the note of
