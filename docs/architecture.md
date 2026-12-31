@@ -1652,9 +1652,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `private: true` there, and an address that is `https` or on this machine (`run.checkPrivacy`).
 - `ygg endpoint models <name>` (`internal/cli/endpoint.go`) prints entries for the config from an endpoint's own list. `internal/endpoint`
   asks: `GET <url>/models` with no credential and no proxy, over IPv4, no redirect followed, 16 MiB and 10 seconds at most. No message holds the
-  address or a text of the answer. The context is `meta.n_ctx`, else the `--ctx-size` among the arguments that the list reports; `context_length` and
-  `n_ctx_train` are the most that the weights allow, but at `openrouter`, whose `context_length` is that of the service. A name that a run
-  would refuse (`run.CheckSentName`) gets no entry. An address of this machine or of its network may be asked, since a person
+  address or a text of the answer. The context is `meta.n_ctx`, else vLLM's `max_model_len`, else the smaller of `context_length` and the `--ctx-size` among the
+  arguments that the list reports. A `context_length` alone may be the most that the weights allow, so the context is then missing. At `openrouter`
+  it is the smaller of `context_length` and that of `top_provider`. `off` is an effort only where the list has `none` and the model
+  does not always reason. A model that the config's own reader (`schema.ParseFactory`) or a run (`run.CheckSentName`) would refuse gets no
+  entry, with the reason. The first 2,000 models of a list are taken. An address of this machine or of its network may be asked, since a person
   asks by hand; a link-local one may not.
 - A config from before endpoints, with `credentials`, `models` or a role's `price` or `images`, starts nothing: it is refused
   with the lines that take their place. What only reads or cleans a run still takes it (`credentials.LoadOld`), less those keys:

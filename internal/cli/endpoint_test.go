@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -47,10 +48,12 @@ func TestEndpointModels(t *testing.T) {
         output:  # missing: write the longest answer that you allow, in tokens, such as 8192
         # images: missing: add "images: true" if the model reads pictures there
         # efforts: missing: without them no effort is sent; add those that it takes, of [low, medium, high, off]
+# Left out "auto": lets the endpoint pick the model, so the run would not know which one answers: name the model itself
 # Next: write what is missing, since a key with no value is refused. The first line of a model is the name that
-# your roles and graphs give it: you may choose another. Then check it, in the folder of a project:
+# your roles and graphs give it: you may choose another. Leave out a model that writes no text, such as one for embeddings.
+# Then name the model in a role, such as implementer: {agent: opencode, model: glimmer-q4} under roles,
+# and check it all, in the folder of a project:
 #   ygg doctor --config ` + config + `
-# Left out, since a run would refuse the name: "auto"
 `
 	if out != want {
 		t.Errorf("printed\n%s\nwant\n%s", out, want)
@@ -78,7 +81,7 @@ func TestEndpointModelsOfOpenRouter(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "factory.yaml")
 	put(t, config, caps)
 	code, out, errOut := ygg(t, "endpoint", "models", "openrouter", "--config", config)
-	for _, want := range []string{"There is no entry openrouter yet", "\nendpoints:\n  openrouter:\n    models:\n      model:\n", "price: {input: 1, output: 2}\n", `Left out, since a run would refuse the name: "openrouter/auto"`} {
+	for _, want := range []string{"There is no entry openrouter yet", "\nendpoints:\n  openrouter:\n    models:\n      model:\n", "price: {input: 1, output: 2}\n", `# Left out "openrouter/auto": lets the endpoint pick the model`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
@@ -94,8 +97,10 @@ func TestEndpointModelsOfOpenRouter(t *testing.T) {
 
 func TestEndpointModelsRefuses(t *testing.T) {
 	t.Parallel()
+	locked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	t.Cleanup(locked.Close)
 	config := filepath.Join(t.TempDir(), "factory.yaml")
-	put(t, config, caps+"endpoints:\n  claude: {}\n  home: { url: '"+listAt(t, "<html>")+"', paid: false }\n  empty: { url: '"+listAt(t, `{"data": []}`)+"', paid: false }\n")
+	put(t, config, caps+"endpoints:\n  claude: {}\n  home: { url: '"+listAt(t, "<html>")+"', paid: false }\n  auto: { url: '"+listAt(t, `{"data": [{"id": "auto"}]}`)+"', paid: false }\n  locked: { url: '"+locked.URL+"', paid: false }\n  empty: { url: '"+listAt(t, `{"data": []}`)+"', paid: false }\n")
 	const pasted = "http://me:pl4nted@models.example"
 	for _, c := range []struct {
 		name string
@@ -106,12 +111,28 @@ func TestEndpointModelsRefuses(t *testing.T) {
 		{"home", ExitFailed, "endpoints.home: its answer is no list of models"},
 		{"empty", ExitFailed, "endpoints.empty: its list has no model that a run could use"},
 		{"rack", ExitRefused, "\nendpoints:\n  home:\n    url: http://127.0.0.1:8080/v1\n    paid: false\n"},
-		{"rack", ExitRefused, "has no such endpoint; it has claude, empty and home"},
+		{"auto", ExitFailed, "\nLeft out \"auto\": lets the endpoint pick the model"},
+		{"locked", ExitFailed, "endpoints.locked: it gives its list only with a credential, and ygg sends none for a list. Write its models by hand: "},
+		{"rack", ExitRefused, "has no such endpoint; it has auto, claude, empty, home and locked"},
 		{pasted, ExitRefused, "has no such endpoint; "},
 	} {
 		code, out, errOut := ygg(t, "endpoint", "models", c.name, "--config", config)
 		if code != c.code || out != "" || !strings.Contains(errOut, c.want) || strings.Contains(errOut, "pl4nted") {
 			t.Errorf("%s: exit %d, out %q, %s; want exit %d and %q", c.name, code, out, errOut, c.code, c.want)
 		}
+	}
+}
+
+func TestEndpointModelsOfALongList(t *testing.T) {
+	t.Parallel()
+	var ids []string
+	for i := range 2001 {
+		ids = append(ids, fmt.Sprintf(`{"id": "%d/a"}`, i))
+	}
+	config := filepath.Join(t.TempDir(), "factory.yaml")
+	put(t, config, caps+"endpoints:\n  home: { url: '"+listAt(t, `{"data": [`+strings.Join(ids, ",")+`]}`)+"', paid: false }\n")
+	code, out, errOut := ygg(t, "endpoint", "models", "home", "--config", config)
+	if code != ExitDone || !strings.HasPrefix(out, "# 2000 models of the endpoint home") || !strings.Contains(out, "# The list has 2001 models. The first 2000 were looked at; write the entry of another by hand.\n") {
+		t.Errorf("exit %d, %d bytes, %s", code, len(out), errOut)
 	}
 }

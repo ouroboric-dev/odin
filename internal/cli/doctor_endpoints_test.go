@@ -36,7 +36,7 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 			[]string{
 				"WARN  endpoints.home.models.a: its context is 8192, and the server runs with 4096: write that, or start the server with more",
 				"SKIP  endpoints.home.models.b: its context is not checked: the list does not say what the server runs with",
-				"WARN  endpoints.home.models.c: its context is 9000, and the weights of the model allow 8192 at most",
+				"WARN  endpoints.home.models.c: its context is 9000, and the list has 8192, for what the server runs with or for the most that the weights allow",
 				"SKIP  endpoints.home.models.d: its context is not checked: the list does not say what the server runs with",
 				"WARN  endpoints.home.models.e: the list of the endpoint does not have it, so nothing of it is checked: its as must be the name in the list, which ygg endpoint models home prints",
 				"OK    endpoints.home: its list has 4 of the 5 models of its entry",

@@ -48,23 +48,28 @@ func models(t *testing.T, name, answer string) []Model {
 func TestTheContextOfAServer(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		at, model        string
-		context, weights int
+		at, model     string
+		context, most int
 	}{
-		"what it runs with":                    {"home", `"context_length": 9000, "meta": {"n_ctx": 4096, "n_ctx_train": 9000}`, 4096, 9000},
-		"before the argument":                  {"home", `"meta": {"n_ctx": 4096}, "status": {"args": ["--ctx-size", "8192"]}`, 4096, 0},
-		"the argument":                         {"home", `"context_length": 9000, "status": {"args": ["x", "--ctx-size", "8192", "y"]}`, 8192, 9000},
-		"the argument, with no value":          {"home", `"status": {"args": ["--ctx-size"]}`, 0, 0},
-		"the argument 0, which is the weights": {"home", `"context_length": 9000, "status": {"args": ["--ctx-size", "0"]}`, 0, 9000},
-		"only context_length":                  {"home", `"context_length": 9000`, 0, 9000},
-		"only n_ctx_train":                     {"home", `"meta": {"n_ctx_train": 9000}`, 0, 9000},
-		"nothing":                              {"home", `"meta": null`, 0, 0},
-		"no numbers":                           {"home", `"context_length": "9000", "meta": {"n_ctx": -1, "n_ctx_train": []}, "status": {"args": 5}`, 0, 0},
-		"openrouter":                           {"openrouter", `"context_length": 9000`, 9000, 0},
+		"what it runs with":   {"home", `"context_length": 9000, "meta": {"n_ctx": 4096, "n_ctx_train": 9000}`, 4096, 0},
+		"before the argument": {"home", `"meta": {"n_ctx": 4096}, "status": {"args": ["--ctx-size", "8192"]}`, 4096, 0},
+		"vLLM":                {"home", `"max_model_len": 8192, "context_length": 9000`, 8192, 0},
+		"the argument":        {"home", `"status": {"args": ["x", "--ctx-size", "8192", "y"]}`, 8192, 0},
+		"the argument, for four requests at once": {"home", `"context_length": 2048, "status": {"args": ["--ctx-size", "8192", "--parallel", "4"]}`, 2048, 0},
+		"the argument, below the weights":         {"home", `"context_length": 9000, "status": {"args": ["--ctx-size", "8192"]}`, 8192, 0},
+		"the argument, with no value":             {"home", `"status": {"args": ["--ctx-size"]}`, 0, 0},
+		"the argument 0":                          {"home", `"context_length": 9000, "status": {"args": ["--ctx-size", "0"]}`, 0, 9000},
+		"only context_length":                     {"home", `"context_length": 9000, "meta": {"n_ctx_train": 10000}`, 0, 9000},
+		"only n_ctx_train":                        {"home", `"meta": {"n_ctx_train": 9000}`, 0, 9000},
+		"nothing":                                 {"home", `"meta": null`, 0, 0},
+		"no numbers":                              {"home", `"context_length": "9000", "meta": {"n_ctx": -1, "n_ctx_train": []}, "status": {"args": 5}`, 0, 0},
+		"openrouter":                              {"openrouter", `"context_length": 9000, "top_provider": {"context_length": null}`, 9000, 0},
+		"openrouter, whose provider takes less":   {"openrouter", `"context_length": 9000, "top_provider": {"context_length": 8192}`, 8192, 9000},
+		"openrouter, whose provider takes more":   {"openrouter", `"context_length": 9000, "top_provider": {"context_length": 10000}`, 9000, 10000},
 	} {
 		got := models(t, c.at, `{"data": [{"id": "a", `+c.model+`}]}`)
-		if len(got) != 1 || got[0].Context != c.context || got[0].Weights != c.weights {
-			t.Errorf("%s: %+v, want the context %d and the weights' %d", name, got, c.context, c.weights)
+		if len(got) != 1 || got[0].Context != c.context || got[0].Most != c.most {
+			t.Errorf("%s: %+v, want the context %d and the other number %d", name, got, c.context, c.most)
 		}
 	}
 }
@@ -95,7 +100,7 @@ func TestAnEntryToPaste(t *testing.T) {
         # efforts: missing: without them no effort is sent; add those that it takes, of [low, medium, high, off]
       qwen-b:
         as: qwen-b
-        context:  # missing: write the tokens that the server runs with, such as its --ctx-size; the list has only 1048576, the most that the weights allow
+        context:  # missing: write the context length that the server is set to, in tokens; the list has only 1048576, which may be the most that the weights allow, and not what the server runs with
         output:  # missing: write the longest answer that you allow, in tokens, such as 8192
         # images: missing: add "images: true" if the model reads pictures there
         # efforts: missing: without them no effort is sent; add those that it takes, of [low, medium, high, off]
@@ -103,7 +108,7 @@ func TestAnEntryToPaste(t *testing.T) {
 		{"a paid server", "far", true, `{"data": [{"id": "1.5"}]}`, `    models:
       "1.5":
         as: "1.5"
-        context:  # missing: write the tokens that the server runs with, such as its --ctx-size
+        context:  # missing: write the context length that the server is set to, in tokens
         output:  # missing: write the longest answer that you allow, in tokens, such as 8192
         # images: missing: add "images: true" if the model reads pictures there
         # efforts: missing: without them no effort is sent; add those that it takes, of [low, medium, high, off]
@@ -112,7 +117,7 @@ func TestAnEntryToPaste(t *testing.T) {
 		{"openrouter", "openrouter", true, public, `    models:
       coder-3.2:
         as: maker/Coder-3.2
-        context: 1048576
+        context: 500000  # the smaller of two in the list: the other is 1048576
         output: 65536
         images: true
         efforts: [low, high, off]
@@ -129,7 +134,7 @@ func TestAnEntryToPaste(t *testing.T) {
         context: 4096
         output: 1024
         # images: missing: add "images: true" if the model reads pictures there
-        # efforts: missing: without them no effort is sent; add those that it takes, of [low, medium, high, off]
+        # efforts: missing: without them no effort is sent; the model always reasons; add those that it takes, of [low, medium, high]
         price: {input: 1, output: 2}  # the list has other prices too, such as for a long prompt or for some hours
 `},
 	} {
@@ -157,26 +162,101 @@ func TestAnEntryToPaste(t *testing.T) {
 	}
 }
 
-// A name of a server is a stranger's text: it is one plain line in what is pasted, or it is left out.
+// A name of a server is a stranger's text: it is one plain line in what is pasted, or it is left out. What a config
+// refuses is Gungnir's to say.
 func TestANameThatIsNoEntry(t *testing.T) {
 	t.Parallel()
-	list := []Model{{Name: "a\nendpoints: {}"}, {Name: " b"}, {Name: "http://c.example/x"}, {Name: "no"}, {Name: "# d: {e}"}, {Name: "picks/itself"}, {Name: "---"}}
+	const line, address = "must be one line of plain text with no space at either end", "is the address of a server; it must be the endpoint's own name for the model"
+	bad := []Left{
+		{"a\nendpoints: {}", line}, {" b", line}, {"c\x1b[2J", line}, {"d\u202e", line}, {"e\u2028", line},
+		{"http://c.example/x", address}, {"localhost:80", address}, {"127.0.0.1:8080/x", address}, {"phi.mini:4000", address},
+		{"picks/itself", "is made up"}, {"huge", "a config takes no such context"},
+	}
+	good := []Model{{Name: "no"}, {Name: "# d: {e}"}, {Name: "---"}, {Name: "qwen2.5:7"}, {Name: "/home/someone/models/x.gguf"}, {Name: "maker/x.gguf"}}
+	var list []Model
+	for i, b := range bad {
+		m := Model{Name: b.Name}
+		if b.Name == "huge" {
+			m.Context = 2_000_000_000
+		}
+		list = append(list, m)
+		if i < len(good) {
+			list = append(list, good[i])
+		}
+	}
 	got, left := Entries(false, list, func(name string) error {
 		if name == "picks/itself" {
-			return errors.New("made up")
+			return fmt.Errorf("%q is made up", name)
 		}
 		return nil
 	})
-	if want := []string{"a\nendpoints: {}", " b", "http://c.example/x", "picks/itself"}; !reflect.DeepEqual(left, want) {
-		t.Errorf("left out %q, want %q", left, want)
+	if !reflect.DeepEqual(left, bad) {
+		t.Errorf("left out %q, want %q", left, bad)
 	}
-	for _, want := range []string{"\n      \"no\":\n        as: \"no\"\n", "\n      d-e:\n        as: '# d: {e}'\n", "\n      model:\n        as: '---'\n"} {
+	if n := strings.Count(got, " as: "); n != len(good) {
+		t.Errorf("%d entries, want %d", n, len(good))
+	}
+	for _, want := range []string{"\n      \"no\":\n        as: \"no\"\n", "\n      d-e:\n        as: '# d: {e}'\n", "\n      model:\n        as: '---'\n", "\n      x-2:\n        as: maker/x.gguf\n",
+		"\n      x:\n        as: /home/someone/models/x.gguf  # the path of a file, which the records of your runs will hold: start llama-server with --alias and a name\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
 	}
 	if got, left := Entries(false, nil, nil); got != "" || left != nil {
 		t.Errorf("no models: %q, %q", got, left)
+	}
+}
+
+// The bounds on the request end nothing once the answer is there, so the work on a long list is bounded too.
+func TestALongList(t *testing.T) {
+	t.Parallel()
+	var list []Model
+	for i := range 200_000 {
+		list = append(list, Model{Name: fmt.Sprintf("%d/%s", i, strings.Repeat("a", 70))})
+	}
+	begun := time.Now()
+	got, left := Entries(true, list, func(string) error { return nil })
+	if n := strings.Count(got, " as: "); n != 2000 || left != nil {
+		t.Errorf("%d entries and %d left out, want 2000 and none", n, len(left))
+	}
+	used, last := names{}, ""
+	for range list {
+		last = used.make("a")
+	}
+	if last != "a-200000" {
+		t.Errorf("the last name is %s", last)
+	}
+	if d := time.Since(begun); d > 20*time.Second {
+		t.Errorf("it took %s", d)
+	}
+}
+
+// off asks a model not to reason, which one that always does refuses.
+func TestTheEffortsOfAModelThatAlwaysReasons(t *testing.T) {
+	t.Parallel()
+	for reasoning, want := range map[string]struct {
+		efforts []string
+		always  bool
+	}{
+		`{"mandatory": true, "supported_efforts": ["max", "high", "low"]}`: {[]string{"low", "high"}, true},
+		`{"mandatory": true, "supported_efforts": ["high", "none"]}`:       {[]string{"high"}, true},
+		`{"mandatory": false, "supported_efforts": ["high", "none"]}`:      {[]string{"high", "off"}, false},
+		`{"mandatory": true}`: {nil, true},
+	} {
+		m := models(t, "openrouter", `{"data": [{"id": "a", "reasoning": `+reasoning+`}]}`)[0]
+		if !reflect.DeepEqual(m.Efforts, want.efforts) || m.Reasons != want.always {
+			t.Errorf("%s: %+v", reasoning, m)
+		}
+		if got, _ := Entries(false, []Model{m}, func(string) error { return nil }); want.always && strings.Contains(got, "off") {
+			t.Errorf("%s: off in\n%s", reasoning, got)
+		}
+	}
+}
+
+func TestNoProxyOfTheEnvironment(t *testing.T) {
+	t.Parallel()
+	if transport().Proxy != nil {
+		t.Error("a proxy would see what is asked, and its variable may hold a password")
 	}
 }
 
