@@ -306,17 +306,17 @@ func TestARunCommandAsksTheHolderOfItsConfig(t *testing.T) {
 		t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
 	}
 	id := runID(t, dir)
-	// The config now gives the planner a real agent, whose credential's command fails.
+	// The config now gives the implementer, whose step is left, a real agent, whose credential's command fails.
 	tool := filepath.Join(t.TempDir(), "secret-tool.sh")
 	if err := os.WriteFile(tool, []byte("echo unlock-the-tool >&2\nexit 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	body := read(t, config)
-	planner := regexp.MustCompile(`(?m)^  planner:.*$`)
-	if !planner.MatchString(body) {
-		t.Fatalf("the config holds no planner line:\n%s", body)
+	implementer := regexp.MustCompile(`(?m)^  implementer:.*$`)
+	if !implementer.MatchString(body) {
+		t.Fatalf("the config holds no implementer line:\n%s", body)
 	}
-	body = planner.ReplaceAllString(body, "  planner: { agent: claude-code, model: sonnet }") +
+	body = implementer.ReplaceAllString(body, "  implementer: { agent: claude-code, model: sonnet }") +
 		"sandbox:\n  engine: unix:///nonexistent/podman.sock\nendpoints:\n  claude:\n    credential:\n      command: [sh, " + tool + "]\n"
 	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -576,7 +576,7 @@ func TestARefusalForNoSourceSendsNoKeptUpdate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, config, adir, id := itemRunAtAGate(t)
-			claudeRole(t, config, "planner")
+			claudeRole(t, config, "implementer")
 			args := append([]string{command[0], id}, append(command[1:], "--project", dir)...)
 			before, asked := runFolder(t, run.Dir(dir, id)), len(requests(t, adir))
 			code, out := commandStartedWith(t, []string{madeUpTracker}, args...)
@@ -842,14 +842,14 @@ func TestTheGatewaysRefusalsHoldWhenARunIsTakenUp(t *testing.T) {
 		want   []string
 	}{
 		"no image": {engineWithoutImages, "sonnet", []string{"the gateway's image", "ygg sandbox build"}},
-		"haiku":    {engineWithImages, "haiku", []string{"design: claude-code with haiku", "change roles.planner.model in ", "a newer model needs a newer ygg"}},
+		"haiku":    {engineWithImages, "haiku", []string{"build: claude-code with haiku", "change roles.implementer.model in ", "a newer model needs a newer ygg"}},
 	} {
 		for _, command := range [][]string{{"resume"}, {"approve", "design-gate"}, {"reject", "design-gate", "--reason", "made-up"}, {"retry", "no-such-task"}} {
 			for _, source := range []string{"a command", "none"} {
 				t.Run(name+"/"+command[0]+"/"+source, func(t *testing.T) {
 					c.engine(t)
 					dir, config, adir, id := itemRunAtAGate(t)
-					claudeRole(t, config, "planner")
+					claudeRole(t, config, "implementer")
 					body := strings.Replace(read(t, config), "model: sonnet", "model: "+c.model, 1)
 					mark := filepath.Join(t.TempDir(), "asked")
 					if source == "a command" {
