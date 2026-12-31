@@ -17,6 +17,9 @@ var machines = []string{"claude", "codex", "opencode", "pi", "podman", "docker",
 // stands before each that fails and writes down that it was started, and then the package fails too. A test that needs one
 // puts its own before it. A program of expected fails too, but its start is no fault. A run of the tests that use an engine
 // has the machine's.
+//
+// The tests get a runtime folder of their own too, with a path short enough for a socket: a job in a container has none, and
+// the person's own holds the sockets of real runs.
 func Main(run func() int, expected ...string) int {
 	if engine {
 		return run()
@@ -28,6 +31,14 @@ func Main(run func() int, expected ...string) int {
 	defer os.RemoveAll(dir)
 	bin, reached := filepath.Join(dir, "bin"), filepath.Join(dir, "reached")
 	if err := os.Mkdir(bin, 0o700); err != nil {
+		panic(err)
+	}
+	runtime, err := os.MkdirTemp("", "rt") // not below dir, whose name is longer
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(runtime)
+	if err := os.Setenv("XDG_RUNTIME_DIR", runtime); err != nil {
 		panic(err)
 	}
 	for _, name := range machines {
