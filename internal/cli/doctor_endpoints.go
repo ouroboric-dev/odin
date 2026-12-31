@@ -67,8 +67,8 @@ func checkModel(name string, m schema.EndpointModel, list endpoint.Model, report
 	case list.Context > 0 && m.Context > list.Context:
 		report("WARN", fmt.Sprintf("its context is %d, and the server runs with %d: write that, or start the server with more", m.Context, list.Context))
 	case list.Context > 0:
-	case list.Weights > 0 && m.Context > list.Weights:
-		report("WARN", fmt.Sprintf("its context is %d, and the weights of the model allow %d at most", m.Context, list.Weights))
+	case list.Most > 0 && m.Context > list.Most:
+		report("WARN", fmt.Sprintf("its context is %d, and the list has %d, for what the server runs with or for the most that the weights allow", m.Context, list.Most))
 	default:
 		report("SKIP", "its context is not checked: the list does not say what the server runs with")
 	}

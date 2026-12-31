@@ -203,7 +203,7 @@ library never pinned). It refuses an `umbrella.yaml` with changes that are not c
 `ygg endpoint models <name>` asks an endpoint of `factory.yaml` for its list of models, and prints an entry for each, to paste into that file.
 To set up a server of your own, write an entry such as `home` under `endpoints` first, with its `url`, such as `http://127.0.0.1:8080/v1`, and `paid: false`, each on its own line; then run `ygg endpoint models home`.
 What the list does not say, such as the longest answer, is printed as missing: a key with no value stops the config until you write it. The context is what the server runs
-with; the most that a model's weights allow is only named beside it. The command sends no credential, follows no redirect, changes no file and costs nothing. `openrouter` can be
+with; a number that may be the most that a model's weights allow is only named beside it. The command sends no credential, follows no redirect, changes no file and costs nothing. `openrouter` can be
 asked before the config has an entry for it. `claude` needs no models there.
 
 `ygg layers check` checks the repository that holds the current folder against the layers above it: their rules, and the limits in their data

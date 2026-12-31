@@ -4,6 +4,7 @@ package endpoint
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -20,10 +21,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
@@ -31,10 +32,11 @@ import (
 type Model struct {
 	Name    string   // the endpoint's own name for it
 	Context int      // the tokens that the server runs with
-	Weights int      // the most tokens that the weights allow, which says nothing of what the server runs with
+	Most    int      // another number of the list: with no Context, one that may be that of the weights; else, at openrouter, the larger of two
 	Output  int      // the longest answer, in tokens
 	Images  *bool    // it reads pictures
 	Efforts []string // in the words of a config
+	Reasons bool     // it always reasons, so it refuses the effort off
 	// Price is in dollars for a million tokens, and complete as that of a config is: a price for cached tokens that the
 	// list does not name is the input price. OpenRouter's list alone has one.
 	Price  *schema.Price
@@ -68,8 +70,7 @@ func (l limits) list(ctx context.Context, name string, e schema.Endpoint) ([]Mod
 	}
 	req.Header.Set("Accept", "application/json")
 	client := &http.Client{
-		// Of its own: a proxy of the environment may hold a password, and would see what is asked.
-		Transport:     &http.Transport{DialContext: dial, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10},
+		Transport:     transport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	resp, err := client.Do(req)
@@ -95,6 +96,11 @@ func (l limits) list(ctx context.Context, name string, e schema.Endpoint) ([]Mod
 		return nil, fmt.Errorf("its answer is longer than the %d bytes that ygg reads", l.bytes)
 	}
 	return parse(name, data)
+}
+
+// transport has no proxy: one of the environment may hold a password, and would see what is asked.
+func transport() *http.Transport {
+	return &http.Transport{DialContext: dial, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10}
 }
 
 var errAddress = errors.New("its address is a link-local one or no server's, which no run reaches")
@@ -192,31 +198,55 @@ func parse(name string, data []byte) ([]Model, error) {
 
 func model(endpoint, id string, o object) Model {
 	m := Model{Name: id, Output: o.in("top_provider").tokens("max_completion_tokens")}
-	most := o.tokens("context_length")
-	if endpoint == schema.EndpointOpenRouter { // whose list says what the service itself takes
-		m.Context = most
+	if endpoint == schema.EndpointOpenRouter {
+		m.Context, m.Most = smaller(o.tokens("context_length"), o.in("top_provider").tokens("context_length"))
 		m.Price, m.Varies = price(o.in("pricing"))
 	} else {
-		m.Weights = max(most, o.in("meta").tokens("n_ctx_train"))
-		if m.Context = o.in("meta").tokens("n_ctx"); m.Context == 0 {
-			args := o.in("status").list("args")
-			if i := slices.Index(args, any("--ctx-size")); i >= 0 && i+1 < len(args) {
-				value, _ := args[i+1].(string)
-				m.Context = tokens(value) // 0 is that of the weights
-			}
-		}
+		m.Context, m.Most = ownContext(o)
 	}
 	if in := o.in("architecture").list("input_modalities"); in != nil {
 		reads := slices.Contains(in, any("image"))
 		m.Images = &reads
 	}
+	m.Reasons, _ = o.in("reasoning")["mandatory"].(bool)
 	takes := o.in("reasoning").list("supported_efforts")
 	for _, w := range []struct{ there, here string }{{"low", "low"}, {"medium", "medium"}, {"high", "high"}, {"none", "off"}} {
-		if slices.Contains(takes, any(w.there)) {
+		if slices.Contains(takes, any(w.there)) && !(w.here == "off" && m.Reasons) {
 			m.Efforts = append(m.Efforts, w.here)
 		}
 	}
 	return m
+}
+
+// smaller is the smaller of two numbers that a list has for a context, 0 being none, and the other when they differ.
+func smaller(a, b int) (less, other int) {
+	if a == 0 || b == 0 || a == b {
+		return max(a, b), 0
+	}
+	return min(a, b), max(a, b)
+}
+
+// ownContext is the context that a server of the operator's runs with, or, when its list does not say, the number that may
+// be that of the weights. llama-server has meta.n_ctx for a model that it runs. For another one its context_length is
+// what one request can use, which is less than --ctx-size with several at once, but in an older one it is that of the
+// weights. vLLM has max_model_len.
+func ownContext(o object) (runs, maybe int) {
+	length, trained := o.tokens("context_length"), o.in("meta").tokens("n_ctx_train")
+	if n := o.in("meta").tokens("n_ctx"); n > 0 {
+		return n, 0
+	}
+	if n := o.tokens("max_model_len"); n > 0 {
+		return n, 0
+	}
+	args := o.in("status").list("args")
+	if i := slices.Index(args, any("--ctx-size")); i >= 0 && i+1 < len(args) {
+		value, _ := args[i+1].(string)
+		if n := tokens(value); n > 0 { // 0 is that of the weights
+			n, _ = smaller(n, length)
+			return n, 0
+		}
+	}
+	return 0, cmp.Or(length, trained)
 }
 
 // price is what OpenRouter's list says of the price of a model, in dollars for one token; nil when it has none that a
@@ -243,25 +273,45 @@ func price(o object) (p *schema.Price, varies bool) {
 	return p, len(o.list("overrides")) > 0
 }
 
-// Entries writes models as the key models of an endpoint's entry in factory.yaml, indented as it stands there. A fact
-// that a config needs and the list lacks is a key with no value, so that the config is refused until a person writes it.
-// It returns the names that no config or run would take, which have no entry: refused says why a run refuses one.
-func Entries(paid bool, models []Model, refused func(name string) error) (entries string, left []string) {
+// MaxModels is how many models of a list get an entry. The longest list known, OpenRouter's, has about 500.
+const MaxModels = 2000
+
+// Left is a model that has no entry, and why.
+type Left struct{ Name, Why string }
+
+// Entries writes models, the first MaxModels of them, as the key models of an endpoint's entry in factory.yaml, indented
+// as it stands there. A fact that a config needs and the list lacks is a key with no value, so that the config is refused
+// until a person writes it. A model that a config or a run would refuse has no entry: refused is what a run says of a name.
+func Entries(paid bool, models []Model, refused func(name string) error) (entries string, left []Left) {
+	models = models[:min(len(models), MaxModels)]
+	why := make([]string, len(models))
+	refusals(paid, models, why)
 	var b strings.Builder
-	used := map[string]bool{}
-	for _, m := range models {
-		if strings.TrimSpace(m.Name) != m.Name || strings.ContainsFunc(m.Name, func(r rune) bool { return !unicode.IsPrint(r) }) ||
-			strings.Contains(m.Name, "://") || refused(m.Name) != nil {
-			left = append(left, m.Name)
+	used := names{}
+	for i, m := range models {
+		if why[i] == "" {
+			if err := refused(m.Name); err != nil {
+				why[i] = strings.TrimPrefix(err.Error(), strconv.Quote(m.Name)+" ")
+			}
+		}
+		if why[i] != "" {
+			left = append(left, Left{m.Name, why[i]})
 			continue
 		}
-		fmt.Fprintf(&b, "      %s:\n        as: %s\n", scalar(commonName(m.Name, used)), scalar(m.Name))
-		if m.Context > 0 {
+		fmt.Fprintf(&b, "      %s:\n        as: %s", scalar(used.make(m.Name)), scalar(m.Name))
+		if strings.HasPrefix(m.Name, "/") || strings.HasPrefix(m.Name, "~/") || strings.HasPrefix(m.Name, ".") || strings.Contains(m.Name, `\`) {
+			b.WriteString("  # the path of a file, which the records of your runs will hold: start llama-server with --alias and a name")
+		}
+		b.WriteString("\n")
+		switch {
+		case m.Context > 0 && m.Most > 0:
+			fmt.Fprintf(&b, "        context: %d  # the smaller of two in the list: the other is %d\n", m.Context, m.Most)
+		case m.Context > 0:
 			fmt.Fprintf(&b, "        context: %d\n", m.Context)
-		} else {
-			b.WriteString("        context:  # missing: write the tokens that the server runs with, such as its --ctx-size")
-			if m.Weights > 0 {
-				fmt.Fprintf(&b, "; the list has only %d, the most that the weights allow", m.Weights)
+		default:
+			b.WriteString("        context:  # missing: write the context length that the server is set to, in tokens")
+			if m.Most > 0 {
+				fmt.Fprintf(&b, "; the list has only %d, which may be the most that the weights allow, and not what the server runs with", m.Most)
 			}
 			b.WriteString("\n")
 		}
@@ -275,9 +325,12 @@ func Entries(paid bool, models []Model, refused func(name string) error) (entrie
 		} else {
 			b.WriteString("        # images: missing: add \"images: true\" if the model reads pictures there\n")
 		}
-		if m.Efforts != nil {
+		switch {
+		case m.Efforts != nil:
 			fmt.Fprintf(&b, "        efforts: [%s]\n", strings.Join(m.Efforts, ", "))
-		} else {
+		case m.Reasons:
+			b.WriteString("        # efforts: missing: without them no effort is sent; the model always reasons; add those that it takes, of [low, medium, high]\n")
+		default:
 			b.WriteString("        # efforts: missing: without them no effort is sent; add those that it takes, of [low, medium, high, off]\n")
 		}
 		if paid {
@@ -288,6 +341,48 @@ func Entries(paid bool, models []Model, refused func(name string) error) (entrie
 		return "", left
 	}
 	return "    models:\n" + b.String(), left
+}
+
+// refusals puts into why what Gungnir says of each model that a config could not hold, whatever a person writes for what
+// is missing. Its own reader of a config is asked, so that the two never differ: once for all, then for the halves.
+func refusals(paid bool, models []Model, why []string) {
+	const at = "endpoints.e.models."
+	type entry struct {
+		As      string             `yaml:"as"`
+		Context int                `yaml:"context"`
+		Output  int                `yaml:"output"`
+		Price   map[string]float64 `yaml:"price,omitempty"`
+	}
+	entries := map[string]entry{}
+	for i, m := range models {
+		e := entry{As: m.Name, Context: cmp.Or(m.Context, 1), Output: cmp.Or(m.Output, 1)}
+		if paid {
+			e.Price = map[string]float64{"input": 1, "output": 1} // that of a list is below a config's limit (price)
+		}
+		entries[fmt.Sprintf("m%d", i)] = e
+	}
+	limit := map[string]int{"tokens": 1, "turns": 1, "usd": 1}
+	data, err := yaml.Marshal(map[string]any{
+		"budget":    map[string]any{"per_run": limit, "per_day": limit},
+		"endpoints": map[string]any{"e": map[string]any{"url": "https://models.example", "paid": paid, "models": entries}},
+	})
+	if err == nil {
+		_, err = schema.ParseFactory("", data, adapters.All)
+	}
+	switch {
+	case err == nil:
+	case len(models) > 1:
+		half := len(models) / 2
+		refusals(paid, models[:half], why[:half])
+		refusals(paid, models[half:], why[half:])
+	default: // ...m0.as: <what is wrong>, or ...m0.context alone at the end, for a number out of bounds
+		_, text, _ := strings.Cut(err.Error(), at+"m0.")
+		key, text, said := strings.Cut(text, ": ")
+		if !said {
+			text = "a config takes no such " + cmp.Or(key, "model")
+		}
+		why[0] = text
+	}
 }
 
 func priceText(m Model) string {
@@ -314,9 +409,12 @@ func Dollars(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 var notInAName = regexp.MustCompile(`[^a-z0-9._]+`)
 
-// commonName makes a model's common name (the key of its entry) from the server's: without the maker, the folder and
-// the ending of a file. used holds the names that are taken.
-func commonName(name string, used map[string]bool) string {
+// names are the common names that are taken, each with the number that the next one like it gets.
+type names map[string]int
+
+// make makes a model's common name (the key of its entry) from the server's: without the maker, the folder and the
+// ending of a file.
+func (n names) make(name string) string {
 	s := strings.ToLower(name[strings.LastIndex(name, "/")+1:])
 	s = notInAName.ReplaceAllString(strings.TrimSuffix(s, ".gguf"), "-")
 	s = strings.TrimRight(strings.TrimLeft(s, "-._"), "-")
@@ -324,10 +422,11 @@ func commonName(name string, used map[string]bool) string {
 		s = "model"
 	}
 	unique := s
-	for n := 2; used[unique]; n++ {
-		unique = fmt.Sprintf("%s-%d", s, n)
+	for n[unique] > 0 { // the number only grows, so a long list of one name takes no longer for each
+		n[s]++
+		unique = fmt.Sprintf("%s-%d", s, n[s])
 	}
-	used[unique] = true
+	n[unique] = 1
 	return unique
 }
 
