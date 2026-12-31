@@ -283,6 +283,10 @@ func TestTheRuntimeFolder(t *testing.T) {
 		if dir != "" && dir != "/" && dir != "run" && strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "XDG_RUNTIME_DIR") {
 			t.Errorf("%s: %v", what, err)
 		}
+		fault := map[string]string{"": "XDG_RUNTIME_DIR is not set: ", "run": "XDG_RUNTIME_DIR is no absolute path: "}[dir]
+		if !filepath.IsAbs(dir) && !strings.Contains(err.Error(), fault+"set it to a private folder of yours, such as /run/user/<user id>") {
+			t.Errorf("%s: %v", what, err)
+		}
 		if err := RemoveLeft(dir, run); err != nil { // nothing of ours is there, and a run without a socket goes on
 			t.Errorf("RemoveLeft() with %s = %v", what, err)
 		}
@@ -711,6 +715,26 @@ func TestThePathToTheRuntimeFolder(t *testing.T) {
 			t.Errorf("RemoveLeft() with %s = %v", what, err)
 		}
 		empty(t, runtime)
+	}
+}
+
+// Without root a test cannot make a folder of another user's.
+func TestWhoCanChangeAFolder(t *testing.T) {
+	t.Parallel()
+	const user, other = 1000, 1001
+	for _, c := range []struct {
+		owner uint32
+		mode  os.FileMode
+		want  bool
+	}{
+		{0, 0o755, false}, {user, 0o755, false}, {user, 0o700, false},
+		{other, 0o755, true}, {other, 0o700, true}, {other, 0o777 | os.ModeSticky, true}, // the owner can always change it
+		{0, 0o777 | os.ModeSticky, false}, {user, 0o770 | os.ModeSticky, false},
+		{0, 0o777, true}, {0, 0o775, true}, {user, 0o757, true}, {user, 0o720, true},
+	} {
+		if got := othersCanChange(c.owner, user, c.mode|os.ModeDir); got != c.want {
+			t.Errorf("a folder of %d with mode %s: %v, want %v", c.owner, c.mode, got, c.want)
+		}
 	}
 }
 
