@@ -9,7 +9,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
-	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/realm"
@@ -175,8 +174,7 @@ func (c *checked) refusedByGateways(u *schema.Umbrella) error {
 	if len(at) == 0 {
 		return nil
 	}
-	var realms []*realm.Realm
-	var svcs []gungnir.Service // that a leaf's sandbox has in any case
+	var realms, leaves []*realm.Realm // leaves: those whose services a leaf's sandbox has in any case
 	if c.pack != nil && c.pack.Pack.HoldsRecipe() {
 		realms = append(realms, c.pack)
 	}
@@ -191,7 +189,7 @@ func (c *checked) refusedByGateways(u *schema.Umbrella) error {
 				if r, err := realm.Load(dir); err == nil {
 					realms = append(realms, r)
 					if p.Where != schema.RuntimeWhere {
-						svcs = append(svcs, r.Pack.ServiceList()...)
+						leaves = append(leaves, r)
 					}
 				}
 			}
@@ -202,8 +200,10 @@ func (c *checked) refusedByGateways(u *schema.Umbrella) error {
 			return err
 		}
 	}
-	if err := noTakenName(c.cfg.Endpoints, svcs); err != nil {
-		return err
+	for _, r := range leaves {
+		if err := RefusedService(c.cfg, r); err != nil {
+			return err
+		}
 	}
 	for _, name := range at {
 		if err := RefusedServer(c.cfg.Endpoints[name]); err != nil {

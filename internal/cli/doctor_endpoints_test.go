@@ -367,17 +367,22 @@ func TestDoctorSaysWhatTheGatewaysOfARunWouldRefuse(t *testing.T) {
 		}
 		put(t, filepath.Join(store, name, "pack.yaml"), "name: "+name+"\nversion: 0.1.0\nsandbox:\n  stack: "+nodeStack+"\n  egress: ["+egress+"]\n")
 	}
+	if err := os.Mkdir(filepath.Join(store, "serves"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(store, "serves", "pack.yaml"), "name: serves\nversion: 0.1.0\nservices:\n  rack:\n    image: "+pgImage+"\n    ports: [5432]\n")
 	const (
+		service  = "WARN  realms: a run with a gateway refuses it when a sandbox has the service: the realm serves has a service with the name of the host of endpoints.rack, "
 		refused  = "WARN  realms: a run with a gateway refuses it: the realm open opens the host of endpoints.far to a sandbox"
 		noSocket = "WARN  endpoints.near: a run that takes a model there is refused: the socket of a model server: XDG_RUNTIME_DIR is not set"
 		long     = "WARN  endpoints.near: a run that takes a model there is refused: the socket of a model server: "
-		both     = " (closed 0.1.0, open 0.1.0)"
+		both     = " (closed 0.1.0, open 0.1.0, serves 0.1.0)"
 	)
 	for name, c := range map[string]struct {
 		role, runtime string
 		want, not     []string
 	}{
-		"a realm that opens a host": {"{ agent: opencode, model: made-up }", good, []string{refused, "OK    realms: " + store + " (closed 0.1.0)"}, []string{"a model there is refused"}},
+		"a realm that opens a host": {"{ agent: opencode, model: made-up }", good, []string{refused, service, "OK    realms: " + store + " (closed 0.1.0)"}, []string{"a model there is refused"}},
 		"no runtime folder":         {"{ agent: opencode, model: made-up }", "", []string{refused, noSocket}, []string{"endpoints.far: a run"}},
 		"too long a path":           {"{ agent: opencode, model: made-up }", "/" + strings.Repeat("r", 100), []string{long}, nil},
 		"no role needs a gateway":   {"", "", []string{"OK    realms: " + store + both}, []string{"is refused", "refuses it"}},
@@ -391,7 +396,7 @@ func TestDoctorSaysWhatTheGatewaysOfARunWouldRefuse(t *testing.T) {
 			if c.role != "" {
 				c.role = "  reviewer: " + c.role + "\n"
 			}
-			put(t, config, "endpoints:\n  near: "+server("http://127.0.0.1:1/v1")+"  far: "+server("https://models.example/v1")+"realms:\n  dir: "+store+"\n"+
+			put(t, config, "endpoints:\n  near: "+server("http://127.0.0.1:1/v1")+"  far: "+server("https://models.example/v1")+"  rack: "+server("http://rack:8000/v1")+"realms:\n  dir: "+store+"\n"+
 				strings.Replace(read(t, config), "roles:\n", "roles:\n"+c.role, 1))
 			out := doctorWith(t, nil, "--project", dir, "--config", config)
 			for _, want := range c.want {

@@ -427,6 +427,11 @@ func checkRealms(f *schema.Factory, choices []schema.Choice, report func(level, 
 			refused = true
 			continue
 		}
+		if err := run.RefusedService(f, r); needed && err != nil { // a sandbox has those of a runtime realm only when a leaf needs them
+			report("WARN", "realms", "a run with a gateway refuses it when a sandbox has the service: "+err.Error())
+			refused = true
+			continue
+		}
 		found = append(found, r.Name+" "+r.Version)
 	}
 	if len(found) == 0 && refused {
