@@ -351,20 +351,38 @@ func (s *Setup) writeProcessRecord(rec schema.Process) error {
 // resolve, and a step with no agent and model or no place (planSteps). ygg run asks it before it copies the project; Prepare
 // refuses the same later. u is the project file of the commit that the run starts from, which pins the libraries.
 func CheckGraph(o Options, u *schema.Umbrella) error {
-	cfg, _, lib, err := libraryRun(o)
+	c, err := readGraph(o, u)
 	if err != nil {
 		return err
 	}
+	return checkReached(o.Hooks.Gateways, c.steps)
+}
+
+// checked is what a new run's config and graph alone tell: the name of the graph as it is run, and its steps with their
+// places (planSteps).
+type checked struct {
+	cfg   *schema.Factory
+	name  string
+	steps []Step
+	notes []string // of the libraries
+}
+
+func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
+	cfg, _, lib, err := libraryRun(o)
+	if err != nil {
+		return nil, err
+	}
+	var notes []string
 	name, graph := o.Graph, (*schema.Graph)(nil)
 	if lib {
 		rv, err := resolveProcess(o, cfg, u)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		graph = rv.res.Flat
+		graph, notes = rv.res.Flat, rv.notes
 	} else {
 		if cfg, _, err = readFactory(o.Config); err != nil {
-			return err
+			return nil, err
 		}
 		var graphs *realm.Store
 		if cfg.Graphs != nil {
@@ -372,30 +390,30 @@ func CheckGraph(o Options, u *schema.Umbrella) error {
 		}
 		dir, _, err := realm.Resolve(o.Graph, graphs, "graph")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		pack, err := realm.Load(dir)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if pack.Pack.Graph == "" {
-			return noGraph(pack)
+			return nil, noGraph(pack)
 		}
 		name = pack.Name
 		file := filepath.Join(pack.Dir, pack.Pack.Graph)
 		data, err := os.ReadFile(file)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if graph, err = schema.ParseGraph(file, data); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	steps, err := planSteps(cfg, o.Config, name, o.Serve, graph)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return checkReached(o.Hooks.Gateways, steps)
+	return &checked{cfg, name, steps, notes}, nil
 }
 
 func noGraph(pack *realm.Realm) error {

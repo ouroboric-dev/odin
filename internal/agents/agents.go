@@ -26,3 +26,11 @@ func New(name string, s agent.Settings, place agent.Place, o Options) (gungnir.A
 	}
 	return spec.Make(s, place, agent.Env{Privacy: o.Privacy, ConfigDir: o.ConfigDir, Getenv: func(string) string { return "" }})
 }
+
+// ReadsImages says whether the sessions of agent at a place read images, without the adapter, as the registry's spec
+// for it says: claude-code's do, those of opencode and pi when the model does there, and no other's. An agent the
+// registry does not hold reads none. ygg doctor and the table of steps ask it.
+func ReadsImages(name string, place agent.Place) bool {
+	spec, ok := adapters.All.Find(name)
+	return ok && spec.ReadsImages != nil && spec.ReadsImages(place)
+}

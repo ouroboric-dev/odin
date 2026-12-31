@@ -92,7 +92,7 @@ func TestTheInactivityReachesTheOpenCodeAdapter(t *testing.T) {
 	}
 }
 
-// The adapter New builds says what ygg doctor says from the config (engine.ReadsImages). Before this, New dropped the
+// The adapter New builds says what ygg doctor says from the config (agents.ReadsImages). Before this, New dropped the
 // setting, doctor passed the run, and the review of the first task with screens failed with "its adapter reads no
 // images" (a paid rebuild, 2026-12-09, at task 15 of 27).
 func TestThePlacesImagesReachTheOpenCodeAdapter(t *testing.T) {

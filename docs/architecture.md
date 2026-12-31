@@ -890,6 +890,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     and `run.json` have the common name.
   - The gateway of today serves the endpoint `claude` alone (`gateway.Engines.Serves`), so a run with a step elsewhere is
     refused at the same point.
+- Prints a table of the steps after a run started, before its first session (`internal/run/table.go`): the agent, the
+  model, the endpoint, the context and the longest answer there, the effort as it is sent, and whether its sessions are
+  billed by use. Below it stands what a person should know: a step that may get pictures where its model reads none (the
+  run still stops only after a spec that names a user interface), an effort that is asked for and not sent, what an
+  adapter says of the place (`agent.Spec.Remarks`), and which endpoints the config alone calls not billed or private.
+- `ygg run --dry-run` prints that table and starts nothing (`run.Look`). It refuses what a run refuses for its config, its
+  graph and its places, and makes no copy, run folder or container, asks for no credential and leaves no process that
+  waits. It does not look at the brief, the item, the realms or the credentials, and says so. With `--json` it also gives the
+  other endpoints that could serve each step, and how many of its sessions may run side by side. A run that only this
+  build of `ygg` cannot do yet is shown, with the reason why it would be refused.
 - Builds the adapter of each step in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
   step's agent and calls its `Make` with the settings, the place that serves it, the factory's privacy
   and the config folder, and names no adapter itself (`planSteps`). An adapter is given no credential and no variable of

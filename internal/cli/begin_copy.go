@@ -41,8 +41,8 @@ func noProjectBelow(dir string) error {
 
 // beginCopy makes the copy of the project of o in which a new run works, from the commit that from names (runcopy.Start). It prints
 // what the run starts from before it makes anything, and what it refuses, it refuses before that too: a graph that is not there or
-// a role that the config lacks as well (run.CheckGraph).
-func (c *command) beginCopy(o run.Options, from string) (*begun, error) {
+// a role that the config lacks as well (run.CheckGraph). look, if any, takes the place of that: its error ends it with nothing made.
+func (c *command) beginCopy(o run.Options, from string, look func(runcopy.Begin) error) (*begun, error) {
 	work, err := copiesFolder()
 	if err != nil {
 		return nil, err
@@ -80,6 +80,9 @@ func (c *command) beginCopy(o run.Options, from string) (*begun, error) {
 		}
 	}
 	begin := func(b runcopy.Begin) error {
+		if look != nil {
+			return look(b)
+		}
 		branch := b.Branch
 		if branch == "" {
 			branch = "none, since --from names a commit"
