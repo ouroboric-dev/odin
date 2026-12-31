@@ -67,6 +67,7 @@ func listInATest(ctx context.Context, name string, e schema.Endpoint) ([]endpoin
 	case name == schema.EndpointOpenRouter:
 		return []endpoint.Model{
 			{Name: "made-up/model", Context: 32768, Output: 4096, Efforts: []string{"low"}, Price: &schema.Price{Input: 1, Output: 2, CacheRead: 1, CacheWrite: 1}},
+			{Name: "made-up/thinker", Context: 32768, Output: 4096, Efforts: []string{"low"}, Reasons: true, Price: &schema.Price{Input: 1, Output: 2, CacheRead: 1, CacheWrite: 1}},
 			{Name: "openrouter/auto", Context: 32768},
 		}, nil
 	case name == schema.EndpointClaude || strings.HasPrefix(e.URL, "http://127.0.0.1:"):

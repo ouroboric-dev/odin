@@ -46,10 +46,12 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 		{"claude", "claude: {}",
 			[]string{"SKIP  endpoints.claude: its models are not checked: it gives its list only with a credential, and ygg sends none for a list"}},
 		{"openrouter", "openrouter: { models: { " +
-			model("a", ", as: made-up/model, price: { input: 1, output: 2 }") + ", " + model("b", ", as: made-up/model, price: { input: 1, output: 1.5, cache_read: 0.1 }") + " } }",
+			model("a", ", as: made-up/model, price: { input: 1, output: 2 }") + ", " + model("b", ", as: made-up/model, price: { input: 1, output: 1.5, cache_read: 0.1 }") + ", " +
+			model("c", ", as: made-up/thinker, efforts: [low, off], price: { input: 1, output: 2 }") + " } }",
 			[]string{
 				"WARN  endpoints.openrouter.models.b: its price differs from the public list, so its cost and the caps would be wrong (dollars for a million tokens): output is 1.5, and 2 in the list; cache_read is 0.1, and 1 in the list",
-				"OK    endpoints.openrouter: its list has the models of its entry (2)",
+				"WARN  endpoints.openrouter.models.c: its efforts have off, and the public list says that the model always reasons, so a request with off is refused: take it out",
+				"OK    endpoints.openrouter: its list has the models of its entry (3)",
 			}},
 		{"a credential for an unpaid server elsewhere", "far: { url: 'https://models.example/v1', paid: false, credential: { command: [" + command + "] } }",
 			[]string{
