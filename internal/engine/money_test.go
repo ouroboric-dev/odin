@@ -1,0 +1,214 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/gateway"
+	"github.com/ouroboric-dev/odin/internal/run"
+)
+
+// homeModel is a model at $1 for a million tokens in, $0.1 from the cache, $2 into it and $3 out.
+func homeModel() schema.EndpointModel {
+	return schema.EndpointModel{Context: 100_000, Output: 10_000, Price: &schema.Price{Input: 1, CacheRead: 0.1, CacheWrite: 2, Output: 3}}
+}
+
+// longest is what an answer of homeModel costs that is as long as it can be.
+const longest = 0.03
+
+// known is what an endpoint said of an answer: input holds the cached and the written ones.
+func known(input, cached, write, output int64, cost *float64) *gateway.Spent {
+	return &gateway.Spent{Tokens: &gateway.Tokens{Input: input, Cached: cached, CacheWrite: write, Output: output}, Cost: cost}
+}
+
+func usd(v float64) *float64 { return &v }
+
+func whole(s *gateway.Spent) gateway.Answer {
+	return gateway.Answer{Path: "/v1/chat/completions", Status: 200, Size: 1000, Spent: s}
+}
+
+func sentReport(all ...gateway.Answer) gateway.Report {
+	r := gateway.Report{Ended: &gateway.Ended{}, Asked: true}
+	for _, a := range all {
+		r.Sent = append(r.Sent, gateway.Sent{Answer: a, N: 1})
+		r.Last = &a
+	}
+	return r
+}
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+// setupAt is a run's setup with a step at each endpoint: openrouter, home (paid), free (not paid, with a price) and bare
+// (not paid, with none).
+func setupAt() *run.Setup {
+	models := map[string]schema.EndpointModel{"qwen": homeModel()}
+	bare := homeModel()
+	bare.Price = nil
+	s := &run.Setup{Config: &schema.Factory{Endpoints: map[string]schema.Endpoint{
+		schema.EndpointOpenRouter: {Paid: true, Models: models}, "home": {Paid: true, Models: models}, "free": {Models: models},
+		"bare": {Models: map[string]schema.EndpointModel{"qwen": bare}},
+	}}}
+	for name := range s.Config.Endpoints {
+		s.Steps = append(s.Steps, run.Step{Name: name, Endpoint: name, Choice: schema.Choice{Agent: "opencode", Model: "qwen"}})
+	}
+	return s
+}
+
+// printed is what a program says that a session used, with a cost that must be in no sum.
+var printed = gungnir.Usage{InTok: 40_000, CacheTok: 100_000, OutTok: 1000, Turns: 7, CostUSD: 99, CostEstimated: true}
+
+type costCase struct {
+	at        string
+	rep       gateway.Report
+	want      float64
+	estimated bool
+}
+
+func checkCosts(t *testing.T, cases map[string]costCase) {
+	t.Helper()
+	s := setupAt()
+	for name, c := range cases {
+		st, _ := s.Step(c.at)
+		got := withCost(s, st, printed, c.rep)
+		billed := c.want
+		if !s.Paid(st) {
+			billed = 0
+		}
+		if !near(got.CostUSD, c.want) || got.CostEstimated != c.estimated || !near(got.BilledUSD, billed) {
+			t.Errorf("%s: $%v, estimated %v, billed $%v; want $%v, %v, $%v", name, got.CostUSD, got.CostEstimated, got.BilledUSD, c.want, c.estimated, billed)
+		}
+		if got.InTok != printed.InTok || got.OutTok != printed.OutTok || got.CacheTok != printed.CacheTok || got.Turns != printed.Turns {
+			t.Errorf("%s: the tokens and turns changed: %+v", name, got)
+		}
+	}
+}
+
+func TestWhatASessionCosts(t *testing.T) {
+	t.Parallel()
+	tokens := known(10_000, 4000, 1000, 2000, nil) // 5000 in, 4000 from the cache, 1000 into it, 2000 out
+	const priced = 0.005 + 0.0004 + 0.002 + 0.006
+	withCosts := func(cost float64) gateway.Answer { return whole(known(10_000, 4000, 1000, 2000, usd(cost))) }
+	many := sentReport(whole(tokens))
+	many.Sent = append(many.Sent, gateway.Sent{Answer: gateway.Answer{Status: 200, Size: 300_000, Spent: &gateway.Spent{}}, N: 5}) // a sum
+	checkCosts(t, map[string]costCase{
+		"openrouter: the reported costs":                {"openrouter", sentReport(withCosts(0.25), withCosts(0.5)), 0.75, false},
+		"openrouter: a cost of 0 is one":                {"openrouter", sentReport(withCosts(0)), 0, false},
+		"openrouter: a cost and no tokens":              {"openrouter", sentReport(whole(&gateway.Spent{Cost: usd(0.5)})), 0.5, false},
+		"openrouter: tokens and no cost":                {"openrouter", sentReport(withCosts(0.25), whole(tokens)), 0.25 + priced, true},
+		"home: tokens at the entry's price":             {"home", sentReport(whole(tokens), whole(tokens)), 2 * priced, true},
+		"home: also when the server reports a cost":     {"home", sentReport(withCosts(0.25)), priced, true},
+		"home: also when it reports 0":                  {"home", sentReport(withCosts(0)), priced, true},
+		"free: what it would have cost":                 {"free", sentReport(withCosts(0)), priced, true},
+		"bare: no price":                                {"bare", sentReport(whole(tokens), whole(nil)), 0, false},
+		"a sum counts each of its requests":             {"home", many, priced + 0.3 + 5*longest, true},
+		"nothing was asked":                             {"home", sentReport(), 0, false},
+		"openrouter: a small request to confirm a 401":  {"openrouter", confirming(sentReport(withCosts(0.25)), 200, &gateway.Spent{Cost: usd(0.5)}), 0.75, false},
+		"home: such a one with no figures":              {"home", confirming(sentReport(), 200, &gateway.Spent{}), 0.0005 + longest, true},
+		"home: such a one with no answer in time":       {"home", confirming(sentReport(), 0, nil), 0.0005 + longest, true},
+		"home: such a one that the server refused, too": {"home", confirming(sentReport(), 401, &gateway.Spent{}), 0, false},
+	})
+}
+
+func confirming(r gateway.Report, status int, spent *gateway.Spent) gateway.Report {
+	r.Confirms = []gateway.Small{{Status: status, Size: 500, Spent: spent, Confirms: true}}
+	return r
+}
+
+func TestAServerThatReportsNothing(t *testing.T) {
+	t.Parallel()
+	none := &gateway.Spent{}
+	big, cut, broke, ended := whole(none), whole(none), gateway.Answer{Size: 1000, Spent: none, Cut: true}, gateway.Answer{Size: 1000, Spent: none}
+	big.Size, cut.Cut = 5_000_000, true
+	failed := whole(none)
+	failed.Failed = &gateway.Failure{}
+	checkCosts(t, map[string]costCase{
+		"home: a token for each byte, and the longest answer": {"home", sentReport(whole(none)), 0.001 + longest, true},
+		"openrouter: the same":                                {"openrouter", sentReport(whole(none)), 0.001 + longest, true},
+		"no figures at all":                                   {"home", sentReport(whole(nil)), 0.001 + longest, true},
+		"home: a cost and no tokens":                          {"home", sentReport(whole(&gateway.Spent{Cost: usd(0)})), 0.001 + longest, true},
+		"home: tokens of 0":                                   {"home", sentReport(whole(known(0, 0, 0, 0, nil))), 0.001 + longest, true},
+		"no more than the context":                            {"home", sentReport(big), 0.1 + longest, true},
+		"an answer that was cut":                              {"home", sentReport(cut), 0.001 + longest, true},
+		"an error inside an answer":                           {"home", sentReport(failed), 0.001 + longest, true},
+		"a connection that broke before a status":             {"home", sentReport(broke), 0.001 + longest, true},
+		"a session that ended before one":                     {"home", sentReport(ended), 0.001 + longest, true},
+		"beside answers with a cost":                          {"openrouter", sentReport(whole(&gateway.Spent{Cost: usd(0.5)}), whole(none)), 0.5 + 0.001 + longest, true},
+	})
+
+	// Such answers alone reach a cap, and the run stops before the next session.
+	r := startWith(t, setup{nodes: twoNodes, script: spendScript, budget: caps(100000, 100, 200000, 100)})
+	atPlaces(r, "home qwen", "home qwen")
+	r.Setup.Config.Endpoints = setupAt().Config.Endpoints
+	r.Setup.Config.Budget.PerRun.USD, r.Setup.Config.Budget.PerDay.USD = 0.03, 10
+	f := newFake()
+	f.reports["a"] = []gateway.Report{sentReport(whole(none))}
+	r.Gateway = f
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateBudgetCap || f.begun["b"] != 0 {
+		t.Fatalf("Advance() = %+v, %v, gate %s; want a stop at budget-cap before b", out, err, r.State.PendingGate)
+	}
+	if u := r.State.Usage; !near(u.BilledUSD, 0.031) || !u.CostEstimated || !u.CostFromGateway {
+		t.Errorf("the run's usage = %+v", u)
+	}
+	day := today(t, r)
+	if !near(day.BilledUSD, 0.031) || day.CostFromGateway { // an older ygg would refuse the journal
+		t.Errorf("the day's journal = %+v", day)
+	}
+	if text := ledgerText(t, r); !strings.Contains(text, `"ygg.usage.cost_estimated":true`) || strings.Contains(text, `:0.25`) {
+		t.Errorf("the ledger does not mark the estimate, or holds the program's cost:\n%s", text)
+	}
+}
+
+func TestAnErrorCostsNothing(t *testing.T) {
+	t.Parallel()
+	none := &gateway.Spent{}
+	cases := map[string]costCase{}
+	for _, at := range []string{"openrouter", "home"} {
+		for _, status := range []int{302, 400, 401, 402, 429, 500, 503} {
+			for _, cut := range []bool{false, true} {
+				cases[fmt.Sprintf("%s: %d, cut %v", at, status, cut)] = costCase{at, sentReport(gateway.Answer{Status: status, Size: 1000, Spent: none, Cut: cut}), 0, false}
+			}
+		}
+		refused := refusedReport("a field", "speed", 403) // the gateway's own, and one for which no connection was made
+		refused.Cut = true
+		cases[at+" refused"] = costCase{at, refused, 0, false}
+	}
+	cases["openrouter: unless the provider reports a cost"] = costCase{"openrouter",
+		sentReport(gateway.Answer{Status: 503, Size: 1000, Spent: &gateway.Spent{Cost: usd(0.5)}}), 0.5, false}
+	cases["home: a cost of an error, by its tokens"] = costCase{"home",
+		sentReport(gateway.Answer{Status: 503, Size: 1000, Spent: known(1000, 0, 0, 0, usd(0.5))}), 0.001, true}
+	checkCosts(t, cases)
+}
+
+func TestAGatewayThatDied(t *testing.T) {
+	t.Parallel()
+	const (
+		program = 0.04 + 0.01 + 0.003 // of printed, at the entry's price
+		open    = 0.001 + longest     // the request that no line tells of, as large as the largest of the session, or as a context
+		first   = 0.1 + longest
+	)
+	few, lots := known(1000, 0, 0, 0, nil), known(90_000, 0, 0, 1000, nil)
+	with := func(a gateway.Answer, change func(*gateway.Report)) gateway.Report {
+		r := sentReport(a)
+		change(&r)
+		return r
+	}
+	gone := func(r *gateway.Report) { r.Gone = errors.New("made up") }
+	checkCosts(t, map[string]costCase{
+		"home: the program's tokens are more":       {"home", with(whole(few), gone), program + open, true},
+		"home: the reports are more":                {"home", with(whole(lots), gone), 0.093 + open, true},
+		"openrouter: the program's tokens are more": {"openrouter", with(whole(&gateway.Spent{Cost: usd(0.01)}), gone), program + open, true},
+		"openrouter: the reported costs are more":   {"openrouter", with(whole(&gateway.Spent{Cost: usd(0.5)}), gone), 0.5 + open, true},
+		"nothing was reported":                      {"home", gateway.Report{Gone: errors.New("made up")}, program + first, true},
+		"no report came":                            {"home", with(whole(few), func(r *gateway.Report) { r.NoReport = true }), program + open, true},
+		"the session went on after a restart":       {"home", with(whole(few), func(r *gateway.Report) { r.Restarted = true }), program + open, true},
+		"free":                                      {"free", with(whole(few), gone), program + open, true},
+		"bare":                                      {"bare", with(whole(few), gone), 0, false},
+	})
+}

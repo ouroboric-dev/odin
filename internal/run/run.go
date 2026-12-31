@@ -1346,7 +1346,9 @@ func (r *Run) Meter() *budget.Meter {
 func (r *Run) Spend(node string, u gungnir.Usage) error {
 	jerr, serr := r.appendPending(r.Save)
 	if u != (gungnir.Usage{}) {
-		e := r.Setup.Journal.Stamp(budget.Entry{Run: r.State.ID, Project: cmp.Or(r.Operator, r.Project), Node: node, Usage: u})
+		counted := u
+		counted.CostFromGateway = false // an older ygg refuses a journal with a field that it does not know
+		e := r.Setup.Journal.Stamp(budget.Entry{Run: r.State.ID, Project: cmp.Or(r.Operator, r.Project), Node: node, Usage: counted})
 		// Behind the pending ones, if any are left, so the journal keeps the order.
 		waits := len(r.State.PendingSpend) > 0
 		if !waits {

@@ -13,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/budget"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -499,4 +500,63 @@ func TestACappedSessionErrorInterruptedAsItEndsIsLoggedWithItsError(t *testing.T
 	if !strings.Contains(failed, `"ygg.result":"the agent stopped at 20 turns"`) || !strings.Contains(failed, `"gen_ai.usage.input_tokens":77`) {
 		t.Errorf("the node_failed line lacks the session's error or its usage:\n%s", failed)
 	}
+}
+
+// What the small requests before the first session cost counts, also when no answer came, and reaches a cap by itself.
+func TestTheSmallRequestsCount(t *testing.T) {
+	t.Parallel()
+	one := gateway.Spent{Cost: usd(0.5)}
+	for name, c := range map[string]struct {
+		at    string
+		small gateway.Small
+		err   error
+		want  float64
+	}{
+		"openrouter: its cost":                  {"openrouter", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: &one}, nil, 0.5},
+		"home: its tokens":                      {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: known(1000, 0, 0, 1000, nil)}, nil, 0.004},
+		"home: nothing known":                   {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: &gateway.Spent{}}, nil, 0.0005 + longest},
+		"home: one was lost, and then its cost": {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: known(1000, 0, 0, 1000, nil), Lost: 1}, nil, 0.004 + 0.001024 + longest},
+		"home: no answer in time":               {"home", gateway.Small{Size: 500, Spent: &gateway.Spent{}}, nil, 0.0005 + longest},
+		"home: a last try may have been cut":    {"home", gateway.Small{Status: 503, Size: 500, Spent: &gateway.Spent{}}, nil, 0.0005 + longest},
+		"home: a 404 costs nothing":             {"home", gateway.Small{Status: 404, Size: 500, Spent: &gateway.Spent{}}, nil, 0},
+		"home: the gateway sent nothing":        {"home", gateway.Small{Refused: "a model"}, nil, 0},
+		"home: the gateway ended twice":         {"home", gateway.Small{Lost: 2}, errors.New("made up"), 2 * (0.001024 + longest)},
+		"claude: it counts tokens, for nothing": {"claude", gateway.Small{Passed: true, Status: 200}, nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, f := smallRun(t, "a", c.at+" qwen")
+			r.Setup.Config.Endpoints = setupAt().Config.Endpoints
+			r.Setup.Config.Budget.PerRun.USD, r.Setup.Config.Budget.PerDay.USD = 10, 10
+			f.small = func(context.Context, string) (*gateway.Small, error) { return &c.small, c.err }
+			f.reports["a"] = []gateway.Report{sentReport()} // the session itself costs nothing
+			if _, err := Advance(t.Context(), r); err != nil {
+				t.Fatal(err)
+			}
+			if u, day := r.State.Usage, today(t, r); !near(u.BilledUSD, c.want) || !near(day.BilledUSD, c.want) {
+				t.Errorf("billed $%v in the run and $%v in the day, want $%v", u.BilledUSD, day.BilledUSD, c.want)
+			}
+		})
+	}
+	t.Run("they reach a cap", func(t *testing.T) {
+		t.Parallel()
+		r, f := smallRun(t, "a", "home qwen")
+		r.Setup.Config.Endpoints = setupAt().Config.Endpoints
+		r.Setup.Config.Budget.PerRun.USD, r.Setup.Config.Budget.PerDay.USD = 0.01, 10
+		f.small = func(context.Context, string) (*gateway.Small, error) {
+			return &gateway.Small{Passed: true, Status: 200, Size: 500, Spent: &gateway.Spent{}}, nil
+		}
+		ran := false
+		setAgent(r, "planner", wrapped{agentOf(r, "planner"), func(c context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
+			ran = true
+			return a.Run(c, task)
+		}})
+		out, err := Advance(t.Context(), r)
+		if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateBudgetCap || ran {
+			t.Fatalf("Advance() = %+v, %v, the agent ran: %v; want a stop at budget-cap before the session", out, err, ran)
+		}
+		if f.begun["a"] != 1 || len(f.finished) != 1 {
+			t.Errorf("%d sessions begun at the gateway, %d finished; none may stay open", f.begun["a"], len(f.finished))
+		}
+	})
 }
