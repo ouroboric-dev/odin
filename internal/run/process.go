@@ -348,8 +348,8 @@ func (s *Setup) writeProcessRecord(rec schema.Process) error {
 }
 
 // CheckGraph refuses for a new run what its graph and its config alone tell: a graph that is not there or does not
-// resolve, and a step with no agent and model or no place (planSteps). ygg run asks it before it copies the project; Prepare
-// refuses the same later. u is the project file of the commit that the run starts from, which pins the libraries.
+// resolve, or that the project's pin refuses, and a step with no agent and model or no place (planSteps). ygg run asks it before it copies the project; Prepare
+// refuses the same later. u is the project file of the commit that the run starts from, which pins the graph or the libraries.
 func CheckGraph(o Options, u *schema.Umbrella) error {
 	c, err := readGraph(o, u)
 	if err != nil {
@@ -375,6 +375,9 @@ func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
 	var notes []string
 	name, graph := o.Graph, (*schema.Graph)(nil)
 	if lib {
+		if err := refuseGraphPin(u, o.Project, o.Graph); err != nil {
+			return nil, err
+		}
 		rv, err := resolveProcess(o, cfg, u)
 		if err != nil {
 			return nil, err
@@ -398,6 +401,9 @@ func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
 		}
 		if pack.Pack.Graph == "" {
 			return nil, noGraph(pack)
+		}
+		if err := refusePack(u, o.Project, pack); err != nil {
+			return nil, err
 		}
 		name = pack.Name
 		file := filepath.Join(pack.Dir, pack.Pack.Graph)

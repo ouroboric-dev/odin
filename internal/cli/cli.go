@@ -347,7 +347,7 @@ func (c *command) runStart(args []string) int {
 		fs.BoolVar(&f.disposable, "disposable-clone", false, "the project is a clone made for this run: work in it, in place, make no copy and deliver nothing; the dashboard's delete may remove it with the run")
 		fs.StringVar(&f.from, "from", "", "the `commit` of the project that the run starts from: an id, a branch or a tag (default the head of the project's default branch)")
 		fs.StringVar(&f.serve, "serve", "", "which endpoints of the config serve the run: their `names` with commas between, where a step goes to the first that serves its model, or a run file (an argument with a / or ending in .yaml or .yml), which can name the endpoint of a step; it takes the place of the config's serve (default that, else the one endpoint that serves a model)")
-		fs.BoolVar(&f.dryRun, "dry-run", false, "print each step with its agent, its model and the endpoint that would serve it, and start nothing; the brief, the item, the realms and the credentials are not looked at")
+		fs.BoolVar(&f.dryRun, "dry-run", false, "print each step with its agent, its model and the endpoint that would serve it, and start nothing; the config, the graph and the places are all it looks at, so a run can still be refused, such as for its brief or a credential")
 		fs.BoolVar(&f.json, "json", false, "with --dry-run: print the steps as JSON, with the other endpoints that could serve each and how many of its sessions may run side by side")
 		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
 			f.sets = append(f.sets, v)

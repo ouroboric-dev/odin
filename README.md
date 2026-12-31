@@ -63,8 +63,9 @@ Exit codes: 0 done, 1 a node failed, or a branch could not be delivered, 2 refus
 provider takes no more requests for now), 5 done with tasks given up (unattended). A run that gave up tasks and could not deliver a
 branch gives 1, and the list of the tasks is printed all the same.
 
-`ygg run --dry-run` prints who does each step of the graph, with which model and at which endpoint, and starts nothing. When
-several endpoints of the config serve a model, `--serve` says which one does: `--serve home,openrouter` takes the first that
+`ygg run --dry-run` prints who does each step of the graph, with which model and at which endpoint, and starts nothing. It looks
+at the config, the graph and the places alone: with exit code 0 a run can still be refused, such as for its brief or a
+credential. `--json` prints the same as data. When several endpoints of the config serve a model, `--serve` says which one does: `--serve home,openrouter` takes the first that
 serves it, and `--serve ./run.yaml` reads a file, which can also name the endpoint of one step:
 
 ```yaml

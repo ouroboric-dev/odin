@@ -771,17 +771,25 @@ func (s *Setup) checkGraphPin(byName bool) error {
 	if s.process {
 		return refuseGraphPin(u, s.Project.Dir, s.GraphPack.Name)
 	}
-	if len(u.Libraries) > 0 {
-		return fmt.Errorf("the project pins the libraries %s (%s): it is built with libraries, so the graph pack %s is refused; run --graph <library>/<graph>",
-			pinList(u.Libraries), filepath.Join(s.Project.Dir, schema.UmbrellaFile), s.GraphPack.Name)
+	if err := refusePack(u, s.Project.Dir, s.GraphPack); err != nil {
+		return err
 	}
-	if u.Graph == "" {
-		s.PinGraph = byName
+	s.PinGraph = u.Graph == "" && byName
+	return nil
+}
+
+// refusePack refuses a graph pack in a project that pins libraries, or another graph pack.
+func refusePack(u *schema.Umbrella, project string, pack *realm.Realm) error {
+	if u == nil {
 		return nil
 	}
-	if u.Graph != s.GraphPack.Name || u.GraphVersion != s.GraphPack.Version {
+	if len(u.Libraries) > 0 {
+		return fmt.Errorf("the project pins the libraries %s (%s): it is built with libraries, so the graph pack %s is refused; run --graph <library>/<graph>",
+			pinList(u.Libraries), filepath.Join(project, schema.UmbrellaFile), pack.Name)
+	}
+	if u.Graph != "" && (u.Graph != pack.Name || u.GraphVersion != pack.Version) {
 		return fmt.Errorf("the project is built with the graph %s %s, not %s %s: a run uses the graph its project pins (%s)",
-			u.Graph, u.GraphVersion, s.GraphPack.Name, s.GraphPack.Version, filepath.Join(s.Project.Dir, schema.UmbrellaFile))
+			u.Graph, u.GraphVersion, pack.Name, pack.Version, filepath.Join(project, schema.UmbrellaFile))
 	}
 	return nil
 }

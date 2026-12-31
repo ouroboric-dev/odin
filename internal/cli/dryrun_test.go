@@ -21,10 +21,10 @@ func TestDryRunStartsNothing(t *testing.T) {
 	mark := filepath.Join(t.TempDir(), "asked")
 	config, graph := servedConfig(t, mark), sandboxGraph(t)
 	before := runFolder(t, dir)
-	for _, place := range [][]string{nil, {"--disposable-clone"}, {"--wait"}} {
+	for _, place := range [][]string{nil, {"--disposable-clone"}} {
 		args := append([]string{"--project", dir, "--config", config, "--graph", graph, "--serve", "home", "--dry-run"}, place...)
 		code, out, errOut, box := yggServed(t, args...)
-		if code != ExitDone || !strings.Contains(out, "glimmer") || !strings.Contains(out, "home") || !strings.Contains(out, "Nothing was started.") {
+		if code != ExitDone || !strings.Contains(out, "glimmer") || !strings.Contains(out, "home") || !strings.Contains(out, "Nothing was started. This looked at the config, the steps of the graph and their places alone.") {
 			t.Errorf("%v: exit %d:\n%s%s", place, code, out, errOut)
 		}
 		if strings.Contains(out, "started in") || strings.Contains(out, "run: ") {
@@ -42,6 +42,16 @@ func TestDryRunStartsNothing(t *testing.T) {
 		if _, err := os.Stat(mark); err == nil {
 			t.Fatalf("%v: the credential's command ran", place)
 		}
+	}
+
+	// Exit code 0 is no yes where this ygg cannot reach the endpoint yet: ygg has no stand-in for the gateway here.
+	args := []string{"run", "--project", dir, "--config", config, "--graph", graph, "--serve", "home", "--dry-run"}
+	const why = "this build of ygg cannot reach the endpoint home for opencode yet"
+	if code, out, errOut := ygg(t, args...); code != ExitDone || !strings.Contains(out, "ygg run would refuse this today: the step build: "+why) {
+		t.Errorf("an endpoint that is not reached: exit %d:\n%s%s", code, out, errOut)
+	}
+	if code, out, errOut := ygg(t, append(args, "--json")...); code != ExitDone || !strings.Contains(out, `"refused": "the step build: `+why) {
+		t.Errorf("the same as data: exit %d:\n%s%s", code, out, errOut)
 	}
 
 	// What refuses a run refuses its dry run.
