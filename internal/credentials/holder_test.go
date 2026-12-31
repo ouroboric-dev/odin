@@ -158,10 +158,10 @@ func TestAFailedCommandNeverPrintsItsOutput(t *testing.T) {
 		}
 	}
 
-	// A program that cannot start is named, and its arguments are not.
+	// A program that is not there is not named, and no argument is: the credential itself may stand in its place.
 	h := New(claudeBy([]string{"no-such-secret-tool", "vault/made-up-item"}), environ(), nil, true)
 	_, err := h.Get(context.Background(), schema.EndpointClaude)
-	if err == nil || !strings.HasPrefix(err.Error(), "endpoints.claude.credential: the command no-such-secret-tool failed: ") ||
+	if err == nil || err.Error() != "endpoints.claude.credential: the command whose program cannot run (its name is not shown, since it may be a pasted token) failed: executable file not found in $PATH" ||
 		strings.Contains(err.Error(), "vault/made-up-item") {
 		t.Errorf("Get() = %v", err)
 	}
@@ -1102,12 +1102,13 @@ func TestAPastedTokenIsNotShownAsAName(t *testing.T) {
 		"an endpoint": h.NeedVariables(context.Background(), []string{"mine"}),
 		"a tracker":   h.NeedVariables(context.Background(), nil, f.Trackers...),
 	} {
-		if !errors.Is(err, ErrNotSet) || strings.Contains(err.Error(), pasted) || !strings.Contains(err.Error(), "a variable whose name is not shown is not set") {
+		if !errors.Is(err, ErrNotSet) || strings.Contains(err.Error(), pasted) || !strings.Contains(err.Error(), "a variable whose name is not shown (it has lower case letters, so it may be a pasted token) is not set") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, s := range h.Sources(f, []string{"mine"}) {
-		if s.EnvVar == pasted {
+	f.Endpoints["other"] = schema.Endpoint{Credential: &schema.CredentialSource{Command: []string{pasted}}}
+	for _, s := range h.Sources(f, []string{"mine", "other"}) {
+		if s.EnvVar == pasted || strings.Contains(s.Program, pasted) {
 			t.Errorf("the source %s shows it", s.Key)
 		}
 	}

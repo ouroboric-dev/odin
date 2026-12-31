@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -488,7 +489,7 @@ func (h *Holder) once(ctx context.Context, key string, command []string) (string
 	}
 	if a == nil && h.sealed {
 		h.mu.Unlock()
-		return "", fmt.Errorf("%s: the command %s was not run: %w", key, command[0], ErrSealed)
+		return "", fmt.Errorf("%s: the command %s was not run: %w", key, shownProgram(command[0]), ErrSealed)
 	}
 	// A caller that has already ended starts nothing: no person is asked to unlock a tool for it.
 	if a == nil && ctx.Err() == nil {
@@ -509,7 +510,7 @@ func (h *Holder) once(ctx context.Context, key string, command []string) (string
 			return a.value, a.err
 		}
 	}
-	return "", fmt.Errorf("%s: the command %s was not waited for: %w%s", key, command[0], ctx.Err(), h.hint())
+	return "", fmt.Errorf("%s: the command %s was not waited for: %w%s", key, shownProgram(command[0]), ctx.Err(), h.hint())
 }
 
 func answerID(key string, command []string) string {
@@ -539,7 +540,7 @@ func (h *Holder) answer(a *answer, limit time.Duration, key string, command, env
 	defer close(a.done)
 	value, err := h.run(h.life, limit, command, env)
 	if err != nil {
-		a.err = fmt.Errorf("%s: the command %s %w%s", key, command[0], err, h.hint())
+		a.err = fmt.Errorf("%s: the command %s %w%s", key, shownProgram(command[0]), err, h.hint())
 		return
 	}
 	a.value = value
@@ -570,6 +571,12 @@ func (h *Holder) run(ctx context.Context, limit time.Duration, command, env []st
 	case err != nil && limited.Err() != nil:
 		return "", fmt.Errorf("did not end within %s", limit)
 	case err != nil:
+		// These two name the program, which only shownProgram may do.
+		if e := (*exec.Error)(nil); errors.As(err, &e) {
+			err = e.Err
+		} else if e := (*fs.PathError)(nil); errors.As(err, &e) {
+			err = e.Err
+		}
 		return "", fmt.Errorf("failed: %w", err)
 	}
 	value := out.buf.String()

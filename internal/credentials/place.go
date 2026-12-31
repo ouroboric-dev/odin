@@ -98,14 +98,12 @@ func load(configPath string, ad schema.Adapters, parse func(string, []byte, sche
 	}
 	for _, name := range slices.Sorted(maps.Keys(f.Endpoints)) {
 		if c := f.Endpoints[name].Credential; c != nil && c.Env != "" && !SecretName(c.Env) {
-			// The name is not shown, since a person may have put the credential there.
-			return nil, data, fmt.Errorf("%s: %s.env does not look like the name of a secret: %s", configPath, key(name), secretForm())
+			return nil, data, fmt.Errorf("%s: %s.env %s", configPath, key(name), noSecretName())
 		}
 	}
 	for _, t := range f.Trackers {
 		if t.TokenEnv != "" && !SecretName(t.TokenEnv) {
-			return nil, data, fmt.Errorf("%s: trackers: project %q: token_env %s does not look like the name of a secret: %s",
-				configPath, t.Project, t.TokenEnv, secretForm())
+			return nil, data, fmt.Errorf("%s: trackers: project %q: token_env %s", configPath, t.Project, noSecretName())
 		}
 	}
 	// The names as parsed too: what the loader took is taken out, however the bytes' reading above saw it.
