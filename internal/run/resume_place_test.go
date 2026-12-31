@@ -498,7 +498,7 @@ func TestStepsLeft(t *testing.T) {
 	} {
 		st := &State{Position: c.at, Expanded: map[string]bool{"each": c.expanded}}
 		st.Features = make([]schema.FeatureRecord, 2)
-		if got := slices.Sorted(maps.Keys(stepsLeft(g, st))); !slices.Equal(got, c.want) {
+		if got := slices.Sorted(maps.Keys(stepsLeft(g, st, nil))); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 		// A task that is taken up again has the walk go back to it, wherever it stands: what comes before the tasks alone is done.

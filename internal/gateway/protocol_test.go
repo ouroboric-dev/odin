@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -400,6 +401,45 @@ func TestTheLinesAtAnEndpointOfOnesOwn(t *testing.T) {
 		t.Errorf("Close() = %v", err)
 	}
 	real.readWhole(t, 10)
+}
+
+// An interrupt while a server is silent, as one that loads a model is: nothing is left of the request, at the gateway or at
+// the server, once the run has closed its gateways.
+func TestAnInterruptLeavesNothingOfASmallRequest(t *testing.T) {
+	asked, dropped := make(chan struct{}, 1), make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		asked <- struct{}{}
+		<-r.Context().Done()
+		dropped <- struct{}{}
+	}))
+	t.Cleanup(server.Close)
+	_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
+	w := newWorld()
+	o := w.options()
+	o.Name, o.Config, o.Token = "home", schema.Endpoint{URL: "http://models.example:" + port + "/v1"}, nil
+	w.program(t, &o, "", "pi-own")
+	g := open(t, o)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { <-asked; cancel() }()
+	began := time.Now()
+	if a, err := g.Small(ctx, "pi", "qwen", ""); !errors.Is(err, context.Canceled) || a == nil || a.Lost != 1 {
+		t.Errorf("Small() = %+v, %v", a, err)
+	}
+	if err := g.Close(); err != nil {
+		t.Errorf("Close() = %v", err)
+	}
+	select {
+	case <-dropped:
+	case <-time.After(10 * time.Second):
+		t.Error("the server still has the request")
+	}
+	if took := time.Since(began); took > 20*time.Second {
+		t.Errorf("it took %s", took)
+	}
+	if len(w.running) != 0 || len(w.networks) != 0 {
+		t.Errorf("left %v and %v", w.running, w.networks)
+	}
 }
 
 // A server on this machine is reached through a socket, and the gateway gets no address.

@@ -517,7 +517,7 @@ func TestTheSmallRequestsCount(t *testing.T) {
 		"home: its tokens":                      {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: known(1000, 0, 0, 1000, nil)}, nil, 0.004},
 		"home: nothing known":                   {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: &gateway.Spent{}}, nil, 0.0005 + shortest},
 		"home: one was lost, and then its cost": {"home", gateway.Small{Passed: true, Status: 200, Size: 500, Spent: known(1000, 0, 0, 1000, nil), Lost: 1}, nil, 0.004 + 0.001024 + shortest},
-		"home: no answer in time":               {"home", gateway.Small{Size: 500, Spent: &gateway.Spent{}}, nil, 0.0005 + shortest},
+		"home: four connections that broke":     {"home", gateway.Small{Size: 500, Spent: &gateway.Spent{}}, nil, 4 * (0.0005 + shortest)},
 		"home: nor does a 503":                  {"home", gateway.Small{Status: 503, Size: 500, Spent: &gateway.Spent{}}, nil, 0},
 		"home: a 404 costs nothing":             {"home", gateway.Small{Status: 404, Size: 500, Spent: &gateway.Spent{}}, nil, 0},
 		"home: the gateway sent nothing":        {"home", gateway.Small{Refused: "a model"}, nil, 0},
