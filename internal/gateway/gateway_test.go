@@ -57,6 +57,8 @@ type world struct {
 
 	addresses []netip.Addr
 	lookupErr error
+	subnets   map[string][]string // of the engine's networks; one that is made gets 10.89.0.0/24
+	lists     string              // what the engine says of them in place of these
 
 	// reply answers one line of ygg; nil gives the answers of a good gateway.
 	reply func(w *world, key string, value map[string]any, say func(string))
@@ -74,6 +76,7 @@ type world struct {
 
 func newWorld() *world {
 	return &world{internal: true, networks: map[string]bool{}, running: map[string]bool{},
+		subnets:   map[string][]string{"podman": {"10.88.0.0/16"}},
 		addresses: []netip.Addr{netip.MustParseAddr("192.0.2.7")}}
 }
 
@@ -153,10 +156,25 @@ func (w *world) podman(ctx context.Context, args ...string) (string, error) {
 			}
 		}
 		return strings.Join(out, "\n"), nil
+	case line == "network ls --format json":
+		if w.lists != "" {
+			return w.lists, nil
+		}
+		list := []map[string]any{}
+		for name, subnets := range w.subnets {
+			in := []map[string]string{}
+			for _, s := range subnets {
+				in = append(in, map[string]string{"subnet": s})
+			}
+			list = append(list, map[string]any{"name": name, "driver": "bridge", "subnets": in})
+		}
+		b, _ := json.Marshal(list)
+		return string(b), nil
 	case strings.HasPrefix(line, "network ls"):
 		return strings.Join(w.leftNetworks, "\n"), nil
 	case strings.HasPrefix(line, "network create"):
 		w.networks[last] = true
+		w.subnets[last] = []string{"10.89.0.0/24"}
 		if w.onCreate != nil {
 			w.leftNetworks = []string{last}
 			return "", w.onCreate()
@@ -321,6 +339,7 @@ func (w *world) options() Options {
 		Resume: "ygg run resume 20261225-100000-abc123", retryWait: time.Millisecond, goneWait: 20 * time.Millisecond,
 		Token: func(context.Context) (string, error) { return madeUp, nil },
 		beat:  10 * time.Millisecond, podman: w.podman, start: w.start,
+		own: func() ([]netip.Addr, error) { return addrs("127.0.0.1 ::1"), nil },
 		lookup: func(context.Context, string) ([]netip.Addr, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()

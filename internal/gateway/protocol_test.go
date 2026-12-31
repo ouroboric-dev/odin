@@ -18,7 +18,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -77,6 +76,15 @@ func standIn(t *testing.T, status *atomic.Int32) (port, authority string) {
 	return port, base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}))
 }
 
+// toThisMachine puts the address of the stand-in into the lines for the program: ygg itself gives no gateway an
+// address of this machine.
+type toThisMachine struct{ io.WriteCloser }
+
+func (w toThisMachine) Write(b []byte) (int, error) {
+	_, err := w.WriteCloser.Write(bytes.ReplaceAll(b, []byte("192.0.2.7"), []byte("127.0.0.1")))
+	return len(b), err
+}
+
 // What ygg writes is taken by the program that Gleipnir's sources build, and what that program writes is read whole:
 // each line, read into Odin's types and written again, says what it said. The program runs here on 127.0.0.1, with a
 // test's link-time values, and the provider is a stand-in. No engine.
@@ -104,7 +112,6 @@ func TestTheLinesAreTheProgramS(t *testing.T) {
 	var mu sync.Mutex
 	var raw []string
 	w := newWorld()
-	w.addresses = []netip.Addr{netip.MustParseAddr("127.0.0.1")}
 	o := w.options()
 	o.beat = 200 * time.Millisecond
 	o.start = func(ctx context.Context, _ gleipnir.Engine, spec gleipnir.Spec) (*process, error) {
@@ -137,7 +144,7 @@ func TestTheLinesAreTheProgramS(t *testing.T) {
 		w.mu.Lock()
 		w.running["real"] = true
 		w.mu.Unlock()
-		return &process{name: "real", stdin: stdin, stdout: reader,
+		return &process{name: "real", stdin: toThisMachine{stdin}, stdout: reader,
 			address: func(context.Context) (string, error) { return "127.0.0.1", nil },
 			wait: func() (int, string) {
 				_ = cmd.Wait()
