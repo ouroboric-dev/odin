@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -57,8 +58,9 @@ type world struct {
 
 	addresses []netip.Addr
 	lookupErr error
-	subnets   map[string][]string // of the engine's networks; one that is made gets 10.89.0.0/24
-	lists     string              // what the engine says of them in place of these
+	subnets   map[string][]string // of the engine's networks; one that is made gets made, or 10.89.0.0/24
+	made      string
+	lists     string // what the engine says of them in place of these
 
 	// reply answers one line of ygg; nil gives the answers of a good gateway.
 	reply func(w *world, key string, value map[string]any, say func(string))
@@ -174,7 +176,7 @@ func (w *world) podman(ctx context.Context, args ...string) (string, error) {
 		return strings.Join(w.leftNetworks, "\n"), nil
 	case strings.HasPrefix(line, "network create"):
 		w.networks[last] = true
-		w.subnets[last] = []string{"10.89.0.0/24"}
+		w.subnets[last] = []string{cmp.Or(w.made, "10.89.0.0/24")}
 		if w.onCreate != nil {
 			w.leftNetworks = []string{last}
 			return "", w.onCreate()
@@ -339,7 +341,7 @@ func (w *world) options() Options {
 		Resume: "ygg run resume 20261225-100000-abc123", retryWait: time.Millisecond, goneWait: 20 * time.Millisecond,
 		Token: func(context.Context) (string, error) { return madeUp, nil },
 		beat:  10 * time.Millisecond, podman: w.podman, start: w.start,
-		own: func() ([]netip.Addr, error) { return addrs("127.0.0.1 ::1"), nil },
+		own: func(a netip.Addr) (bool, error) { return slices.Contains(addrs("127.0.0.1 ::1"), a), nil },
 		lookup: func(context.Context, string) ([]netip.Addr, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -486,7 +488,7 @@ func TestTheAddresses(t *testing.T) {
 		w := newWorld()
 		w.addresses, w.lookupErr = bad.a, bad.err
 		_, err := Open(t.Context(), w.options())
-		if err == nil || !strings.Contains(err.Error(), "api.anthropic.com") {
+		if err == nil || !strings.Contains(err.Error(), "endpoints.claude: its name ") || strings.Contains(err.Error(), "api.anthropic.com") {
 			t.Errorf("%s: %v", what, err)
 		}
 		if slices.Contains(w.calls(), "start") || len(w.networks) != 0 {

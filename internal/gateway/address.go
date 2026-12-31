@@ -17,8 +17,23 @@ import (
 // Which address a gateway may reach (change model-endpoints, R14). The gateway dials what ygg gives it and judges no
 // address itself, so this is the only place that refuses one.
 
-// errRefused is wrapped by the error of an address that no gateway may reach.
-var errRefused = errors.New("no gateway may reach it")
+// lookUpError says why the name of an endpoint gives a gateway no address. A run keeps its text in its records, so the text
+// names the endpoint as the config does, and never the host or an address: those are in detail, for the terminal alone.
+type lookUpError struct {
+	text, detail string
+	refused      bool // an address came that no gateway may reach
+	cause        error
+}
+
+func (e *lookUpError) Error() string { return e.text }
+func (e *lookUpError) Unwrap() error { return e.cause }
+
+// sayDetail shows on the terminal what the text of err leaves out.
+func (o Options) sayDetail(err error) {
+	if e := (*lookUpError)(nil); errors.As(err, &e) && e.detail != "" && o.Say != nil {
+		o.Say(e.detail)
+	}
+}
 
 // where is how an endpoint is reached: the parts of its url, and whether they mean the socket of this machine.
 type where struct {
@@ -45,21 +60,22 @@ func whereOf(e schema.Endpoint) (where, error) {
 	if a, err := netip.ParseAddr(w.name); err == nil && !a.Is4() {
 		return where{}, errors.New("the endpoint's url holds an IPv6 address")
 	}
-	if w.port == 0 || w.socket && w.scheme != "http" {
+	if w.scheme != "http" && w.scheme != "https" || w.port == 0 || w.socket && w.scheme != "http" {
 		return where{}, errors.New("the endpoint's url must be http on this machine, and http or https elsewhere")
 	}
 	return w, nil
 }
 
-// lookUp returns the IPv4 addresses that host leads to, since a gateway has no IPv6. When one address of any kind is
-// refused, all are: a name that also leads there is not the name of a server elsewhere. network is the run's own, or
-// "" before it is made.
-func (o Options) lookUp(ctx context.Context, host, network string) ([]string, error) {
+// lookUp returns the IPv4 addresses that host leads to, the one of the endpoint that the config calls endpoint: a gateway
+// has no IPv6. When one address is refused, all are: a name that also leads there is not the name of a server elsewhere.
+// network is the run's own, or "" before it is made.
+func (o Options) lookUp(ctx context.Context, endpoint, host, network string) ([]string, error) {
 	all, err := o.lookup(ctx, host)
 	if err != nil {
-		return nil, fmt.Errorf("looking up %s: %w", host, err)
+		return nil, &lookUpError{text: "endpoints." + endpoint + ": its name could not be looked up on this machine",
+			detail: fmt.Sprintf("looking up %s: %v", host, err), cause: err}
 	}
-	if err := o.judge(ctx, host, all, network); err != nil {
+	if err := o.judge(ctx, endpoint, host, all, network); err != nil {
 		return nil, err
 	}
 	var out []string
@@ -69,41 +85,50 @@ func (o Options) lookUp(ctx context.Context, host, network string) ([]string, er
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("%s has no IPv4 address", host)
+		return nil, &lookUpError{text: "endpoints." + endpoint + ": its name has no IPv4 address, and a gateway reaches IPv4 alone",
+			detail: fmt.Sprintf("looking up %s: %v", host, all)}
 	}
 	return out, nil
 }
 
 // judge refuses the addresses of host when one is of this machine, link-local, in a network of the engine, or not the
-// address of one machine. It asks for the interfaces and the networks each time, since both change during a run.
-func (o Options) judge(ctx context.Context, host string, all []netip.Addr, network string) error {
-	own, err := o.own()
-	if err != nil {
-		return fmt.Errorf("the addresses of this machine cannot be read: %w", err)
-	}
+// address of one machine. It asks this machine and the engine each time, since both change during a run. A link-local
+// IPv6 address beside an IPv4 one is passed over: a machine of a home network can have both, and no gateway dials it.
+func (o Options) judge(ctx context.Context, endpoint, host string, all []netip.Addr, network string) error {
 	networks, err := engineNetworks(ctx, o.podman, network)
 	if err != nil {
 		return err
 	}
+	hasIPv4 := slices.ContainsFunc(all, func(a netip.Addr) bool { return a.Unmap().Is4() })
 	for _, a := range all {
+		if hasIPv4 && a.Unmap().Is6() && a.IsLinkLocalUnicast() {
+			continue
+		}
 		for _, a := range forms(a) {
-			why := ""
-			switch {
-			case a.IsLoopback(), a.IsUnspecified(), a.Is4() && a.As4()[0] == 0, slices.Contains(own, a):
-				why = "an address of this machine; a server on this machine is named by localhost or 127.0.0.1 in the url"
+			own, err := o.own(a)
+			if err != nil {
+				return fmt.Errorf("the addresses of this machine cannot be read: %w", err)
+			}
+			where, help := "", ""
+			switch _, known := schema.KnownEndpoint(endpoint); {
+			case a.IsUnspecified(), a.Is4() && a.As4()[0] == 0, known && (own || a.IsLoopback()):
+				where, help = "this machine", ". A blocker of names can answer so: look at the resolver and the hosts file of this machine"
+			case own, a.IsLoopback():
+				where, help = "this machine", ". A server on this machine is named by localhost or 127.0.0.1 in the url"
 			case a.IsLinkLocalUnicast():
-				why = "a link-local address"
+				where = "a link-local address"
 			case a.IsMulticast(), a.Is4() && a.As4()[0] >= 240:
-				why = "not the address of one machine"
+				where = "an address that is not of one machine"
 			}
 			for _, n := range networks {
-				if why == "" && n.subnet.Contains(a) {
-					why = "in the network " + n.name + " of the container engine; for a server in a container, " +
-						"publish its port on this machine and name it by localhost and that port in the url"
+				if where == "" && n.subnet.Contains(a) {
+					where, help = "the network "+n.name+" of the container engine", ". For a server in a container, publish its port on "+
+						"this machine and name it by localhost and that port in the url"
 				}
 			}
-			if why != "" {
-				return fmt.Errorf("%s leads to %s, so %w: this is %s", host, a, errRefused, why)
+			if where != "" {
+				return &lookUpError{text: "endpoints." + endpoint + ": its name leads to " + where + ", which no gateway may reach" + help,
+					detail: fmt.Sprintf("%s leads to %s", host, a), refused: true}
 			}
 		}
 	}
@@ -130,21 +155,27 @@ func forms(a netip.Addr) []netip.Addr {
 	return out
 }
 
-// ownAddresses returns the addresses that the interfaces of this machine have.
-func ownAddresses() ([]netip.Addr, error) {
+// ownAddress says whether a is of this machine: an interface has it, or the kernel takes it as its own by a route. For the
+// second a socket is connected to it, which sends nothing with UDP: its own end is then a itself.
+func ownAddress(a netip.Addr) (bool, error) {
 	all, err := net.InterfaceAddrs()
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	var out []netip.Addr
-	for _, a := range all {
-		if n, ok := a.(*net.IPNet); ok {
-			if ip, ok := netip.AddrFromSlice(n.IP); ok {
-				out = append(out, ip.Unmap())
+	for _, i := range all {
+		if n, ok := i.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(n.IP); ok && ip.Unmap() == a {
+				return true, nil
 			}
 		}
 	}
-	return out, nil
+	c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(a, 9)))
+	if err != nil {
+		return false, nil //nolint:nilerr // no route leads there, so it is not here
+	}
+	defer c.Close()
+	from, err := netip.ParseAddrPort(c.LocalAddr().String())
+	return err == nil && from.Addr().Unmap() == a, nil
 }
 
 type engineNetwork struct {
@@ -163,6 +194,9 @@ func engineNetworks(ctx context.Context, podman func(context.Context, ...string)
 	var said []struct {
 		Name    string `json:"name"`
 		Driver  string `json:"driver"`
+		Options struct {
+			Mode string `json:"mode"`
+		} `json:"options"`
 		Subnets []struct {
 			Subnet string `json:"subnet"`
 		} `json:"subnets"`
@@ -172,7 +206,8 @@ func engineNetworks(ctx context.Context, podman func(context.Context, ...string)
 	}
 	var all []engineNetwork
 	for _, n := range said {
-		if n.Driver == "macvlan" || n.Driver == "ipvlan" { // such a one hangs on the operator's own network
+		// Such a one hangs on the operator's own network.
+		if n.Driver == "macvlan" || n.Driver == "ipvlan" || n.Options.Mode == "unmanaged" {
 			continue
 		}
 		for _, s := range n.Subnets {

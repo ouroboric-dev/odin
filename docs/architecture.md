@@ -1793,18 +1793,22 @@ the provider.
   the endpoint `claude`.
 - **The addresses.** `ygg` looks up `api.anthropic.com` on the host and takes the IPv4 addresses alone, and again every
   five minutes. A first look-up that gives none stops the run. A later one keeps those of before.
-- **An address that is refused** (`address.go`; change model-endpoints, R14). At each look-up `ygg` refuses an address of this
-  machine (`127.0.0.0/8`, `0.0.0.0/8`, `::1`, `::` and what its interfaces have at that moment), a link-local one, one in a
-  network of the container engine, the run's own among them, and one that is no single machine's (multicast, broadcast and
-  reserved). An IPv6 address counts too, and so does an IPv4 address inside one (mapped, compatible, translated, NAT64 and
-  6to4). One such address refuses them all. The gateway itself judges no address, so this is the only place. The first
-  look-up comes before the run's network is made, so its addresses are judged again after that. A first refusal stops the
-  run. A later one is shown once in the terminal, and the gateway keeps the addresses of before. When the interfaces or the
-  engine's networks cannot be read, the look-up has failed. A `macvlan` or `ipvlan` network is left out: it hangs on the
-  operator's own network. For a network of the engine the message says to publish the server's port and to use it with
-  `localhost`. An address of 100.64.0.0/10 passes, since home networks with Tailscale use it. `localhost` and
+- **An address that is refused** (`address.go`; change model-endpoints, R14). At each look-up `ygg` refuses an address
+  of this machine (`127.0.0.0/8`, `0.0.0.0/8`, `::1`, `::`, what its interfaces have at that moment, and what the kernel
+  takes as its own by a route), a link-local one, one in a network of the container engine, the run's own among them,
+  and one that is no single machine's (multicast, broadcast and reserved). An IPv6 address counts too, and so does an
+  IPv4 address inside one (mapped, compatible, translated, NAT64 and 6to4). One such address refuses them all. Only a
+  link-local IPv6 address beside an IPv4 one is passed over: a machine of a home network can have both, and no gateway
+  dials IPv6. The gateway itself judges no address, so this is the only place. The first look-up comes before the run's
+  network is made, so its addresses are judged again after that. A first refusal stops the run. A later one is shown
+  once in the terminal, and the gateway keeps the addresses of before. When the interfaces or the engine's networks
+  cannot be read, the look-up has failed. A network of the engine that hangs on the operator's own (`macvlan`, `ipvlan`,
+  or a bridge with `mode=unmanaged`) is left out. For any other the message says to publish the server's port and to use
+  it with `localhost`. An address of 100.64.0.0/10 passes, since home networks with Tailscale use it. `localhost` and
   `127.0.0.1` in an endpoint's `url` mean the socket and are not looked up. Any other name or address of this machine is
   refused.
+- **What a run keeps of a look-up that failed** names the endpoint as the config does, and says why. The host, the
+  address and the resolver's words are on the terminal alone, since no record of a run holds an address of an endpoint.
 - **The network** `ygg-gw-<run>` is internal and has no IPv6. `ygg` asks the engine about it before the gateway starts,
   and again once the gateway is ready, before a sandbox joins it: it then holds the gateway alone, among containers in
   every state. Anything else stops the run.

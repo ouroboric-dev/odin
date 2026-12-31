@@ -33,6 +33,7 @@ const (
 	name     = "ygg-gateway" // by which a sandbox reaches the gateway
 	port     = 8443
 	provider = "api.anthropic.com"
+	endpoint = "claude" // the name of the provider's endpoint in the config
 )
 
 // closing is how long ygg waits for the engine. The end of a gateway and its client has longer: sandbox.EndTimeout.
@@ -75,7 +76,7 @@ type Options struct {
 	writeWait, beginWait, leftWait, leftPoll      time.Duration
 	closing, retryWait, goneWait, ending          time.Duration
 	lookup                                        func(context.Context, string) ([]netip.Addr, error)
-	own                                           func() ([]netip.Addr, error)
+	own                                           func(netip.Addr) (bool, error)
 	podman                                        func(context.Context, ...string) (string, error)
 	start                                         func(context.Context, gleipnir.Engine, gleipnir.Spec) (*process, error)
 }
@@ -101,7 +102,7 @@ func (o Options) withDefaults() Options {
 		}
 	}
 	if o.own == nil {
-		o.own = ownAddresses
+		o.own = ownAddress
 	}
 	if o.podman == nil {
 		o.podman = runner(o.Engine)
@@ -210,8 +211,9 @@ func Open(ctx context.Context, o Options) (*Gateway, error) {
 	if len(token) < 20 || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return nil, errors.New("endpoints.claude: its credential is not a token: it needs at least 20 printable ASCII characters and no space")
 	}
-	addresses, err := o.lookUp(ctx, provider, "")
+	addresses, err := o.lookUp(ctx, endpoint, provider, "")
 	if err != nil {
+		o.sayDetail(err)
 		return nil, err
 	}
 	log, err := openJournal(o.Log, o.now, token)
@@ -250,7 +252,8 @@ func (g *Gateway) run(ctx context.Context, token string) error {
 	for i, a := range g.addresses {
 		addresses[i] = netip.MustParseAddr(a)
 	}
-	if err := g.o.judge(ctx, provider, addresses, g.network); err != nil {
+	if err := g.o.judge(ctx, endpoint, provider, addresses, g.network); err != nil {
+		g.o.sayDetail(err)
 		return err
 	}
 	g.working.Add(1)
@@ -316,10 +319,10 @@ func (g *Gateway) feed() {
 		for {
 			select {
 			case <-refresh.C:
-				a, err := g.o.lookUp(g.ctx, provider, g.network)
-				if errors.Is(err, errRefused) && !said && g.o.Say != nil {
+				a, err := g.o.lookUp(g.ctx, endpoint, provider, g.network)
+				if e := (*lookUpError)(nil); errors.As(err, &e) && e.refused && !said && g.o.Say != nil {
 					said = true
-					g.o.Say("the gateway keeps the addresses of before: " + err.Error())
+					g.o.Say("the gateway keeps the addresses of before: " + e.text + " (" + e.detail + ")")
 				}
 				if err == nil {
 					said = false
