@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,6 +112,20 @@ func TestServeIsAFileOrNames(t *testing.T) {
 		if f.serve != want {
 			t.Errorf("--serve %q is %q for the second process, want %q", arg, f.serve, want)
 		}
+	}
+}
+
+// A config that did not load when ygg took its credentials, and loads a moment later, starts no run that lost its --serve.
+func TestServeOfAConfigThatLoadsLater(t *testing.T) {
+	t.Parallel()
+	config := servedConfig(t, filepath.Join(t.TempDir(), "asked"))
+	c := &command{ctx: t.Context()} // which has learnt no config
+	if serve, err := c.serveOf(&flags{set: map[string]bool{"serve": true}, serve: "home", config: config}); err == nil || !strings.Contains(err.Error(), "loads only now") {
+		t.Errorf("--serve is %+v, %v", serve, err)
+	}
+	gone := filepath.Join(t.TempDir(), "factory.yaml")
+	if _, err := c.serveOf(&flags{set: map[string]bool{"serve": true}, serve: "home", config: gone}); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a config that is not there: %v", err)
 	}
 }
 

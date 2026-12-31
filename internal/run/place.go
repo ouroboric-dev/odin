@@ -82,7 +82,7 @@ func CheckServed(f *schema.Factory, cfgPath, role string) error {
 // servedNowhere says why no endpoint of f serves a choice, and what to add. change says where the choice stands.
 func servedNowhere(f *schema.Factory, cfgPath string, c schema.Choice, change string) string {
 	if spec, _ := adapters.All.Find(c.Agent); spec.API != schema.APIAnthropic {
-		return fmt.Sprintf("No endpoint of %s serves it: add %s, with its context and its output, under endpoints.<name>.models, or %s", cfgPath, c.Model, change)
+		return fmt.Sprintf("No endpoint of %s serves it: add %s, with its context and its output, and its price where the endpoint is paid, under endpoints.<name>.models, or %s", cfgPath, c.Model, change)
 	}
 	if _, ok := f.Endpoints[schema.EndpointClaude]; !ok {
 		return fmt.Sprintf("Only the endpoint claude serves %s, and %s does not have it: add claude: {} under endpoints", c.Agent, cfgPath)
@@ -247,14 +247,15 @@ func placeAt(f *schema.Factory, at string, c schema.Choice, change string) (agen
 	return p, nil
 }
 
-// checkSentName refuses a name of a model that the gateway refuses in a request, so that no run fails at its first one.
+// checkSentName refuses a name of a model that the gateway refuses in a request (choosesModel there), so that no run
+// fails at its first one, and every other name that moves: with one, nobody knows which model answers.
 func checkSentName(kind, as string) error {
 	name := strings.ToLower(as)
 	switch {
-	case kind == schema.EndpointOpenRouter && strings.HasPrefix(name, "openrouter/"):
-		return fmt.Errorf("%q lets OpenRouter pick the model, so the run would not know which one answers: name the model itself", as)
-	case strings.Contains(name, ":online"):
-		return fmt.Errorf("%q ends in :online, which has the endpoint search the web with what is in the prompt: leave it out", as)
+	case strings.HasPrefix(name, "~"), name == "auto", name == "openrouter/auto", kind == schema.EndpointOpenRouter && strings.HasPrefix(name, "openrouter/"):
+		return fmt.Errorf("%q lets the endpoint pick the model, so the run would not know which one answers: name the model itself", as)
+	case strings.Contains(name+":", ":online:"):
+		return fmt.Errorf("%q has :online, which has the endpoint search the web with what is in the prompt: leave it out", as)
 	case strings.Contains(name, "@preset/"):
 		return fmt.Errorf("%q names a @preset/, whose settings are kept at the endpoint and could change what the run asks for: name the model itself", as)
 	}

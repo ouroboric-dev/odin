@@ -315,6 +315,21 @@ func (c *command) refuse(err error) int {
 	return ExitRefused
 }
 
+// serveOf reads --serve for the config of the run, nil when it is not given. A config that did not load when the
+// credentials were taken is refused here, also when it was mended since: run.Start would then start without --serve.
+func (c *command) serveOf(f *flags) (*schema.Serve, error) {
+	if !f.set["serve"] {
+		return nil, nil
+	}
+	if cfg := c.learnt[f.config]; cfg != nil {
+		return run.ReadServe(f.serve, cfg)
+	}
+	if _, err := loadFactory(f.config); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("%s loads only now, and did not a moment ago: give the command again", f.config)
+}
+
 // runStart runs ygg run start: it starts a run.
 func (c *command) runStart(args []string) int {
 	f, _, ok := c.parse("run", args, 0, func(fs *flag.FlagSet, f *flags) {
@@ -418,10 +433,8 @@ func (c *command) runStart(args []string) int {
 	}
 	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
 		CommandProject: f.named(), Set: f.sets, Libraries: f.libraries, Credentials: holder, Hooks: c.hooks}
-	if f.set["serve"] && c.learnt[f.config] != nil { // run.Start refuses a config that did not load
-		if o.Serve, err = run.ReadServe(f.serve, c.learnt[f.config]); err != nil {
-			return c.refuse(err)
-		}
+	if o.Serve, err = c.serveOf(f); err != nil {
+		return c.refuse(err)
 	}
 	if f.dryRun {
 		return c.dryRun(f, o, inPlace)
