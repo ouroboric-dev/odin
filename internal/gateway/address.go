@@ -98,7 +98,8 @@ func (o Options) judge(ctx context.Context, host string, all []netip.Addr, netwo
 			}
 			for _, n := range networks {
 				if why == "" && n.subnet.Contains(a) {
-					why = "in the network " + n.name + " of the container engine"
+					why = "in the network " + n.name + " of the container engine; for a server in a container, " +
+						"publish its port on this machine and name it by localhost and that port in the url"
 				}
 			}
 			if why != "" {

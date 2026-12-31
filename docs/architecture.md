@@ -1835,8 +1835,10 @@ the provider.
   look-up comes before the run's network is made, so its addresses are judged again after that. A first refusal stops the
   run. A later one is shown once in the terminal, and the gateway keeps the addresses of before. When the interfaces or the
   engine's networks cannot be read, the look-up has failed. A `macvlan` or `ipvlan` network is left out: it hangs on the
-  operator's own network. `localhost` and `127.0.0.1` in an endpoint's `url` mean the socket and are not looked up. Any
-  other name or address of this machine is refused.
+  operator's own network. For a network of the engine the message says to publish the server's port and to use it with
+  `localhost`. An address of 100.64.0.0/10 passes, since home networks with Tailscale use it. `localhost` and
+  `127.0.0.1` in an endpoint's `url` mean the socket and are not looked up. Any other name or address of this machine is
+  refused.
 - **The network** `ygg-gw-<run>` is internal and has no IPv6. `ygg` asks the engine about it before the gateway starts,
   and again once the gateway is ready, before a sandbox joins it: it then holds the gateway alone, among containers in
   every state. Anything else stops the run.
