@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -30,6 +31,8 @@ const (
 	connections = 128              // at once for one endpoint, two open files each: a container cannot use up those of ygg
 	dialWait    = 10 * time.Second // for the server to take a connection
 	acceptPause = 100 * time.Millisecond
+	lastRead    = time.Second // for what a session still sends once the server has ended
+	lookAfter   = time.Second // of a server that reads nothing, for whether the session is still there
 )
 
 // runID is the form of a run's id, as in the package run. An empty id would match the folders of every run.
@@ -258,38 +261,70 @@ func (r *Relay) pass(session net.Conn) {
 		return
 	}
 	defer context.AfterFunc(r.ctx, func() { _ = session.Close(); _ = server.Close() })()
-	carry(session, server)
+	carry(session.(halfCloser), server) // a *net.UnixConn
+}
+
+// halfCloser is a connection that can end what it sends and still read.
+type halfCloser interface {
+	net.Conn
+	CloseWrite() error
 }
 
 // carry passes the bytes both ways until one side ends, and then closes both. A silence has no limit here: the gateway
 // and the session have theirs.
-func carry(session, server net.Conn) {
+func carry(session halfCloser, server net.Conn) {
 	end := func() { _ = session.Close(); _ = server.Close() }
+	defer end()
 	var up sync.WaitGroup
+	defer up.Wait()
 	up.Go(func() {
-		// A server that takes no more may have answered already, as one does to a request that is too large. That
-		// answer still goes through, and then the server's side ends.
-		if forward(server, session) {
-			end()
-		}
+		upload(server, session)
+		// A server that takes no more may have answered, as one does to a request without a right credential. A client
+		// that is still sending would lose that answer if its write failed, so the rest is read and dropped.
+		_, _ = io.Copy(io.Discard, session)
+		end()
 	})
-	forward(session, server)
-	end()
-	up.Wait()
-}
-
-// forward passes what comes from one side to the other, and says whether it was the first that ended.
-func forward(to, from net.Conn) (ended bool) {
 	b := make([]byte, 32<<10)
 	for {
-		n, err := from.Read(b)
+		n, err := server.Read(b)
 		if n > 0 {
-			if _, err := to.Write(b[:n]); err != nil {
-				return false
+			if _, err := session.Write(b[:n]); err != nil {
+				end()
+				return
 			}
 		}
 		if err != nil {
-			return true
+			break
+		}
+	}
+	_ = session.CloseWrite()
+	_ = session.SetReadDeadline(time.Now().Add(lastRead))
+	_ = server.Close()
+}
+
+// upload passes what the session sends to the server. It returns when the session has ended, or the server takes no more.
+func upload(server, session net.Conn) {
+	b := make([]byte, 32<<10)
+	for {
+		n, err := session.Read(b)
+		for rest := b[:n]; len(rest) > 0; {
+			_ = server.SetWriteDeadline(time.Now().Add(lookAfter))
+			n, err := server.Write(rest)
+			rest = rest[n:]
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				return
+			}
+			// The server reads nothing now. Nobody reads the session's end meanwhile, but a write of no bytes fails
+			// when it has left.
+			if _, err := session.Write(nil); err != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
 		}
 	}
 }

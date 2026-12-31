@@ -3,11 +3,13 @@ package relay
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -181,6 +183,19 @@ func TestOneAddress(t *testing.T) {
 // serial: the umask is the whole process's.
 func TestTheModes(t *testing.T) {
 	address := server(t, echo)
+	files := func() int {
+		open, err := os.ReadDir("/dev/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(open)
+	}
+	before := files()
+	defer func() { // no other test runs beside this one
+		if after := files(); after != before {
+			t.Errorf("%d files are open, and %d were before", after, before)
+		}
+	}()
 	for _, umask := range []int{0, 0o022, 0o077, 0o777} {
 		runtime := runtimeFolder(t)
 		stop, watched := make(chan struct{}), make(chan struct{})
@@ -245,8 +260,8 @@ func TestTheModes(t *testing.T) {
 func TestTheRuntimeFolder(t *testing.T) {
 	t.Parallel()
 	address := server(t, echo)
-	real, good, open := runtimeFolder(t), runtimeFolder(t), runtimeFolder(t)
-	if err := os.Chmod(open, 0o777); err != nil { //nolint:gosec // the case
+	real, good, open, group := runtimeFolder(t), runtimeFolder(t), runtimeFolder(t), runtimeFolder(t)
+	if err := errors.Join(os.Chmod(open, 0o777), os.Chmod(group, 0o770)); err != nil { //nolint:gosec // the case
 		t.Fatal(err)
 	}
 	link, file := filepath.Join(real, "link"), filepath.Join(real, "file")
@@ -254,7 +269,7 @@ func TestTheRuntimeFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for what, dir := range map[string]string{"none": "", "a relative one": "run", "one that is not there": filepath.Join(real, "no"),
-		"a link": link, "a link with a slash": link + "/", "a file": file, "one that others may write in": open, "another user's": "/"} {
+		"a link": link, "a link with a slash": link + "/", "a file": file, "one that others may write in": open, "one that its group may write in": group, "another user's": "/"} {
 		if dir == "/" && os.Geteuid() == 0 {
 			continue // root's own
 		}
@@ -273,6 +288,10 @@ func TestTheRuntimeFolder(t *testing.T) {
 	}
 	empty(t, open)
 	empty(t, good)
+	if f, err := hold(link); err == nil {
+		_ = f.Close()
+		t.Error("a link was opened as a folder")
+	}
 }
 
 func TestWhenOneSideEnds(t *testing.T) {
@@ -345,17 +364,25 @@ func TestWhenOneSideEnds(t *testing.T) {
 			_ = c.Close()
 			close(left)
 		}))
-		if got, err := io.ReadAll(dial(t, r)); err != nil || string(got) != "bye" {
+		c := dial(t, r)
+		if got, err := io.ReadAll(c); err != nil || string(got) != "bye" {
 			t.Errorf("read %q, %v", got, err)
 		}
 		ended(t, "the server's connection", left)
+		var err error
+		for err == nil { // a session that goes on is closed all the same
+			_, err = c.Write(big)
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Error("the session's side stays open")
+		}
 	})
 	t.Run("the server takes no more, and answers", func(t *testing.T) { // as one does to a request that is too large
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			session, atRelay := net.Pipe()
 			toServer, served := net.Pipe()
-			go carry(atRelay, full{toServer})
+			go carry(whole{atRelay}, full{toServer})
 			go func() {
 				time.Sleep(time.Second) // the write has failed by then
 				_, _ = io.WriteString(served, "too large")
@@ -368,6 +395,52 @@ func TestWhenOneSideEnds(t *testing.T) {
 				t.Errorf("read %q, %v", got, err)
 			}
 		})
+	})
+	t.Run("the server answers before it has the whole request", func(t *testing.T) { // the gateway has to read a 401 as one
+		t.Parallel()
+		refuse := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(401) })}
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _ = refuse.Serve(ln) }()
+		t.Cleanup(func() { _ = refuse.Close() })
+		r := start(t, runtimeFolder(t), netip.MustParseAddrPort(ln.Addr().String()))
+		client := http.Client{Timeout: patience, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "unix", r.Path())
+		}}}
+		lost := 0
+		for i := range 100 {
+			answer, err := client.Post("http://localhost/", "application/json", bytes.NewReader(big[:size>>(i%4)])) // 1 to 8 MiB
+			if err != nil {
+				lost++
+				continue
+			}
+			if _ = answer.Body.Close(); answer.StatusCode != 401 {
+				t.Errorf("status %d", answer.StatusCode)
+			}
+		}
+		if lost != 0 {
+			t.Errorf("%d answers of 100 were lost", lost)
+		}
+	})
+	t.Run("the session leaves while the server reads nothing", func(t *testing.T) {
+		t.Parallel()
+		over := make(chan struct{})
+		t.Cleanup(func() { close(over) })
+		r := start(t, runtimeFolder(t), server(t, func(c *net.TCPConn) { <-over; _ = c.Close() }))
+		c := dial(t, r)
+		_ = c.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
+		if _, err := c.Write(bytes.Repeat(big, 4)); err == nil {
+			t.Fatal("all of it was taken, so nothing waits")
+		}
+		_ = c.Close()
+		// One turn is always taken by the accept that waits.
+		for from := time.Now(); len(r.turns) != 1; time.Sleep(20 * time.Millisecond) {
+			if time.Since(from) > patience {
+				t.Fatal("its turn is still taken")
+			}
+		}
 	})
 	t.Run("no server", func(t *testing.T) {
 		t.Parallel()
@@ -400,6 +473,11 @@ func TestWhenOneSideEnds(t *testing.T) {
 			}
 		}()
 		ended(t, "Close", closed)
+		select {
+		case <-r.served:
+		default:
+			t.Error("Close did not wait for the connections")
+		}
 		ended(t, "the server's connection", left)
 		if got, err := io.ReadAll(c); err != nil || len(got) != 0 {
 			t.Errorf("the session read %q, %v", got, err)
@@ -413,13 +491,18 @@ type full struct{ net.Conn }
 
 func (full) Write([]byte) (int, error) { return 0, syscall.EPIPE }
 
+// whole is a pipe as a session. It has no half to close, so all of it closes.
+type whole struct{ net.Conn }
+
+func (w whole) CloseWrite() error { return w.Close() }
+
 func TestALongSilence(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		session, atRelay := net.Pipe()
 		toServer, served := net.Pipe()
 		done := make(chan struct{})
-		go func() { carry(atRelay, toServer); close(done) }()
+		go func() { carry(whole{atRelay}, toServer); close(done) }()
 		go func() {
 			_, _ = io.ReadFull(served, make([]byte, len("ask")))
 			for range 3 {
@@ -497,7 +580,7 @@ func TestAnAcceptThatFails(t *testing.T) {
 		go r.serve()
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if ln.tries < 10 || ln.tries > 1000 {
+		if ln.tries <= connections || ln.tries > 1000 { // each gives its turn back ln.tries > 1000 {
 			t.Errorf("%d tries in a minute", ln.tries)
 		}
 		r.stop()
