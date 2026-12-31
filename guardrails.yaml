@@ -8,6 +8,8 @@ guarded:
     why: the gate store, the ledger, locks, the shrink guard, the test guard
   - path: internal/guardrail/**
     why: the check that stops a change to a guarded path
+  - path: internal/gateway/**
+    why: who gets a credential, and which address it goes to
   - path: internal/{merge,pointer}/**
     why: the gates that land a branch and move a pointer, where the guardrail check is asked
   - path: internal/leaf/**
