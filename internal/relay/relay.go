@@ -24,6 +24,8 @@ import (
 )
 
 const (
+	// The names of the folder and the socket belong together with checkSocket in Gleipnir's gateway/start.go, which
+	// mounts no other: change both.
 	folderStart = "ygg-relay-"
 	socketName  = "socket"
 	newName     = "new"            // the socket until it has its mode
@@ -275,10 +277,19 @@ type halfCloser interface {
 func carry(session halfCloser, server net.Conn) {
 	end := func() { _ = session.Close(); _ = server.Close() }
 	defer end()
+	var writing sync.Mutex // of the session: a second write waits for the first
+	left := func() bool {
+		if !writing.TryLock() {
+			return false // the write that is under way fails by itself when the session leaves
+		}
+		defer writing.Unlock()
+		_, err := session.Write(nil)
+		return err != nil
+	}
 	var up sync.WaitGroup
 	defer up.Wait()
 	up.Go(func() {
-		upload(server, session)
+		upload(server, session, left)
 		// A server that takes no more may have answered, as one does to a request without a right credential. A client
 		// that is still sending would lose that answer if its write failed, so the rest is read and dropped.
 		_, _ = io.Copy(io.Discard, session)
@@ -288,7 +299,10 @@ func carry(session halfCloser, server net.Conn) {
 	for {
 		n, err := server.Read(b)
 		if n > 0 {
-			if _, err := session.Write(b[:n]); err != nil {
+			writing.Lock()
+			_, err := session.Write(b[:n])
+			writing.Unlock()
+			if err != nil {
 				end()
 				return
 			}
@@ -303,7 +317,7 @@ func carry(session halfCloser, server net.Conn) {
 }
 
 // upload passes what the session sends to the server. It returns when the session has ended, or the server takes no more.
-func upload(server, session net.Conn) {
+func upload(server, session net.Conn, left func() bool) {
 	b := make([]byte, 32<<10)
 	for {
 		n, err := session.Read(b)
@@ -319,7 +333,7 @@ func upload(server, session net.Conn) {
 			}
 			// The server reads nothing now. Nobody reads the session's end meanwhile, but a write of no bytes fails
 			// when it has left.
-			if _, err := session.Write(nil); err != nil {
+			if left() {
 				return
 			}
 		}

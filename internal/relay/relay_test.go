@@ -424,6 +424,28 @@ func TestWhenOneSideEnds(t *testing.T) {
 			t.Errorf("%d answers of 100 were lost", lost)
 		}
 	})
+	t.Run("both send before either reads", func(t *testing.T) { // the answer waits for the session, and no upload waits for that
+		t.Parallel()
+		much := bytes.Repeat(big, 3)
+		r := start(t, runtimeFolder(t), server(t, func(c *net.TCPConn) {
+			sent := make(chan struct{})
+			go func() { _, _ = c.Write(much); close(sent) }()
+			time.Sleep(2*lookAfter + lookAfter/2) // so that the relay looks after the session
+			got := make([]byte, len(much))
+			if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, much) {
+				t.Errorf("the server did not get what was sent: %v", err)
+			}
+			<-sent
+			_ = c.Close()
+		}))
+		c := dial(t, r)
+		if n, err := c.Write(much); err != nil {
+			t.Fatalf("%d bytes went out: %v", n, err)
+		}
+		if got, err := io.ReadAll(c); err != nil || !bytes.Equal(got, much) {
+			t.Errorf("read %d bytes, %v; want %d", len(got), err, len(much))
+		}
+	})
 	t.Run("the session leaves while the server reads nothing", func(t *testing.T) {
 		t.Parallel()
 		over := make(chan struct{})
@@ -580,7 +602,7 @@ func TestAnAcceptThatFails(t *testing.T) {
 		go r.serve()
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if ln.tries <= connections || ln.tries > 1000 { // each gives its turn back ln.tries > 1000 {
+		if ln.tries <= connections || ln.tries > 1000 { // each gives its turn back
 			t.Errorf("%d tries in a minute", ln.tries)
 		}
 		r.stop()
