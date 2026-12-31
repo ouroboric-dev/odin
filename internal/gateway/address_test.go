@@ -210,6 +210,8 @@ func TestWhatALookUpSays(t *testing.T) {
 			"For a server in a container, publish its port on this machine and name it by localhost and that port in the url", "models.example leads to 10.88.0.4"},
 		"a server here": {"home", "127.0.0.1", nil, "endpoints.home: its name leads to this machine, which no gateway may reach. " +
 			"A server on this machine is named by localhost or 127.0.0.1 in the url", "models.example leads to 127.0.0.1"},
+		"a provider in a container": {"openrouter", "10.88.0.4", nil, "endpoints.openrouter: its name leads to the network podman of the container engine, which no gateway may reach. " +
+			"A blocker of names can answer so: look at the resolver and the hosts file of this machine", "models.example leads to 10.88.0.4"},
 		"a blocker":            {"claude", "0.0.0.0", nil, blocker, "models.example leads to 0.0.0.0"},
 		"the hosts file":       {"claude", "127.0.0.1", nil, blocker, "models.example leads to 127.0.0.1"},
 		"a blocker of its own": {"home", "0.0.0.0", nil, strings.Replace(blocker, "claude", "home", 1), "models.example leads to 0.0.0.0"},
@@ -358,7 +360,8 @@ func TestAnAddressInAURL(t *testing.T) {
 
 func TestAnAddressOfThisMachine(t *testing.T) {
 	t.Parallel()
-	for a, want := range map[string]bool{"127.0.0.1": true, "192.0.2.7": false, "2001:db8::1": false} {
+	for a, want := range map[string]bool{"127.0.0.1": true, "192.0.2.7": false, "2001:db8::1": false,
+		"fe80::1": false, "ff02::1": false, "255.255.255.255": false} {
 		if got, err := ownAddress(netip.MustParseAddr(a)); err != nil || got != want {
 			t.Errorf("%s: %v, %v", a, got, err)
 		}

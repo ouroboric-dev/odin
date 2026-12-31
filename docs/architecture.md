@@ -1836,9 +1836,10 @@ the provider.
   dials IPv6. The gateway itself judges no address, so this is the only place. The first look-up comes before the run's
   network is made, so its addresses are judged again after that. A first refusal stops the run. A later one is shown
   once in the terminal, and the gateway keeps the addresses of before. When the interfaces or the engine's networks
-  cannot be read, the look-up has failed. A network of the engine that hangs on the operator's own (`macvlan`, `ipvlan`,
+  cannot be read, or the kernel answers the question for a route with anything but "none", the look-up has failed. A network of the engine that hangs on the operator's own (`macvlan`, `ipvlan`,
   or a bridge with `mode=unmanaged`) is left out. For any other the message says to publish the server's port and to use
-  it with `localhost`. An address of 100.64.0.0/10 passes, since home networks with Tailscale use it. `localhost` and
+  it with `localhost`; at `claude` and `openrouter`, whose names never lead to one, it says to look at the resolver of
+  this machine. An address of 100.64.0.0/10 passes, since home networks with Tailscale use it. `localhost` and
   `127.0.0.1` in an endpoint's `url` mean the socket and are not looked up. Any other name or address of this machine is
   refused.
 - **What a run keeps of a look-up that failed** names the endpoint as the config does, and says why. The host, the
