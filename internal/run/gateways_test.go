@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
@@ -150,6 +151,69 @@ func TestOneGatewayForEachEndpoint(t *testing.T) {
 	}
 	if opened, closed := engines.Count(); opened != 5 || closed != 5 || len(sockets(t, r)) != 0 {
 		t.Errorf("%d opened, %d closed, and the sockets %q are left", opened, closed, sockets(t, r))
+	}
+}
+
+// Two runs that start at the same time may use one server: each has a gateway and a socket of its own, and the end of one takes
+// nothing from the other.
+func TestTwoRunsAtOneServer(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("made up")) }))
+	defer server.Close()
+	type one struct {
+		o       Options
+		engines *gatewayfake.Engines
+		r       *Run
+		err     error
+	}
+	runs := make([]one, 2)
+	for i := range runs { // the fixtures one after the other: they may end the test
+		o, _, engines := gatewayRun(t, "{ agent: opencode, model: glimmer }", "endpoints:\n  rack: { url: '"+server.URL+"/v1', paid: false, models: { glimmer: { context: 32768, output: 4096 } } }\n")
+		o.Credentials = holderOf(t, o.Config)
+		runs[i] = one{o: o, engines: engines}
+	}
+	var both sync.WaitGroup
+	for i := range runs {
+		both.Go(func() {
+			x := &runs[i]
+			if x.r, x.err = Start(ctx, x.o); x.err == nil {
+				_, x.err = x.r.Runner(ctx, "repos/app")
+			}
+		})
+	}
+	both.Wait()
+	for _, x := range runs {
+		if x.r != nil {
+			t.Cleanup(func() { x.r.Close() })
+		}
+		if x.err != nil {
+			t.Fatal(x.err)
+		}
+	}
+	answers := func(e *gatewayfake.Engines) error {
+		c := http.Client{Transport: &http.Transport{DisableKeepAlives: true, Dial: func(string, string) (net.Conn, error) { return net.Dial("unix", e.At[0].Socket) }}}
+		answer, err := c.Get("http://localhost/")
+		if err == nil {
+			answer.Body.Close()
+		}
+		return err
+	}
+	for _, x := range runs {
+		if len(x.engines.At) != 1 || len(sockets(t, x.r)) != 1 {
+			t.Fatalf("%d gateways and the sockets %q; want one of each", len(x.engines.At), sockets(t, x.r))
+		}
+		if err := answers(x.engines); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := runs[0].r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if answers(runs[0].engines) == nil {
+		t.Error("the socket of the run that ended still leads to the server")
+	}
+	if _, closed := runs[1].engines.Count(); closed != 0 || answers(runs[1].engines) != nil {
+		t.Errorf("the end of one run took the other's way to the server: %d gateways closed, %v", closed, answers(runs[1].engines))
 	}
 }
 
