@@ -3,6 +3,7 @@ package run
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -216,6 +217,37 @@ func TestAStepThatNoEndpointServesIsRefused(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A graph may name several models at one server, for the programs that it likes: each endpoint has one gateway, whatever it
+// serves, and each session may ask for the model of its own step alone.
+func TestTwoModelsOnOneServer(t *testing.T) {
+	t.Parallel()
+	realm := variant(t, "graph.yaml", func(s string) string {
+		return strings.Replace(s, "  - { id: check,", "  - { id: look, kind: agent, role: looker, prompt: prompts/build.md, repo: repos/app, input: [rejection, refusal], output: ygg.implement/v1 }\n  - { id: check,", 1)
+	})
+	o, box, engines := gatewayRun(t, "{ agent: opencode, model: glimmer }\n  looker: { agent: pi, model: ember }",
+		"endpoints:\n  rack: { url: 'http://127.0.0.1:1/v1', paid: false, models: { glimmer: { context: 32768, output: 4096 }, ember: { as: ember-q8, context: 65536, output: 4096 } } }\n")
+	o.Graph, o.Credentials = realm, holderOf(t, o.Config)
+	r, err := Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	if _, err := r.Runner(ctx, "repos/app"); err != nil {
+		t.Fatal(err)
+	}
+	if got := gatewaysOf(box.Ups[0]); !slices.Equal(got, []string{"rack"}) || len(engines.At) != 1 {
+		t.Errorf("the sandbox names the gateways %q, and %d were opened; want the one of rack", got, len(engines.At))
+	}
+	for i, want := range []struct{ step, program, model string }{{"build", "opencode", "glimmer"}, {"look", "pi", "ember-q8"}} {
+		if _, err := r.Gateway.Begin(ctx, want.step, want.step); err != nil {
+			t.Fatal(err)
+		}
+		if engines.Programs[i] != want.program || !slices.Equal(engines.Sessions[i], []string{want.model}) {
+			t.Errorf("a session of %s is of %s and may ask for %q", want.step, engines.Programs[i], engines.Sessions[i])
+		}
 	}
 }
 
