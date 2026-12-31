@@ -103,6 +103,9 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 	}
 	g.send(gen, command{Beat: true})
 	if asked != nil {
+		g.mu.Lock()
+		g.asks++
+		g.mu.Unlock()
 		g.send(gen, command{Small: asked})
 	}
 	return gen
