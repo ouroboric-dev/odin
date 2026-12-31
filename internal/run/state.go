@@ -126,6 +126,7 @@ type State struct {
 	Steps           map[string]StepRecord     `json:"steps,omitempty"`             // by the step's name; none for a run that an older ygg started
 	Serve           *ServeRecord              `json:"serve,omitempty"`             // nil when neither --serve nor the config said it, and for an older run
 	Endpoints       map[string]EndpointRecord `json:"endpoints,omitempty"`         // those that serve the steps, by name; none for an older run
+	SinceEndpoints  bool                      `json:"since_endpoints,omitempty"`   // the ygg that started the run knew endpoints: written at the start alone, so a run from before them never has it, also when it is taken up again
 	Root            string                    `json:"root"`                        // the tree's root: the project, or an umbrella above it
 	ProjectPath     string                    `json:"project"`                     // the project's path from the root
 	Leaves          map[string]LeafRecord     `json:"leaves"`                      // leaf path from the project: the run's branch and checkpoint in it

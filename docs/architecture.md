@@ -1708,6 +1708,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `ygg view status`, `ygg run rm`, `ygg run clean`, the dashboard's clean-up and the metrics. A tracker's token is asked for
   as ever, so `ygg run rm` tells the tracker of such a run too, and a `token.command` keeps the rule above. `ygg run report --redact`
   refuses a run whose current config is such a one, since it cannot ask for the credentials that the report must hide.
+  It also refuses a run that was started before endpoints, whatever its config is now and also when this `ygg` took it up
+  again: the records can hold what only the old config named. `run.json` says it: only a start writes `since_endpoints`. A run
+  whose `run.json` cannot be read is refused too.
 - `ygg doctor` names the source of the credential of each endpoint that serves a role, and of each tracker entry,
   and runs no credential's command: `endpoints.claude.credential: from the command op` or `endpoints.claude.credential: from the
   environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source`, with a warning when that variable is not set. A tracker's

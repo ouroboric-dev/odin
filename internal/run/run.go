@@ -1759,7 +1759,7 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		Realms: realmRecords(setup), GraphNamed: &setup.graphNamed, LocalLibraries: setup.localDirs, Set: setup.set, GraphSHA256: setup.GraphSHA256, ProcessSHA256: setup.procSHA256, Fingerprint: setup.fingerprint,
 		Factory:    version.Factory(),
 		ConfigPath: setup.ConfigPath, ConfigSHA256: setup.ConfigSHA256,
-		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: rolesOf(setup.Steps), Steps: setup.stepRecords(), Serve: setup.serve, Endpoints: ends, Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
+		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: rolesOf(setup.Steps), Steps: setup.stepRecords(), Serve: setup.serve, Endpoints: ends, SinceEndpoints: true, Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
 		Root: setup.Root, ProjectPath: setup.ProjectPath, Leaves: map[string]LeafRecord{},
 		Attempts: map[string]int{}, Reasons: map[string]string{}, Rulings: map[string]string{}, ReasonsGiven: map[string]int{}, RulingsGiven: map[string]int{}, Summaries: map[string]string{},
 		Waived: map[string]bool{}, GuardWaived: map[string]bool{}, GuardShown: map[string]string{}, Judged: map[string]string{}, Warned: map[string]bool{}, Loops: map[string]*LoopRecord{}, Expanded: map[string]bool{}, NewLeaves: map[string]bool{}, Returns: map[string]int{}, Refusals: map[string]string{}, Outputs: map[string]OutputRef{}, Created: now, Updated: now,
