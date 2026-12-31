@@ -218,15 +218,12 @@ func beginAtGateway(ctx context.Context, r *run.Run, sp sessionSpec) (run.Gatewa
 		return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{rejectedMessage(r, ""), true}}
 	default:
 	}
+	if err := r.BeforeSessions(ctx, func() error { return askSmall(ctx, r) }); err != nil {
+		return nil, err
+	}
 	s, err := r.Gateway.Begin(ctx, sp.key, sp.step)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err() // the operator's interrupt, which is no fault of the factory
-		}
-		if errors.Is(err, gateway.ErrGivenUp) {
-			return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{err.Error(), true}}
-		}
-		return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{Msg: err.Error() + "." + noSpend}}
+		return nil, atGateway(ctx, err)
 	}
 	return s, nil
 }

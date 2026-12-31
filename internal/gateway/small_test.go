@@ -71,15 +71,33 @@ func TestASmallRequestWithoutAnAnswer(t *testing.T) {
 			t.Errorf("Small() = %v", err)
 		}
 	})
-	t.Run("the gateway ends", func(t *testing.T) {
+	again := func(t *testing.T, wait, before, start, answer time.Duration) {
 		t.Parallel()
-		w, g := none(t, nil)
+		w, g := none(t, func(o *oneOptions) { o.smallWait = wait })
 		got := call(t.Context(), g)
 		until(t, "the line", asked(w))
-		w.end(1)
-		if err := <-got; err == nil || !strings.Contains(err.Error(), "no line for too long") {
-			t.Errorf("Small() = %v", err)
+		time.Sleep(before)
+		w.mu.Lock()
+		w.starter = func(int) error { time.Sleep(start); return nil }
+		w.reply = func(w *world, key string, value map[string]any, say func(string)) {
+			if key == "small" {
+				time.Sleep(answer)
+				say(strings.Replace(smallSays, `"none"`, `""`, 1))
+				return
+			}
+			good(w, key, value, say)
 		}
+		w.mu.Unlock()
+		w.end(1)
+		if err := <-got; err != nil {
+			t.Errorf("Small() = %v; want the answer of the gateway that was started again", err)
+		}
+	}
+	t.Run("the gateway ends, and starts for longer than an answer may take", func(t *testing.T) {
+		again(t, 100*time.Millisecond, 0, 300*time.Millisecond, 0)
+	})
+	t.Run("the gateway ends late, and the next one has all the time again", func(t *testing.T) {
+		again(t, time.Second, 600*time.Millisecond, 0, 800*time.Millisecond)
 	})
 	t.Run("ctx ends, also while another one is asked for", func(t *testing.T) {
 		t.Parallel()
@@ -97,6 +115,19 @@ func TestASmallRequestWithoutAnAnswer(t *testing.T) {
 			if err := <-c; !errors.Is(err, context.Canceled) {
 				t.Errorf("Small() = %v", err)
 			}
+		}
+	})
+	t.Run("the gateway cannot be started again", func(t *testing.T) {
+		t.Parallel()
+		w, g := none(t, nil)
+		got := call(t.Context(), g)
+		until(t, "the line", asked(w))
+		w.mu.Lock()
+		w.starter = func(int) error { return errors.New("made up") }
+		w.mu.Unlock()
+		w.end(1)
+		if err := <-got; !errors.Is(err, ErrGivenUp) {
+			t.Errorf("Small() = %v", err)
 		}
 	})
 	t.Run("the run ends", func(t *testing.T) {

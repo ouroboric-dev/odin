@@ -621,7 +621,8 @@ func (g *Gateway) serves(program string) bool {
 
 // Small has the gateway send one small request of its own (change model-endpoints, R20): model is its name at the
 // endpoint, and effort the config's word, "" for none. It can take five minutes, since a server may load the model first.
-// The error is that of a gateway that gave no answer; what the endpoint said is in Small.
+// The error is that of a gateway that gave no answer; what the endpoint said is in Small. A gateway that ends meanwhile is
+// started again, and asked again.
 func (g *Gateway) Small(ctx context.Context, program, model, effort string) (*Small, error) {
 	if effort == "off" {
 		effort = "none" // as the server gets it
@@ -637,28 +638,36 @@ func (g *Gateway) Small(ctx context.Context, program, model, effort string) (*Sm
 	}
 	answer, line := make(chan *Small, 1), smallLine{Model: model, Program: program, Effort: effort}
 	expect := func(c chan *Small) { g.mu.Lock(); defer g.mu.Unlock(); g.asked, g.answer = line, c }
-	expect(answer)
 	defer expect(nil)
 	g.in.Lock()
+	expect(answer) // from here on a gateway that is started again is asked too (spawn)
 	gen := g.gen
 	g.send(gen, command{Small: &line})
 	g.in.Unlock()
 	limit := time.NewTimer(g.o.smallWait)
 	defer limit.Stop()
 	var why error
-	select {
-	case a := <-answer:
-		return a, nil
-	case <-g.givenUp:
-		why = g.lost
-	case <-gen.gone:
-		why = gen.why
-	case <-g.stop:
-		why = errClosed
-	case <-limit.C:
-		why = fmt.Errorf("the gateway did not answer for the small request within %s", g.o.smallWait)
-	case <-ctx.Done():
-		why = fmt.Errorf("waiting for the small request: %w", ctx.Err())
+	for why == nil {
+		select {
+		case a := <-answer:
+			return a, nil
+		case <-g.givenUp:
+			why = g.lost
+		case <-g.stop:
+			why = errClosed
+		case <-limit.C:
+			g.mu.Lock()
+			now := g.gen
+			g.mu.Unlock()
+			if now != gen || !g.up() { // a restart has a limit of its own, and the next gateway has all the time again
+				gen = now
+				limit.Reset(g.o.smallWait)
+				continue
+			}
+			why = fmt.Errorf("the gateway did not answer for the small request within %s", g.o.smallWait)
+		case <-ctx.Done():
+			why = fmt.Errorf("waiting for the small request: %w", ctx.Err())
+		}
 	}
 	select {
 	case a := <-answer: // it came at the same moment

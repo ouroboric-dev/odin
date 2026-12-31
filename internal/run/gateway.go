@@ -31,6 +31,8 @@ type Gateway interface {
 	// Begin starts one try of the session key, which is of step, at the gateway of the step's endpoint. It returns nil and
 	// no error for a step that needs no gateway.
 	Begin(ctx context.Context, key, step string) (GatewaySession, error)
+	// Small has the gateway of the step's endpoint send one small request of its own, for what the sessions of step ask for.
+	Small(ctx context.Context, step string) (*gateway.Small, error)
 	// Rejected is closed when an endpoint has rejected its credential, and RejectedAt is then the endpoint.
 	Rejected() <-chan struct{}
 	RejectedAt() string
@@ -281,6 +283,28 @@ func (r *Run) openGateways(ctx context.Context) (*gateways, error) {
 	return g, nil
 }
 
+// StepsLeft are the steps with work from the run's position on that ask a model at an endpoint.
+func (r *Run) StepsLeft() []Step {
+	left := stepsLeft(r.Setup.Graph, r.State)
+	return slices.DeleteFunc(slices.Clone(r.Setup.Steps), func(st Step) bool { return st.Endpoint == "" || !left[st.Name] })
+}
+
+// BeforeSessions calls do before the first session that this ygg starts, while those beside it wait. Its error is every
+// session's, but for that of an interrupt.
+func (r *Run) BeforeSessions(ctx context.Context, do func() error) error {
+	b := &r.before
+	b.Lock()
+	defer b.Unlock()
+	if !b.done && ctx.Err() == nil {
+		err := do()
+		b.done, b.err = ctx.Err() == nil, err
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return b.err
+}
+
 // SayOnce shows line on the terminal, the first time that it is asked to.
 func (r *Run) SayOnce(line string) {
 	r.sayOnce.Do(func() { r.say(line) })
@@ -372,12 +396,29 @@ func (g *gateways) Begin(ctx context.Context, _, step string) (GatewaySession, e
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
-	spec, _ := adapters.All.Find(st.Choice.Agent) // a step with an endpoint has an agent that is known
-	try, err := g.at[st.Endpoint].Begin(ctx, spec.Program, names)
+	try, err := g.at[st.Endpoint].Begin(ctx, programOf(st), names)
 	if err != nil {
 		return nil, err
 	}
 	return pathed{try, g.setup.path(st)}, nil
+}
+
+func (g *gateways) Small(ctx context.Context, step string) (*gateway.Small, error) {
+	st, _ := g.setup.Step(step)
+	names, err := gatewayModels(st)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 { // an error of Odin's own
+		return nil, fmt.Errorf("the step %q asks no model at an endpoint", step)
+	}
+	return g.at[st.Endpoint].Small(ctx, programOf(st), names[0], st.Place.Effort)
+}
+
+// programOf is the program of the sessions of a step that has an endpoint, whose agent is known.
+func programOf(st Step) string {
+	spec, _ := adapters.All.Find(st.Choice.Agent)
+	return spec.Program
 }
 
 // close ends the gateways, and then the sockets that they used.

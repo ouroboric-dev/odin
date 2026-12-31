@@ -105,7 +105,7 @@ func rewrite(line []byte, want string) []byte {
 				refuse("no address to replace")
 			}
 			return []byte("{\"addresses\":[\"" + or("address", standIn) + "\"]}\n")
-		case "begin", "end", "beat":
+		case "begin", "end", "beat", "small":
 		default:
 			refuse("a line that it does not know")
 		}
