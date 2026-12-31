@@ -41,6 +41,7 @@ const (
 	// held is said of a session that stops or pauses the run; one that is tried again keeps nothing of its work.
 	held    = " Until the resume, the leaf holds the session's uncommitted work."
 	noSpend = " This is a fault of the factory, and no attempt was spent."
+	unspent = " No attempt was spent." // where the factory is not at fault
 	fault   = noSpend + held
 	// The end of the message for what this build will refuse again (R19).
 	notAgain = " This build will refuse it again. Do not resume with it: update ygg, or file the line above."

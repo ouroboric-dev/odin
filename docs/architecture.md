@@ -910,8 +910,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     costs that one line alone: the next resume says that `ygg` cannot tell, and makes another key. One that cannot be read,
     is not whole, is a link, belongs to another user or is open to others is not used and not replaced, and stops no run: a
     line names the file and what to do, and the run keeps the marks that it had.
-  - A process that waits gives an answer back to its sender when the address, the protocol or the credential's source of one of
-    the run's endpoints changed (`Holder.CanGive`): a credential is used only at the server that it was asked for.
+  - A process that waits gives an answer back to its sender when the address, the protocol or the credential's source of an
+    endpoint that a step with work left uses changed (`Holder.CanGive`): a credential is used only at the server that it was
+    asked for. One that only done steps use is not opened then (`Holder.AsMade`), and the run goes on.
   - Each step that goes on with another agent, model or place is said in a line, which the ledger keeps in the note of
     `config_changed`; the event stands there for `--serve` alone too. The lines come once: `run.json` then has the new ones.
   - A run of an older `ygg` recorded no places: it takes them from the config, says so and records them.
@@ -1693,9 +1694,9 @@ process comes to stay.
   terminal, so they start none. Once a process waits, it waits at each later stop, until its time, `ygg run stop` or an
   answer with `--no-wait`, also when that answer comes from a command with no terminal. A refused answer ends nothing. A
   command that takes the place of a waiting process leaves a new one, unless it has `--no-wait`.
-- **Which credentials it has.** Those of the places that the run recorded (`Setup.EndpointsWith`). It runs no command for an
-  answer. An answer whose config needs another credential, or leaves a step without its place, goes back to its sender,
-  which runs it or refuses it (`Holder.CanGive`).
+- **Which credentials it has.** Those of the places that the run recorded. It runs no command for an answer. An answer whose
+  config needs another credential for a step with work left (`Setup.EndpointsWith`), or leaves a step without its place, goes
+  back to its sender, which runs it or refuses it (`Holder.CanGive`). A credential that only done steps need sends none back.
 - **What shows it.** Once its wait began, and again at each new stop, the output says until when `ygg` waits and the command
   that ends the wait. `ygg view status` and the run page say so too. The run stays `stopped`.
 - **The decisions file** of `--decisions` is read once, by the command that was given it. The process that acts on the
@@ -1844,8 +1845,10 @@ sandbox opens no host of a provider.
   there for a rejection that sends the work back. When the choice of the run (`--serve`, a run file, `serve`) does not
   name it, it is not opened, and its credential is not asked for. Else it is opened as the others are. When its credential
   cannot be had, when its gateway does not start, or when the gateway is given up later, `ygg` says so once and the run
-  goes on. When work goes back to such a step while its endpoint is not open, the run stops before the session, with exit
-  code 1 and no attempt spent. The message names the step, the endpoint and the `ygg run resume` that opens it. The
+  goes on. It does not say so of an endpoint whose step has work again by then. A process that waits opens it only when the
+  config of the answer has it as it was, since the credential was asked for that server. When work goes back to such a step
+  while its endpoint is not open, the run stops before the session, with exit code 1 and no attempt spent. The message
+  names the step, the endpoint and the `ygg run resume` that opens it. The
   record keeps the place of a done step. A done step whose endpoint is no longer in the config is still refused.
 - **The addresses.** `ygg` looks up the name of the endpoint, `api.anthropic.com` for `claude`, on the host and takes the IPv4 addresses alone, and again every
   five minutes. A first look-up that gives none stops the run. A later one keeps those of before.

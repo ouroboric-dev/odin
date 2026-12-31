@@ -148,6 +148,8 @@ func atGateway(ctx context.Context, err error) error {
 	if errors.Is(err, gateway.ErrGivenUp) {
 		return &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{err.Error(), true}}
 	}
-	var closed *run.NotOpenError // which says itself what to do
-	return &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{err.Error() + "." + noSpend, errors.As(err, &closed)}}
+	if closed := (*run.NotOpenError)(nil); errors.As(err, &closed) { // which says itself what to do
+		return &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{err.Error() + "." + unspent, true}}
+	}
+	return &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{Msg: err.Error() + "." + noSpend}}
 }

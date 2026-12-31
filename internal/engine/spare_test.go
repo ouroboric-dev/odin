@@ -27,7 +27,7 @@ func TestAStepWhoseEndpointIsNotOpen(t *testing.T) {
 		if err != nil || out.Status != run.StatusFailed || out.Err == nil {
 			t.Fatalf("%s: Advance() = %+v, %v", name, out, err)
 		}
-		if msg := out.Err.Error(); !strings.Contains(msg, "made up: not open. This is a fault of the factory, and no attempt was spent.") || !NoResumeHint(out.Err) {
+		if msg := out.Err.Error(); !strings.Contains(msg, "made up: not open. No attempt was spent.") || strings.Contains(msg, "fault of the factory") || !NoResumeHint(out.Err) {
 			t.Errorf("%s: %s", name, msg)
 		}
 		if b, err := os.ReadFile(r.Dir + "/ledger.jsonl"); err == nil && strings.Contains(string(b), `"attempt":2`) {

@@ -253,6 +253,9 @@ func Open(ctx context.Context, o Options, at ...Endpoint) ([]*Gateway, error) {
 		if all[i].at.Without == nil || ctx.Err() != nil {
 			return false
 		}
+		if lost := (*givenUpError)(nil); errors.As(why, &lost) { // what to do is for a run that stops
+			why = errors.New(lost.what)
+		}
 		all[i].at.Without(why)
 		all[i] = nil
 		return true

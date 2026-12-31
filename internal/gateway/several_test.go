@@ -233,7 +233,7 @@ func TestTheOthersDoWithoutOne(t *testing.T) {
 		if err != nil || len(all) != 3 || all[0] == nil || all[1] != nil || all[2] == nil {
 			t.Fatalf("%s: Open() = %v, %v", what, all, err)
 		}
-		if !strings.Contains(why, c.says) || (len(w.starts) > 2) != c.asked {
+		if !strings.Contains(why, c.says) || strings.Contains(why, "ygg ") || strings.Contains(why, "fault") || (len(w.starts) > 2) != c.asked {
 			t.Errorf("%s: it is left out for %q, after %d starts", what, why, len(w.starts))
 		}
 		if len(w.running) != 2 || w.count("network rm") != 0 {
