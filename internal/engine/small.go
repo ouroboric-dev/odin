@@ -67,6 +67,9 @@ func smallRequest(ctx context.Context, r *run.Run, steps []run.Step) error {
 	if err != nil {
 		return atGateway(ctx, err)
 	}
+	if a.Signed {
+		return &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{signedMessage(r, "", steps...), true}}
+	}
 	if a.Passed {
 		return nil
 	}

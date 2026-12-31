@@ -539,7 +539,11 @@ type Session struct {
 	ended              chan *Ended
 	unauthorized, over atomic.Bool
 	seen               Report // what the lines said of it, under g.mu
+	signed             chan struct{}
 }
+
+// Signed is closed when an answer to the session held signed reasoning that its program would not send back (R19).
+func (s *Session) Signed() <-chan struct{} { return s.signed }
 
 // Begin gives a session a name and a placeholder of its own, tells the gateway, and returns once the gateway accepts
 // the placeholder. The session starts after that, and End follows it whatever way it ends. With Sessions of them live it
@@ -564,7 +568,7 @@ func (g *Gateway) Begin(ctx context.Context, program string, models []string) (*
 		return nil, fmt.Errorf("the gateway did not begin the session: %w", ctx.Err())
 	}
 	s := &Session{g: g, placeholder: base64.RawURLEncoding.EncodeToString(random[:]), program: program,
-		models: slices.Clone(models), begun: make(chan struct{}), ended: make(chan *Ended, 1)}
+		models: slices.Clone(models), begun: make(chan struct{}), ended: make(chan *Ended, 1), signed: make(chan struct{})}
 	g.log.secret(s.placeholder)
 	if err := g.add(s); err != nil {
 		<-g.slots
@@ -909,7 +913,12 @@ func (g *Gateway) keep(l Line) {
 		return
 	}
 	if l.Signed != nil {
-		g.of(l.Signed.Name, func(s *Session) { s.seen.Signed = true })
+		g.of(l.Signed.Name, func(s *Session) {
+			if !s.seen.Signed { // a gateway that was started again can say it once more
+				close(s.signed)
+			}
+			s.seen.Signed = true
+		})
 		return
 	}
 	g.log.line(l)

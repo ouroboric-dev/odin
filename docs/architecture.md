@@ -1878,7 +1878,8 @@ sandbox opens no host of a provider.
   report of the gateway came. Past 200 they are added up, by their status and by what is known of them, so none is lost.
   `Report.Confirms` has the gateway's own requests after a 401. Their line names no session, so the first session that
   finishes at that gateway after one has it, and no other. A cut that was sent is a last answer too. A line
-  `signed-reasoning` says that an answer held reasoning which the program would not send back (`Report.Signed`). Nothing judges a session by these yet.
+  `signed-reasoning` says that an answer held reasoning which the program would not send back (`Report.Signed`), and
+  that session ends at once (`Session.Signed`).
 - **The small request** (`Gateway.Small`; change model-endpoints, R20) is one of the gateway's own, for a program, a model and
   an effort; `off` goes as `none`. `ygg` asks a gateway for one at a time and waits six minutes, since the gateway gives it
   five. A small request that the gateway sent by itself after a 401 is not the answer to it. A gateway that ends meanwhile
@@ -1983,6 +1984,7 @@ interrupted. A session without a gateway is judged by its adapter alone. The fir
 | What happened | Kind | The run |
 | --- | --- | --- |
 | a gateway reported `rejected`, for any session; the message names the endpoint and where its credential comes from | fault of the factory | stops at once with every live session, also one of a role that needs no gateway, exit code 1 |
+| an answer to it held signed reasoning that its program would not send back, as OpenCode at an own endpoint (change model-endpoints, R19) | fault of the factory | this session ends at once; those beside it go on to their end; then the run stops, exit code 1 |
 | the session reached its cap on turns, tokens or time, or its silence limit | as the adapter says | as without a gateway |
 | its last answer was the provider's 403, or a 401 that nothing confirmed | fault of the factory | the sessions beside it go on to their end; then the run stops, exit code 1 |
 | its last answer was the provider's 429, and `anthropic-ratelimit-unified-status` does not begin with `allowed` | quota | pauses at once, exit code 4 |
@@ -2008,6 +2010,10 @@ The rows for the provider's 401, 403 and 429 are those of `claude`. At any other
   when it gave none. An answer that was cut is judged by its code too, and without one by its error status. Only a cut
   with neither, or with a status of success, is a connection that broke. None of these spends a loop attempt, and the
   message names the endpoint as the config does.
+- **Signed reasoning.** A session that succeeded before it was ended is kept, since nothing had to be sent back after its
+  last answer. The message names the step, the model and the endpoint, and the ways on: pi as the agent, or another model,
+  where the config or the graph chose it, and then `ygg run resume`, which reads the choices again. A small request whose
+  answer holds such reasoning stops the run with the same message, before the first session. A few tokens may show none.
 - **The last answer** is the last one to a request other than `HEAD /api/hello` and `count_tokens`. At `claude` a cut
   connection is no answer. When the gateway's report did not come, the lines that it wrote before stand for it.
 - **A fault of the factory** and a 429 spend no loop attempt. The message names what was refused, or the provider's

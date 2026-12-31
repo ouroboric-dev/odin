@@ -366,7 +366,17 @@ func TestTheLinesAtAnEndpointOfOnesOwn(t *testing.T) {
 	ask(401, `{"error":{"message":"made up"}}`)
 	confirmed := func(l Line) bool { return l.Small != nil && l.Small.Confirms && l.Small.Status == 401 }
 	waitFor(t, "the small request that follows a 401", real.seen(confirmed))
+	select {
+	case <-s.Signed():
+		t.Error("a session with no signed answer is said to have one")
+	default:
+	}
 	ask(200, signed)
+	select {
+	case <-s.Signed(): // while it is live
+	case <-time.After(10 * time.Second):
+		t.Error("the signed answer of a live session is not said")
+	}
 	r := s.Finish(t.Context())
 	if !r.Signed || !r.Rejected || !r.Asked || r.Ended == nil || r.Ended.Spent == nil {
 		t.Errorf("the report: %+v", r)

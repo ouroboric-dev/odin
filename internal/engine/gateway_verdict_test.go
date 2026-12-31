@@ -25,6 +25,7 @@ type fakeGateway struct {
 	reports  map[string][]gateway.Report
 	beginErr map[string][]error
 	begun    map[string]int
+	signed   map[string]chan struct{}
 	rejected chan struct{}
 	once     sync.Once
 	finished []error // the error of the context of each Finish
@@ -33,7 +34,7 @@ type fakeGateway struct {
 }
 
 func newFake() *fakeGateway {
-	return &fakeGateway{reports: map[string][]gateway.Report{}, beginErr: map[string][]error{}, begun: map[string]int{},
+	return &fakeGateway{reports: map[string][]gateway.Report{}, beginErr: map[string][]error{}, begun: map[string]int{}, signed: map[string]chan struct{}{},
 		rejected: make(chan struct{}), givenUp: make(chan struct{})}
 }
 
@@ -60,12 +61,29 @@ func (f *fakeGateway) Begin(_ context.Context, key, _ string) (run.GatewaySessio
 			return nil, errs[0]
 		}
 	}
-	return &fakeSession{f, key}, nil
+	if f.signed[key] == nil {
+		f.signed[key] = make(chan struct{})
+	}
+	return &fakeSession{f, key, f.signed[key]}, nil
 }
 
 type fakeSession struct {
 	f   *fakeGateway
 	key string
+
+	signed chan struct{}
+}
+
+func (s *fakeSession) Signed() <-chan struct{} { return s.signed }
+
+// sign has the gateway say that the session key had signed reasoning, now and in its report.
+func (f *fakeGateway) sign(key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rep := asked(gateway.Answer{Path: "/v1/chat/completions", Status: 403, Kind: "a request after signed reasoning, which its program would not send back"})
+	rep.Signed = true
+	f.reports[key] = []gateway.Report{rep}
+	close(f.signed[key])
 }
 
 func (s *fakeSession) Gateway() *gungnir.SessionGateway {

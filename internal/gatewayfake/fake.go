@@ -181,6 +181,8 @@ func (t *try) Gateway() *gungnir.SessionGateway {
 	return &gungnir.SessionGateway{URL: "http://" + gateway.Host(t.r.name) + ":8443", Placeholder: t.placeholder}
 }
 
+func (t *try) Signed() <-chan struct{} { return nil }
+
 func (t *try) Finish(context.Context) gateway.Report {
 	status := t.r.e.Status
 	if status == 0 {
