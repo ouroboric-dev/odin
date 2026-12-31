@@ -256,3 +256,24 @@ func TestACloneWhoseTreeCannotBeRead(t *testing.T) {
 		})
 	}
 }
+
+// A run from before endpoints is cleaned with the config that it recorded: nothing starts from it, so its credentials'
+// commands do not count, inside a repository either.
+func TestAnOldConfigIsReadToClean(t *testing.T) {
+	t.Parallel()
+	dir := run.Dir(filepath.Join(t.TempDir(), "p"), idA)
+	repo := t.TempDir()
+	config := filepath.Join(repo, "factory.yaml")
+	write(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+idA+`","status":"done","config_path":"`+config+`"}`)
+	write(t, config, "credentials:\n  claude: { command: [op] }\nmodels:\n  file: /srv/models.yaml\n"+
+		"roles:\n  planner: { agent: opencode, model: openrouter/made-up/model, images: true, price: { input: 1, output: 2 } }\n"+
+		"  builder: { agent: pi, model: local/made-up }\n"+
+		"budget:\n  per_run: { tokens: 100000, turns: 100, usd: 5 }\n  per_day: { tokens: 200000, turns: 200, usd: 10 }\n"+
+		"sandbox:\n  engine: unix:///run/es.sock\n")
+	for _, where := range []string{"outside every repository", "inside one"} {
+		if c, e, err := NewProbe().Engine(dir, ""); c != config || e != "unix:///run/es.sock" || err != nil {
+			t.Errorf("%s: Engine = %q, %q, %v; want %s on unix:///run/es.sock", where, c, e, err, config)
+		}
+		write(t, filepath.Join(repo, ".git"), "gitdir: elsewhere\n")
+	}
+}

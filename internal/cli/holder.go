@@ -53,6 +53,14 @@ func (c *command) holderFor(path string) (*credentials.Holder, error) {
 	return c.holder, nil
 }
 
+// load is loadFactory, or loadOldFactory for a command that starts nothing.
+func (c *command) load(path string) (*schema.Factory, error) {
+	if c.old {
+		return loadOldFactory(path)
+	}
+	return loadFactory(path)
+}
+
 // learn loads the config at path, once for each process, and has the holder take it. A command of several configs
 // learns them all before it asks for a credential of any, so that no credential's command is handed a variable that
 // another of them names for a token.
@@ -60,7 +68,7 @@ func (c *command) learn(path string) error {
 	if c.learnt[path] != nil {
 		return nil
 	}
-	f, err := loadFactory(path)
+	f, err := c.load(path)
 	if err != nil {
 		return err
 	}
@@ -171,6 +179,9 @@ func (c *command) hiddenValues(project, id, config string, learnt func()) ([]str
 	}
 	for _, path := range must {
 		if err := c.learn(path); err != nil {
+			if _, oldErr := loadOldFactory(path); oldErr == nil {
+				return nil, fmt.Errorf(not+"%s is from before endpoints, and this ygg cannot ask for the credentials that it names", path)
+			}
 			return nil, fmt.Errorf(not+"%w", err)
 		}
 	}

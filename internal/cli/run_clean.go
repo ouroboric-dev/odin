@@ -291,7 +291,7 @@ func (p *cleanProject) named() string {
 
 // load reads the config of the project.
 func (p *cleanProject) load() error {
-	f, err := loadFactory(p.config)
+	f, err := loadOldFactory(p.config)
 	if err != nil {
 		return fmt.Errorf("--config %s: %w", shown(p.config), err)
 	}

@@ -172,6 +172,7 @@ type command struct {
 	unset          func(string) error         // takes a variable out of the process's environment; nil leaves it
 	holder         *credentials.Holder        // the credentials of this process, made at their first use
 	learnt         map[string]*schema.Factory // the configs the holder has taken, by path
+	old            bool                       // the command starts nothing from a config, so one from before endpoints loads too
 
 	warned    map[string]bool // the warnings of projectRuns that were printed: one that every project shares is printed once
 	noFolders bool            // ygg view status leaves the project and the folder out: a person pastes the text
@@ -1294,7 +1295,7 @@ func blockedTasks(s *run.State) []string {
 // capsLine says how much of the caps the run and the day have used, from the run's config as it is now.
 // It is empty when the config can't be read: status then says nothing about caps, rather than guess.
 func capsLine(s *run.State) string {
-	cfg, err := loadFactory(s.ConfigPath)
+	cfg, err := loadOldFactory(s.ConfigPath)
 	if err != nil {
 		return ""
 	}
@@ -1314,7 +1315,8 @@ func capsLine(s *run.State) string {
 func describeCaps(cfg *schema.Factory, runUse, dayUse gungnir.Usage) string {
 	one := func(c schema.Cap, u gungnir.Usage) string {
 		out := fmt.Sprintf("%d of %d tokens, %d of %d turns", u.CapTokens(), c.Tokens, u.Turns, c.Turns)
-		if cfg.PaysPerToken() {
+		// A config from before endpoints does not say here who was paid, but its dollar cap does.
+		if cfg.PaysPerToken() || len(cfg.Endpoints) == 0 && c.USD > 0 {
 			out += fmt.Sprintf(", $%.4f billed of $%.4f", u.BilledUSD, c.USD)
 		}
 		return out
@@ -1331,7 +1333,7 @@ func (c *command) bumpLines(project, configPath string) {
 	if err != nil {
 		shell.Tell(c.out, "bump:     %s\n", shown(err.Error()))
 	}
-	cfg, _ := loadFactory(configPath)
+	cfg, _ := loadOldFactory(configPath)
 	for _, l := range c.bumpContainers(project, cfg) {
 		shell.Tell(c.out, "bump:     %s: a container of the sandbox of %s is left (%s). Run: %s\n", shown(l.Run), shown(l.Leaf), shown(l.State), shell.Line("ygg", "doctor", "--project", project))
 	}

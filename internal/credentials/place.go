@@ -35,6 +35,16 @@ const maxLinks = 40
 // from a config it refuses too. Errors name the path as given. The bytes are returned whenever they were read, with a
 // refusal too; the config only without one.
 func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error) {
+	return load(configPath, ad, schema.ParseFactory)
+}
+
+// LoadOld is Load for a command that only reads or cleans a run. It takes a config from before endpoints too, less what
+// is gone from it: the commands of its credentials, which nothing asks for, and its list of models.
+func LoadOld(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error) {
+	return load(configPath, ad, schema.ParseFactoryOfOldRun)
+}
+
+func load(configPath string, ad schema.Adapters, parse func(string, []byte, schema.Adapters) (*schema.Factory, error)) (*schema.Factory, []byte, error) {
 	file, place, unresolved := resolve(configPath)
 	if unresolved != nil {
 		file, place = configPath, fmt.Errorf("%s: %w", configPath, ErrPlaceUnknown)
@@ -50,7 +60,7 @@ func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error
 	if err := UnsetTokenEnvs(data); err != nil {
 		return nil, data, fmt.Errorf("%s: %w", configPath, err)
 	}
-	f, err := schema.ParseFactory(configPath, data, ad)
+	f, err := parse(configPath, data, ad)
 	if err != nil {
 		return nil, data, err
 	}

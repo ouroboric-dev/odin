@@ -117,7 +117,7 @@ func (c *command) trackerConfig(project, folder, path string) (*backlog.Config, 
 		if f := c.settled[path]; f != nil {
 			return f, nil // the one that the answer was asked about: the file may be edited while the run works
 		}
-		return loadFactory(path)
+		return c.load(path)
 	}
 	return backlog.Resolve(c.ctx, project, path, c.env(), load, c.trackerToken(path), c.trackerEnvValues(path))
 }

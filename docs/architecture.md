@@ -1556,6 +1556,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   read, such as a pipe, is taken only when it names no command. The message:
   `<file>: a credential's command may only be named in a config file whose place can be checked`.
 - Both refusals come when the config is loaded, before any command or session runs.
+- A config from before endpoints, with `credentials`, `models` or a role's `price` or `images`, starts nothing: it is refused
+  with the lines that take their place. What only reads or cleans a run still takes it (`credentials.LoadOld`), less those keys:
+  `ygg view status`, `ygg run rm`, `ygg run clean`, the dashboard's clean-up and the metrics. A tracker's token is asked for
+  as ever, so `ygg run rm` tells the tracker of such a run too, and a `token.command` keeps the rule above. `ygg run report --redact`
+  refuses a run whose current config is such a one, since it cannot ask for the credentials that the report must hide.
 - `ygg doctor` names the source of the credential of each endpoint that serves a role, and of each tracker entry,
   and runs no credential's command: `endpoints.claude.credential: from the command op` or `endpoints.claude.credential: from the
   environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source`, with a warning when that variable is not set. A tracker's

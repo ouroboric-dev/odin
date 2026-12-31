@@ -83,7 +83,7 @@ func (r *Run) reasoning(state *record) map[string]string {
 	if state.ConfigPath == "" {
 		return out
 	}
-	f, data, err := credentials.Load(state.ConfigPath, adapters.All)
+	f, data, err := credentials.LoadOld(state.ConfigPath, adapters.All)
 	if data == nil {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("the roles' reasoning is left out: %v", err))
 		return out

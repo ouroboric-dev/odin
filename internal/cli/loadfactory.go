@@ -12,3 +12,9 @@ func loadFactory(path string) (*schema.Factory, error) {
 	f, _, err := credentials.Load(path, adapters.All)
 	return f, err
 }
+
+// loadOldFactory is loadFactory for what only reads or cleans a run: a config from before endpoints loads too.
+func loadOldFactory(path string) (*schema.Factory, error) {
+	f, _, err := credentials.LoadOld(path, adapters.All)
+	return f, err
+}

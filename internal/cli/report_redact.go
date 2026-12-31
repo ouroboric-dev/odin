@@ -223,7 +223,7 @@ func (c *command) foldersOf(dir string) []string {
 	for _, r := range s.Realms {
 		named = append(named, r.Dir)
 	}
-	if cfg, err := loadFactory(s.ConfigPath); err == nil {
+	if cfg, err := loadOldFactory(s.ConfigPath); err == nil {
 		for _, l := range cfg.Libraries {
 			named = append(named, l.Dir)
 		}
