@@ -136,7 +136,7 @@ func Fanout(t testing.TB) Fixture {
 		write(t, filepath.Join(pack, filepath.FromSlash(f)), string(b))
 	}
 	r := start(t, run.Options{Project: treetest.Project(t), Config: cfg, Graph: pack, Design: odinTestdata("design-input")})
-	r.Setup.Agents["planner"] = &together{Agent: r.Setup.Agents["planner"], want: 2, all: make(chan struct{})}
+	setAgent(r, "planner", &together{Agent: agentOf(r, "planner"), want: 2, all: make(chan struct{})})
 	out := advance(t, r)
 	wantStop(t, r, out, "ui-gate")
 	return closed(t, r)
@@ -498,6 +498,24 @@ func init() {
 	}
 }
 
+// agentOf is the adapter of the first step of role, and setAgent gives every step of role the adapter a.
+func agentOf(r *run.Run, role string) gungnir.Agent {
+	for _, st := range r.Setup.Steps {
+		if st.Role == role {
+			return r.Setup.Agents[st.Name]
+		}
+	}
+	return nil
+}
+
+func setAgent(r *run.Run, role string, a gungnir.Agent) {
+	for _, st := range r.Setup.Steps {
+		if st.Role == role {
+			r.Setup.Agents[st.Name] = a
+		}
+	}
+}
+
 // killedRun starts the run of spec and advances it, with build's implementer replaced by one that kills this process
 // when build's first session starts: the run's lines end at that session's node_started, as a process killed there
 // leaves them. It returns only when the run was not killed.
@@ -512,7 +530,7 @@ func killedRun(spec string) int {
 		fmt.Fprintf(os.Stderr, "runviewtest: %v\n", err)
 		return 2
 	}
-	r.Setup.Agents["implementer"] = killer{r.Setup.Agents["implementer"]}
+	setAgent(r, "implementer", killer{agentOf(r, "implementer")})
 	out, err := engine.Advance(ctx, r)
 	fmt.Fprintf(os.Stderr, "runviewtest: the run was not killed in build's first session: %+v, %v\n", out, err)
 	return 2

@@ -188,7 +188,7 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 		return r.Log(gungnir.Event{Name: gungnir.EventLoopAttempt, Node: n.ID, Attempt: attempt,
 			Result: fmt.Sprintf("attempt %d of %d starts with %d finding(s) open", attempt, l.rec.State.Limit, len(in.Open)) + extraNote(l.rec.State, attempt)})
 	}
-	ans, res, ev, err := sessionWithOutput[schema.Implement](ctx, r, sessionSpec{key: n.ID, role: n.Role, repo: n.Repo, text: text,
+	ans, res, ev, err := sessionWithOutput[schema.Implement](ctx, r, sessionSpec{key: n.ID, step: stepOf(n, nil, nil), role: n.Role, repo: n.Repo, text: text,
 		output: schema.ContractImplement, maxTurns: n.MaxTurns, maxTokens: n.MaxTokens, timeout: time.Duration(n.Timeout), started: started})
 	if derr := dropInputs(r, n); derr != nil && err == nil {
 		err = derr
@@ -581,7 +581,7 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 	var images []string
 	if slices.Contains(sessionInputs(n, &rv), schema.SourceScreens) {
 		// The pictures of this attempt's commit, whole, or no review: the section writes them and the session attaches them.
-		if extra[schema.SourceScreens], images, err = screensFor(ctx, r, n, rv.Role, path.Join(repoInputs, rv.ID), attempt); err != nil {
+		if extra[schema.SourceScreens], images, err = screensFor(ctx, r, n, &rv, path.Join(repoInputs, rv.ID), attempt); err != nil {
 			return schema.Review{}, err
 		}
 	}
@@ -605,7 +605,7 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 		return schema.Review{}, err
 	}
 	others := func(file string) bool { who, ok := p.inputs[file]; return ok && who != rv.ID }
-	sp := sessionSpec{key: n.SessionKey(rv), role: rv.Role, repo: n.Repo, reviewer: rv.ID, others: others, text: text, output: schema.ContractReview,
+	sp := sessionSpec{key: n.SessionKey(rv), step: stepOf(n, &rv, nil), role: rv.Role, repo: n.Repo, reviewer: rv.ID, others: others, text: text, output: schema.ContractReview,
 		readOnly: true, before: before, maxTurns: rv.MaxTurns, maxTokens: rv.MaxTokens, timeout: time.Duration(rv.Timeout), images: images}
 	report, res, ev, err := sessionWithOutput[schema.Review](ctx, r, sp)
 	err = checkReadOnly(ctx, r, sp, ev, err)

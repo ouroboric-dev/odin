@@ -226,13 +226,13 @@ func TestANodeReadsItsPromptAndRunsItsChecksFromItsOwnRealm(t *testing.T) {
 	t.Parallel()
 	r := startRealms(t, realmsSetup{realms: twoRealms(), leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"},
 		nodes:  "  - { id: web-build, kind: agent, role: implementer, prompt: p.md, repo: repos/web, input: [rejection], output: ygg.implement/v1 }\n  - { id: api-touch, kind: exec, run: [echo, api], repo: repos/api }\n",
-		script: "steps:\n  api-build:\n    - result: { status: ok, summary: built, output: '{\"summary\": \"done\"}' }\n  web-build:\n    - result: { status: ok, summary: built, output: '{\"summary\": \"done\"}' }\n"})
+		script: "steps:\n  api-web-build:\n    - result: { status: ok, summary: built, output: '{\"summary\": \"done\"}' }\n  web-build:\n    - result: { status: ok, summary: built, output: '{\"summary\": \"done\"}' }\n"})
 	ctx := context.Background()
-	api := schema.Node{ID: "api-build", Kind: schema.KindAgent, Role: "implementer", Prompt: "prompts/implementer.md", Repo: "repos/api", Realm: "helheim-go", Checks: []string{"unit"}, Output: string(schema.ContractImplement)}
+	api := schema.Node{ID: "api-web-build", Task: "api", Kind: schema.KindAgent, Role: "implementer", Prompt: "prompts/implementer.md", Repo: "repos/api", Realm: "helheim-go", Checks: []string{"unit"}, Output: string(schema.ContractImplement)}
 	if err := runAgent(ctx, r, api); err != nil {
 		t.Fatalf("runAgent() = %v", err)
 	}
-	if got := transcriptPrompt(t, r, "api-build"); !strings.Contains(got, "Other realm's implementer prompt.") {
+	if got := transcriptPrompt(t, r, "api-web-build"); !strings.Contains(got, "Other realm's implementer prompt.") {
 		t.Errorf("the api's implementer got %q; its prompt is in the realm of its leaf", got)
 	}
 	web := schema.Node{ID: "web-build", Kind: schema.KindAgent, Role: "implementer", Prompt: "p.md", Repo: "repos/web", Output: string(schema.ContractImplement)}

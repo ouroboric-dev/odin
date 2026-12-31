@@ -51,6 +51,9 @@ func (st Step) text() string {
 	return choiceText(st.Choice) + " at " + st.Endpoint
 }
 
+// SentModel is the name by which the step's endpoint knows its model.
+func (st Step) SentModel() string { return cmp.Or(st.Place.Model, st.Choice.Model) }
+
 // change says what to change for another key of the step's choice, such as model: where what chose it stands.
 func (st Step) change(key, cfgPath, graph string) string {
 	switch {

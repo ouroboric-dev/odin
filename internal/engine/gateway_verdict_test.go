@@ -406,8 +406,8 @@ func TestARejectedTokenEndsEverySession(t *testing.T) {
 		f := newFake()
 		r := parallelRun(t, 2, "")
 		r.Gateway = f
-		both := newTogether(r.Setup.Agents["planner"], 2)
-		r.Setup.Agents["planner"] = wrapped{both, func(ctx context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
+		both := newTogether(agentOf(r, "planner"), 2)
+		setAgent(r, "planner", wrapped{both, func(ctx context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
 			if !strings.HasPrefix(task.Node, "ui-screen-") {
 				return a.Run(ctx, task)
 			}
@@ -418,7 +418,7 @@ func TestARejectedTokenEndsEverySession(t *testing.T) {
 				f.reject()
 			}
 			return untilEnded(t, ctx)
-		}}
+		}})
 		out, err := Advance(context.Background(), r)
 		if err != nil {
 			t.Fatal(err)
@@ -461,13 +461,13 @@ func TestA403LetsTheOthersFinish(t *testing.T) {
 		f.reports["ui-screen-home"] = []gateway.Report{forbidden}
 		r := parallelRun(t, 2, "")
 		r.Gateway = f
-		r.Setup.Agents["planner"] = wrapped{newTogether(r.Setup.Agents["planner"], 2), func(ctx context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
+		setAgent(r, "planner", wrapped{newTogether(agentOf(r, "planner"), 2), func(ctx context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
 			res, err := a.Run(ctx, task)
 			if task.Node == "ui-screen-home" {
 				return gungnir.Result{}, errors.New(words)
 			}
 			return res, err
-		}}
+		}})
 		out, err := Advance(context.Background(), r)
 		if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "403") {
 			t.Fatalf("Advance() = %+v, %v; want the run stopped for the 403", out, err)

@@ -94,6 +94,10 @@ func takenBy(t *testing.T, r *run.Run) map[string]string {
 		}
 	}
 	files("project", r.Project)
+	if _, ok := r.Setup.Step("build"); !ok { // the test's own session, which the graph lacks
+		r.Setup.Steps = append(r.Setup.Steps, run.Step{Name: "build", Role: "planner"})
+		r.Setup.Agents["build"] = agentOf(r, "planner")
+	}
 	for i, leaf := range []string{"repos/api", "repos/web"} {
 		rl, err := r.Setup.RealmOf(leaf)
 		if err != nil {

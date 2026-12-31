@@ -77,8 +77,8 @@ func screensRun(t *testing.T, review string) (*captureRun, *pictureAgent, []byte
 	}
 	agent := &pictureAgent{reads: true}
 	c := newCaptureRunOf(t, screensNodes, review, func(r *run.Run) {
-		agent.Agent = r.Setup.Agents["reviewer"]
-		r.Setup.Agents["reviewer"] = agent
+		agent.Agent = agentOf(r, "reviewer")
+		setAgent(r, "reviewer", agent)
 	}, fixture, "", "")
 	if out, err := c.steps.Check(context.Background(), 1, "screens"); err != nil || !out.Passed {
 		t.Fatalf("Check(screens) = %+v, %v\n%s", out, err, ledgerText(t, c.r))
@@ -256,7 +256,7 @@ func TestAReviewerWithoutImagesRefusesAUIRun(t *testing.T) {
 				leaves: map[string]string{"repos/web": "midgard-react", "repos/api": "helheim-go"},
 				script: "steps:\n" + step("spec", uiSpec(t)) + step("ui-design", scriptOutput(t, schema.ContractUI, stateUI()))})
 			if tc.reads != nil {
-				r.Setup.Agents["reviewer"] = &pictureAgent{Agent: r.Setup.Agents["reviewer"], reads: *tc.reads}
+				setAgent(r, "reviewer", &pictureAgent{Agent: agentOf(r, "reviewer"), reads: *tc.reads})
 			}
 			out, err := Advance(context.Background(), r)
 			if err != nil {
@@ -373,7 +373,7 @@ func TestARoleInAForeachBodyWithoutImagesRefusesAUIRun(t *testing.T) {
 				leaves: map[string]string{"repos/web": "midgard-react", "repos/api": "helheim-go"},
 				script: "steps:\n" + step("spec", uiSpec(t)) + step("ui-design", scriptOutput(t, schema.ContractUI, stateUI()))})
 			if tc.reads != "" {
-				r.Setup.Agents[tc.reads] = &pictureAgent{Agent: r.Setup.Agents[tc.reads], reads: true}
+				setAgent(r, tc.reads, &pictureAgent{Agent: agentOf(r, tc.reads), reads: true})
 			}
 			out, err := Advance(context.Background(), r)
 			if err != nil {
@@ -385,7 +385,7 @@ func TestARoleInAForeachBodyWithoutImagesRefusesAUIRun(t *testing.T) {
 				}
 				return
 			}
-			want := "the role " + tc.refused + " (model none) declares the input screens, and its adapter scripted reads no images"
+			want := "(role " + tc.refused + ", model none) declares the input screens, and its adapter scripted reads no images"
 			if out.Status != run.StatusFailed || out.Err == nil || !strings.Contains(out.Err.Error(), want) {
 				t.Errorf("Advance() = %+v, want a run refused with %q", out, want)
 			}

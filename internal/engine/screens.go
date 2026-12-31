@@ -28,10 +28,10 @@ type screensRequest struct {
 	Commit  string `json:"commit"`
 }
 
-// readsImages says whether the adapter of role reads images, as the adapter itself says for its place. An
+// readsImages says whether the adapter of step reads images, as the adapter itself says for its place. An
 // adapter that says nothing reads none.
-func readsImages(r *run.Run, role string) bool {
-	a, ok := r.Setup.Agents[role].(gungnir.ImageReader)
+func readsImages(r *run.Run, step string) bool {
+	a, ok := r.Setup.Agents[step].(gungnir.ImageReader)
 	return ok && a.ReadsImages()
 }
 
@@ -54,18 +54,16 @@ func ScreenRoles(g *schema.Graph) []string {
 	return roles
 }
 
-// checkScreenReaders refuses a run in which a role that declares screens has an adapter that reads no images. It runs
+// checkScreenReaders refuses a run in which a step that declares screens has an adapter that reads no images. It runs
 // before the UI design, so a run that could not show its pictures to a reviewer does not spend a session on the design.
 func checkScreenReaders(r *run.Run) error {
-	g := &schema.Graph{Nodes: r.Nodes()}
-	for _, role := range ScreenRoles(g) {
-		agent, ok := r.Setup.Agents[role]
-		if !ok || readsImages(r, role) {
+	for _, st := range r.Setup.Steps {
+		if !st.Screens || readsImages(r, st.Name) {
 			continue
 		}
-		return fmt.Errorf("the role %s (model %s) declares the input screens, and its adapter %s reads no images: "+
+		return fmt.Errorf("the step %s (role %s, model %s) declares the input screens, and its adapter %s reads no images: "+
 			"give it a model that reads images there (its entry at the endpoint says so with images: true), or this run can't show its screens to a reviewer",
-			role, r.Setup.Choice(role).Model, agent.Name())
+			st.Name, st.Role, st.Choice.Model, st.Choice.Agent)
 	}
 	return nil
 }
@@ -75,13 +73,13 @@ func checkScreenReaders(r *run.Run) error {
 // none to give: its request is empty. A session whose adapter reads no images does not start, and neither does one
 // with a picture missing or changed. folder is the session's input folder, where promptFor writes them: a reviewer's own
 // (reviewerInputs).
-func screensFor(ctx context.Context, r *run.Run, n schema.Node, role, folder string, attempt int) (request string, images []string, err error) {
+func screensFor(ctx context.Context, r *run.Run, n schema.Node, rv *schema.Reviewer, folder string, attempt int) (request string, images []string, err error) {
 	plan, err := planCapture(r, n)
 	if plan == nil || err != nil {
 		return "", nil, err
 	}
-	if !readsImages(r, role) {
-		return "", nil, &nodeFailure{fmt.Errorf("the role %s (model %s) is given the screens of %s, and its adapter reads no images", role, r.Setup.Choice(role).Model, n.ID)}
+	if step := stepOf(n, rv, nil); !readsImages(r, step) {
+		return "", nil, &nodeFailure{fmt.Errorf("the step %s is given the screens of %s, and its adapter reads no images", step, n.ID)}
 	}
 	commit, err := leafHead(ctx, r, n.Repo)
 	if err != nil {

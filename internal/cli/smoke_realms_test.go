@@ -116,8 +116,10 @@ func TestTheSmokeRealmsPrepareWithTheRealAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Agents["planner"].Name() != "claude-code" || s.Agents["implementer"].Name() != "claude-code" {
-		t.Errorf("agents %v", s.Agents)
+	for _, st := range s.Steps {
+		if s.Agents[st.Name].Name() != "claude-code" {
+			t.Errorf("the step %s has the adapter %s", st.Name, s.Agents[st.Name].Name())
+		}
 	}
 	if got := strings.Join(s.Realms.Names(), ","); got != "smoke-lead" {
 		t.Errorf("realms = %s; smoke-api joins when init creates its leaf", got)

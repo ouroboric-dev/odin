@@ -873,8 +873,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   what it was, and which words of an entry in `roles` and which entries of `replace` it does not use. A refusal names what
   chose the value: `replace`, the graph or `roles`. Only the graph of a process pack is read with a
   choice at a step (`schema.ParseRunGraph`, `graphmap.Parse`); in a pack that a person writes, it stands under `roles`.
-  The sessions still find their adapter by the role, so a role whose steps have two models or two
-  endpoints is refused.
+- Starts every session with the adapter of its step (`Setup.Agents`, by the step's name), so two steps with one role run
+  with two models, at two places. The engine finds the step from what names the session (`stepOf`): the copy of a node for
+  a task, a loop's reviewer and a screen of a fanout belong to the node of the graph. The model that is sent, the gateway,
+  the price and whether pictures are read go by the step too.
 - Says where each step is served, in one function (`place`, `internal/run/place.go`), before a copy of the project, the
   run's folder, a container or a credential's command. `ygg run --serve` takes names of endpoints with commas between, or
   a run file: an argument that holds a `/` or ends in `.yaml` or `.yml` (`ReadServe`). A path is the caller's, also in the
