@@ -334,6 +334,12 @@ func TestTheSecondSocketFails(t *testing.T) {
 	if len(engines.Opened) != 0 {
 		t.Error("the gateways were opened")
 	}
+	// This ygg does not try again, also when it could by now: each session that waits would ask for the credentials again.
+	twin.URL = "http://127.0.0.1:18081/v1"
+	r.Setup.Config.Endpoints["twin"] = twin
+	if _, err := r.ScratchRunner(ctx, "notes", "notes"); err == nil || !strings.Contains(err.Error(), "endpoints.twin: ") || len(engines.Opened) != 0 {
+		t.Errorf("the second sandbox: %v, after %d openings", err, len(engines.Opened))
+	}
 }
 
 func TestTheGatewaysCloseBeforeTheirSockets(t *testing.T) {

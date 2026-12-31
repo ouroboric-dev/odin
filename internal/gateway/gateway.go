@@ -63,6 +63,9 @@ type Endpoint struct {
 	// Token runs the credential's command, or is nil for an endpoint that needs none. It is called once, after the core
 	// limit is 0.
 	Token func(context.Context) (string, error)
+	// Without, when set, says that the others do without this one: it is told why the endpoint could not be opened, and Open
+	// then gives nil in its place.
+	Without func(error)
 }
 
 // Options are what the gateways of a run have in common.
@@ -245,41 +248,69 @@ func Open(ctx context.Context, o Options, at ...Endpoint) ([]*Gateway, error) {
 	if err := removeLeft(ctx, o); err != nil {
 		return nil, fmt.Errorf("removing what is left of the run's gateways: %w", err)
 	}
+	// without leaves out the gateway i, when the others can do without it.
+	without := func(i int, why error) bool {
+		if all[i].at.Without == nil || ctx.Err() != nil {
+			return false
+		}
+		all[i].at.Without(why)
+		all[i] = nil
+		return true
+	}
 	tokens := make([]string, len(all)) // "" for none
 	for i, g := range all {
 		var err error
-		if tokens[i], err = g.at.token(ctx); err != nil {
+		if tokens[i], err = g.at.token(ctx); err != nil && !without(i, err) {
 			return nil, err
 		}
 	}
-	for _, g := range all {
-		if g.where.socket {
+	for i, g := range all {
+		if g == nil || g.where.socket {
 			continue
 		}
 		var err error
 		if g.addresses, err = o.lookUp(ctx, g.at.Name, g.where.name, ""); err != nil {
 			o.sayDetail(err)
-			return nil, err
+			if !without(i, err) {
+				return nil, err
+			}
 		}
+	}
+	if len(started(all)) == 0 {
+		return all, nil
 	}
 	log, err := openLog(o.Log, o.now, tokens)
 	if err != nil {
 		return nil, err
 	}
-	network, err := makeNetwork(ctx, o, log, len(all))
+	network, err := makeNetwork(ctx, o, log, len(started(all)))
 	if err != nil {
 		return nil, err
 	}
-	for _, g := range all {
+	for _, g := range started(all) {
 		g.network, g.log = network, log.of(g.at.Name)
 		g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx)) // the gateway lives as long as the run, not as ctx
 	}
 	for i, g := range all {
+		if g == nil {
+			continue
+		}
 		if err := g.run(ctx, tokens[i]); err != nil {
-			return nil, errors.Join(err, CloseAll(all))
+			open := started(all) // with this one, whose container may be there
+			if !without(i, err) {
+				return nil, errors.Join(err, CloseAll(open))
+			}
+			if err := g.Close(); err != nil {
+				return nil, errors.Join(fmt.Errorf("endpoints.%s: closing what was opened: %w", g.at.Name, err), CloseAll(started(all)))
+			}
 		}
 	}
 	return all, nil
+}
+
+// started is all without those that were left out.
+func started(all []*Gateway) []*Gateway {
+	return slices.DeleteFunc(slices.Clone(all), func(g *Gateway) bool { return g == nil })
 }
 
 // CloseAll closes the gateways side by side, so that one whose engine or client hangs holds up no other.
