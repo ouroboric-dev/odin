@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -181,6 +182,26 @@ func checkRole(graphPath, node, role string, cfg *schema.Factory, cfgPath string
 	}
 	if _, err := agents.PlaceOf(r, cfg); err != nil {
 		return fmt.Errorf("%s: role %s: %w", cfgPath, role, err)
+	}
+	if at := agents.EndpointOf(r); at != "" {
+		if err := checkPrivacy(cfg, at); err != nil {
+			return fmt.Errorf("%s: %w", cfgPath, err)
+		}
+	}
+	return nil
+}
+
+// checkPrivacy refuses an endpoint of the operator's own in a strict run when nobody says that it is private, or when
+// others on the way could read the prompts. The gateway sees to the strict settings of the endpoints that ygg knows.
+func checkPrivacy(f *schema.Factory, endpoint string) error {
+	if _, known := schema.KnownEndpoint(endpoint); known || f.Privacy != "strict" {
+		return nil
+	}
+	switch e := f.Endpoints[endpoint]; {
+	case !e.Private:
+		return fmt.Errorf("endpoints.%s: privacy is strict, and the endpoint does not say private: true", endpoint)
+	case !strings.HasPrefix(e.URL, "https://") && !e.OnThisMachine():
+		return fmt.Errorf("endpoints.%s.url: privacy is strict, so the address must be https, or a server on this machine", endpoint)
 	}
 	return nil
 }
