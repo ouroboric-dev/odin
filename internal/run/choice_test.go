@@ -528,3 +528,21 @@ func TestAPlainPackWithAChoiceAtAStepIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// What a graph chooses is no guard at any step: not of a reviewer, nor in a foreach.
+func TestAGraphWithoutItsChoice(t *testing.T) {
+	t.Parallel()
+	was := choiceGraph()
+	bare := withoutChoice(was)
+	for _, st := range stepsOf(bare) {
+		if st.Graph != "" || st.Choice != (schema.Choice{}) {
+			t.Errorf("the step %s still has %+v of the graph %s", st.Name, st.Choice, st.Graph)
+		}
+	}
+	if n, want := len(stepsOf(bare)), len(stepsOf(was)); n != want {
+		t.Errorf("%d steps, want %d", n, want)
+	}
+	if !reflect.DeepEqual(was, choiceGraph()) {
+		t.Error("the graph that was given was changed")
+	}
+}

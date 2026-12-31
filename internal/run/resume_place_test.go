@@ -1,8 +1,13 @@
 package run
 
 import (
+	"encoding/json"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -240,5 +245,75 @@ func TestARunWithNoRecordedPlaces(t *testing.T) {
 	}
 	if moved, _, err = p.resume(t, served); err != nil || moved != "" {
 		t.Errorf("a second resume says %q, %v", moved, err)
+	}
+}
+
+// A run that has ended starts no session, so what run.json says of its steps, their places and its config is never taken from
+// the config of today. That one is kept beside it, since a report hides the values of each config that was used.
+func TestARunThatHasEndedKeepsItsRecord(t *testing.T) {
+	t.Parallel()
+	private := strings.Replace(twoRacks, "paid: false, models: { glimmer: { as:", "paid: false, private: true, models: { glimmer: { as:", 1)
+	i := strings.Index(private, "  rack: ")
+	for name, today := range map[string]string{
+		"a comment":           private + "# a note\n",
+		"another model":       strings.Replace(private, "model: opus", "model: sonnet", 1),
+		"the endpoint is out": private[:i] + private[i+strings.Index(private[i:], "\n")+1:],
+		"another serve":       private + "serve: { default: [claude, home] }\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := startPlaced(t, private, &schema.Serve{Default: []string{"claude"}, Steps: map[string]string{"build": "rack"}}, func(s *State) { s.Status = StatusDone })
+			dir := Dir(p.project, p.id)
+			was, err := LoadState(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st := was.Steps["build"]; st.Endpoint != "rack" || !st.Private || was.Serve == nil || was.Serve.By != "--serve" {
+				t.Fatalf("the run began with %+v by %+v", st, was.Serve)
+			}
+			if err := os.WriteFile(p.config, []byte(today), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 { // the second time it says nothing new
+				r, err := OpenWith(ctx, p.project, p.id, "", p.hooks)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = errors.Join(r.Log(gungnir.Event{Name: gungnir.EventGradeRefused}), r.Save())
+				r.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			is, err := LoadState(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []UsedConfig{{Path: p.config, SHA256: sum([]byte(today))}}; !slices.Equal(is.EarlierConfigs, want) {
+				t.Errorf("the other configs are %+v, want %+v", is.EarlierConfigs, want)
+			}
+			if n := strings.Count(p.ledger(t), `"config_changed"`); n != 1 {
+				t.Errorf("the ledger says %d times that another config was used, want once", n)
+			}
+			// Field by field, as the file has them.
+			fields := func(s *State) (out map[string]any) {
+				b, err := json.Marshal(s)
+				if err := errors.Join(err, json.Unmarshal(b, &out)); err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			before, after := fields(was), fields(is)
+			maps.Copy(after, map[string]any{"earlier_configs": nil, "ledger": nil, "updated": nil})
+			maps.Copy(before, map[string]any{"earlier_configs": nil, "ledger": nil, "updated": nil})
+			for key := range after {
+				if !reflect.DeepEqual(after[key], before[key]) {
+					t.Errorf("%s was %v and is %v", key, before[key], after[key])
+				}
+			}
+			if len(after) != len(before) {
+				t.Errorf("run.json has %d fields, and had %d", len(after), len(before))
+			}
+		})
 	}
 }

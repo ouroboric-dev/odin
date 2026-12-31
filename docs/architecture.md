@@ -31,10 +31,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the older lines; an older git ignores it). At the start of a run this lasts until no run can work in place; for the commands below that ask a run's engine, and for `ygg run clean --workspace`, it stays.
 - Holds a run to its config (`continued`, `run.KeptConfig`): a command that goes on with a run, and one that starts the run's
   tracker adapter, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
-  `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`.
+  `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`,
+  in place of its own, and a run that is done beside its own.
   A config outside every project may change between commands, and is logged. What asks only the engine that the config
   names (`run rm --config`, `run clean`, `view status`) also takes a changed file that is committed (`run.EngineConfig`), and `run rm`
-  a `--config` file with the recorded bytes. With no `--config`, `run rm` asks the engine of the first config that the runs recorded and that can be used, then of `factory.yaml` in the current folder; inside a project either counts only with the bytes that a run recorded (`run.KeptConfig`). `run.json` keeps each earlier config of the run (`earlier_configs`: path and hash),
+  a `--config` file with the recorded bytes. With no `--config`, `run rm` asks the engine of the first config that the runs recorded and that can be used, then of `factory.yaml` in the current folder; inside a project either counts only with the bytes that a run recorded (`run.KeptConfig`). `run.json` keeps each other config that the run used, and each that a grade read after its end (`earlier_configs`: path and hash),
   and `run report --redact` hides the values of all of them: it is refused when the current one lies inside a project and changed or is
   gone, unless `--config` names a copy of it, and it warns when any other changed or is gone, or when the run recorded none.
 - Guards every file named `factory.yaml` in each repository of a run (`internal/guardrail`), with no list to name it:
@@ -885,6 +886,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   paid or private, and the remarks. `serve` has what said which endpoints may serve the run, `--serve` or the config, and
   the endpoints. `roles` stays for a reader from before `steps`, and leaves out a role whose steps have not the same agent
   and model. A run of an older `ygg` has no `steps`, and still reads and goes on.
+  In a run that goes on, `steps` says what a step uses from now on, and the ledger what each session used. A run that is
+  done is never rewritten from the config of today: a grade leaves its steps, its places and its config as they were, and
+  adds the config that it read to `earlier_configs`.
   `ygg view metrics`, the experiment record and the view of a run have the choice of each step from there. The effort of a
   role is that of its steps; only for a run with no `steps` is it read from the config.
 - Keeps the places of a run that goes on (`internal/run/resume_place.go`): a resume, an answer or a retry reads the agent and
