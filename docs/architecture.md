@@ -1817,7 +1817,8 @@ interrupted. A session without a gateway is judged by its adapter alone. The fir
 against the anchor in `run.json` and refuses a ledger that does not verify. It reads `run.json` for the few fields it
 needs and ignores the rest, so a run written by another build of ygg stays readable. Session lines add up to the usage
 (the run's own totals repeat them and are not counted); the sum is checked against `run.json` and a difference is a
-warning. The time between a `gate_pending` and its decision is an approval wait; the time from a failure, a pause or a
+warning. A line from before endpoints does not say whether its session was paid or on a local model: `older.go` keeps the
+rule of that time, by the agent and the model, so an older ledger gives the same figures. The time between a `gate_pending` and its decision is an approval wait; the time from a failure, a pause or a
 killed process to the next `run_resumed` is stopped time; neither is the factory's. Grading after `run_finished` is
 grade time. A finding line says whether a check or a reviewer raised it (`ygg.finding.origin`), a dispute that could not
 be used is a `dispute_ignored` line, and every run records the build of ygg that wrote it (`ygg.factory.version`).
