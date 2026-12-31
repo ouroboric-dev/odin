@@ -181,6 +181,7 @@ type Gateway struct {
 	stuck     map[string]*process // whose containers could not be removed, by name
 	asked     smallLine           // the small request that was asked for
 	answer    chan *Small         // and where its answer goes; nil when none is
+	confirms  []Small             // its own requests after a 401 that no session's report has yet, one a minute at most
 
 	slots  chan struct{} // one for each live session
 	asking chan struct{} // one small request at a time
@@ -719,7 +720,7 @@ func (s *Session) Gateway() *gungnir.SessionGateway {
 
 // End takes the session's placeholder and returns the gateway's report. It waits 10 seconds for it, and 20 for a
 // session that had a 401, since the gateway then asks the provider about the token first (R9, R12). The report says
-// nothing of a connection that broke: a "cut" is seen through Observe alone.
+// nothing of a connection that broke at claude: that "cut" is in the Report of Finish.
 func (s *Session) End(ctx context.Context) (*Ended, error) {
 	if !s.over.CompareAndSwap(false, true) {
 		return nil, errors.New("the session was ended before")
@@ -827,6 +828,8 @@ func (g *Gateway) Rejected() <-chan struct{} { return g.rejected }
 type Report struct {
 	Ended       *Ended   // the gateway's own report; nil when none came
 	Last        *Answer  // the last answer: of Ended, and of the lines when there is no report
+	Sent        []Sent   // each request that was sent, at an endpoint that is not claude, also before a restart
+	Confirms    []Small  // the gateway's own requests after a 401: the first session that finishes after one has it
 	Refused     []Answer // the refusals of the session's requests
 	CountFailed []Answer // the requests to count tokens that the provider did not answer well
 	// The refusals and failed counts past the 200 of each that are kept.
@@ -839,6 +842,48 @@ type Report struct {
 	NoReport                     bool  // the gateway lives, and its report did not come in time
 	Gone                         error // why the gateway ended or does not know the session
 	Died                         error // the gateway ended while the session ran, and no later answer followed
+}
+
+// Sent is a request that was sent. Past the first 200 of a session it is the sum of N of them, with one status and with
+// the same figures known: then its Status, Size and Spent alone are set.
+type Sent struct {
+	Answer
+	N int
+}
+
+// addSent adds a to all, so that no request is lost and all has a bound.
+func addSent(all []Sent, a Answer) []Sent {
+	if len(all) < reportKept {
+		return append(all, Sent{a, 1})
+	}
+	var spent Spent // of its own, since a sum is added to
+	if a.Spent != nil {
+		if t := a.Spent.Tokens; t != nil {
+			spent.Tokens = new(*t)
+		}
+		if c := a.Spent.Cost; c != nil {
+			spent.Cost = new(*c)
+		}
+	}
+	for i := range all[reportKept:] {
+		sum := &all[reportKept+i]
+		if sum.Status != a.Status || (sum.Spent.Tokens == nil) != (spent.Tokens == nil) || (sum.Spent.Cost == nil) != (spent.Cost == nil) {
+			continue
+		}
+		sum.N++
+		sum.Size += a.Size
+		if t := spent.Tokens; t != nil {
+			sum.Spent.Tokens.Input += t.Input
+			sum.Spent.Tokens.Cached += t.Cached
+			sum.Spent.Tokens.CacheWrite += t.CacheWrite
+			sum.Spent.Tokens.Output += t.Output
+		}
+		if c := spent.Cost; c != nil {
+			*sum.Spent.Cost += *c
+		}
+		return all
+	}
+	return append(all, Sent{Answer{Status: a.Status, Size: a.Size, Spent: &spent}, 1})
 }
 
 // The paths that are never the last answer of a session (R19).
@@ -868,6 +913,12 @@ func (g *Gateway) keep(l Line) {
 		return
 	}
 	g.log.line(l)
+	if l.Small != nil && l.Small.Confirms {
+		g.mu.Lock()
+		g.confirms = append(g.confirms, *l.Small)
+		g.mu.Unlock()
+		return
+	}
 	a, refused, cut := l.Answered, false, false
 	switch {
 	case l.Refused != nil:
@@ -891,6 +942,9 @@ func (g *Gateway) keep(l Line) {
 		return
 	}
 	s.seen.Asked = true
+	if a.Size > 0 { // it was sent, and the endpoint is not claude
+		s.seen.Sent = addSent(s.seen.Sent, *a)
+	}
 	if refused {
 		s.seen.Refused, s.seen.RefusedLeft = bounded(s.seen.Refused, s.seen.RefusedLeft, *a)
 	}
@@ -904,7 +958,7 @@ func (g *Gateway) keep(l Line) {
 		s.seen.Died = nil // the session went on after the gateway ended
 	}
 	s.seen.Cut = cut
-	if !cut {
+	if !cut || a.Size > 0 { // a cut with a size says what the provider answered
 		last := *a
 		s.seen.Last = &last
 	}
@@ -916,6 +970,7 @@ func (s *Session) Finish(ctx context.Context) Report {
 	ended, err := s.End(ctx)
 	g.mu.Lock()
 	r, restarted := s.seen, s.restarted
+	r.Confirms, g.confirms = g.confirms, nil
 	g.mu.Unlock()
 	select {
 	case <-g.rejected:

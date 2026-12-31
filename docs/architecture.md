@@ -1874,8 +1874,11 @@ sandbox opens no host of a provider.
   does not serve is not begun, since the gateway would end for every session.
 - **What the reports say more** at an endpoint that is not `claude`: the size of a request, and the tokens and the cost
   that the endpoint gave. Each is `null` when it is unknown, and never 0 for that. An answer with no size was never sent
-  and cost nothing. A line `signed-reasoning` says that an answer held reasoning which the program would not send back
-  (`Report.Signed`). Nothing judges a session by these yet.
+  and cost nothing. `Report.Sent` has each request of the session that was sent, also from before a restart and when no
+  report of the gateway came. Past 200 they are added up, by their status and by what is known of them, so none is lost.
+  `Report.Confirms` has the gateway's own requests after a 401. Their line names no session, so the first session that
+  finishes at that gateway after one has it, and no other. A cut that was sent is a last answer too. A line
+  `signed-reasoning` says that an answer held reasoning which the program would not send back (`Report.Signed`). Nothing judges a session by these yet.
 - **The small request** (`Gateway.Small`; change model-endpoints, R20) is one of the gateway's own, for a program, a model and
   an effort; `off` goes as `none`. `ygg` asks a gateway for one at a time and waits six minutes, since the gateway gives it
   five. A small request that the gateway sent by itself after a 401 is not the answer to it. A gateway that ends meanwhile
