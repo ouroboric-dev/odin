@@ -831,7 +831,7 @@ func (g *Gateway) Rejected() <-chan struct{} { return g.rejected }
 // Report is all that the gateway said of one session, which is what it is judged by (R19).
 type Report struct {
 	Ended       *Ended   // the gateway's own report; nil when none came
-	Last        *Answer  // the last answer: of Ended, and of the lines when there is no report
+	Last        *Answer  // the last answer: of Ended, and of the lines when there is no report; none that a session left before it came
 	Sent        []Sent   // each request that was sent, at an endpoint that is not claude, also before a restart
 	Confirms    []Small  // the gateway's own requests after a 401: the first session that finishes after one has it
 	Refused     []Answer // the refusals of the session's requests
@@ -889,6 +889,10 @@ func addSent(all []Sent, a Answer) []Sent {
 	}
 	return append(all, Sent{Answer{Status: a.Status, Size: a.Size, Spent: &spent}, 1})
 }
+
+// left says of an answered line that its session went away before an answer came: at an endpoint that is not claude, the
+// program then reports what it sent, and no status.
+func (a *Answer) left() bool { return a.Size > 0 && a.Status == 0 }
 
 // The paths that are never the last answer of a session (R19).
 const (
@@ -957,6 +961,9 @@ func (g *Gateway) keep(l Line) {
 	if refused {
 		s.seen.Refused, s.seen.RefusedLeft = bounded(s.seen.Refused, s.seen.RefusedLeft, *a)
 	}
+	if !refused && !cut && a.left() {
+		return
+	}
 	if a.Path == countPath {
 		if !refused && !cut && a.Status >= 400 {
 			s.seen.CountFailed, s.seen.CountFailedLeft = bounded(s.seen.CountFailed, s.seen.CountFailedLeft, *a)
@@ -996,8 +1003,11 @@ func (s *Session) Finish(ctx context.Context) Report {
 	default:
 		r.Ended = ended
 		// A gateway that was started again knows no answer of the one before it.
-		if ended.Last != nil || !restarted {
-			r.Last = ended.Last
+		switch last := ended.Last; {
+		case last == nil && !restarted:
+			r.Last = nil
+		case last != nil && !(last.left() && !last.Cut):
+			r.Last = last
 		}
 		for _, c := range ended.Counts {
 			r.Asked = r.Asked || c.Path != helloPath

@@ -311,6 +311,7 @@ func TestHowAFailedSessionAtOpenAIIsJudged(t *testing.T) {
 	rejected.Rejected = true
 	refused := cutWith(0) // no connection was made: the gateway's report holds no answer
 	refused.Last = nil
+	silent := gateway.Report{Ended: &gateway.Ended{}, Asked: true, Sent: []gateway.Sent{{Answer: gateway.Answer{Path: "/v1/chat/completions", Size: 10}, N: 1}}}
 	afterGood := cutWith(0)
 	afterGood.Last = &gateway.Answer{Path: "/v1/chat/completions", Status: 200, Size: 10}
 	type row struct {
@@ -321,7 +322,7 @@ func TestHowAFailedSessionAtOpenAIIsJudged(t *testing.T) {
 	rows := map[string]row{
 		"a 401 that is confirmed":                     {rejected, stops, "endpoints.claude: the provider rejected the token (401), twice."},
 		"a 401 that nothing confirmed":                {answered(401, ""), stops, "did not confirm"},
-		"402":                                         {answered(402, ""), pauses, "402"},
+		"402":                                         {answered(402, ""), pauses, "402: the credit is used up."},
 		"429":                                         {answered(429, ""), againPauses, "429"},
 		"a 402 inside a stream":                       {inside(402, false), pauses, "402"},
 		"a 429 inside a stream":                       {inside(429, false), againPauses, "429"},
@@ -341,12 +342,14 @@ func TestHowAFailedSessionAtOpenAIIsJudged(t *testing.T) {
 		"a cut with the status 302":                   {cutWith(302), again, "broke"},
 		"a cut with a status of success":              {cutWith(200), again, "broke"},
 		"a cut with no status":                        {cutWith(0), again, "broke"},
+		"no answer at all":                            {silent, again, "gave this session no answer"},
 		"no connection was made":                      {refused, again, "broke"},
 		"no connection was made, after a good answer": {afterGood, again, "broke"},
 	}
 	for _, status := range []int{400, 403, 404, 413, 422, 302, 405, 409, 410, 415, 451} { // the last six have no row of their own
 		rows[fmt.Sprint(status)] = row{answered(status, ""), stops, fmt.Sprint(status)}
 	}
+	rows["404"] = row{answered(404, ""), stops, "404. It may not know the model by the name in endpoints.home.models."}
 	for _, status := range []int{408, 500, 502, 503, 504, 529} {
 		rows[fmt.Sprint(status)] = row{answered(status, ""), again, fmt.Sprint(status)}
 	}
@@ -393,6 +396,34 @@ func TestHowAFailedSessionAtOpenAIIsJudged(t *testing.T) {
 		_, _, out, _ := judgedAt(t, atHome, failStep("agent", words), refusedReport("a field", "speed", 403))
 		if out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), `a field: "speed"`) {
 			t.Errorf("Advance() = %+v", out)
+		}
+	})
+	// What came to nothing at the server is not blamed on it when Odin knows another reason, and a session that asked nothing
+	// or had an answer, and then worked on, had no silent server.
+	for name, c := range map[string]struct {
+		kind   string
+		report gateway.Report
+		status run.Status
+		spent  int // the loop's attempt afterwards
+	}{
+		"its tokens, at a silent server":  {"token-limit", silent, run.StatusDone, 2},
+		"its sandbox, at a silent server": {"infra", silent, run.StatusFailed, 1},
+		"it asked nothing":                {"agent", gateway.Report{Ended: &gateway.Ended{}}, run.StatusDone, 2},
+		"it had an answer":                {"agent", answered(200, ""), run.StatusDone, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, f, out, _ := judgedAt(t, atHome, failStep(c.kind, words), c.report)
+			if out.Status != c.status || attempt(r) != c.spent || out.Err != nil && !strings.Contains(out.Err.Error(), words) {
+				t.Errorf("Advance() = %+v after %d tries, attempt %d; want %s and %d, by the session's own words", out, f.begun["build"], attempt(r), c.status, c.spent)
+			}
+		})
+	}
+	t.Run("claude is as it was", func(t *testing.T) {
+		t.Parallel()
+		r, _, out, _ := judged(t, failStep("agent", words), silent)
+		if out.Status != run.StatusDone || attempt(r) != 2 {
+			t.Errorf("Advance() = %+v, attempt %d", out, attempt(r))
 		}
 	})
 	t.Run("a cap is before an answer", func(t *testing.T) {
@@ -953,8 +984,9 @@ func TestTheRejectedTokensMessageNamesItsEndpoint(t *testing.T) {
 		return schema.Endpoint{Credential: &schema.CredentialSource{Command: []string{program}}}
 	}
 	r.Setup.Config.Endpoints = map[string]schema.Endpoint{"claude": from("tool-of-claude"), "rack": from("tool-of-rack"),
-		"home": {Credential: &schema.CredentialSource{Env: "MADE_UP_HOME_KEY"}}}
-	for at, want := range map[string]string{"claude": "where the command tool-of-claude gets it", "rack": "where the command tool-of-rack gets it", "home": "in the variable MADE_UP_HOME_KEY"} {
+		"home": {Credential: &schema.CredentialSource{Env: "MADE_UP_HOME_KEY"}}, "bare": {}}
+	for at, want := range map[string]string{"claude": "where the command tool-of-claude gets it", "rack": "where the command tool-of-rack gets it", "home": "in the variable MADE_UP_HOME_KEY",
+		"bare": "(401), twice. The config names none: give one in endpoints.bare.credential, then run: "} {
 		f := newFake()
 		f.at = at
 		r.Gateway = f
