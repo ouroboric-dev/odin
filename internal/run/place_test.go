@@ -149,7 +149,7 @@ func TestANameThatLetsTheEndpointChooseIsRefused(t *testing.T) {
 		"x@preset/mine": {"own", "openrouter"}, "x:onlinefoo": nil, "z/automatic": nil,
 	} {
 		for _, kind := range []string{agent.OwnEndpoint, schema.EndpointOpenRouter} {
-			err := checkSentName(kind, as)
+			err := CheckSentName(kind, as)
 			if want := slices.Contains(refused, kind); (err != nil) != want || want && !strings.Contains(err.Error(), as) {
 				t.Errorf("%s at %s: %v, want a refusal: %v", as, kind, err, want)
 			}

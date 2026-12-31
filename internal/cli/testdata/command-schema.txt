@@ -13,6 +13,7 @@ project guardrails
 library pin
 layers check
 layers show
+endpoint models
 run start
 run resume
 run approve

@@ -20,6 +20,8 @@ var groupNotes = map[string]string{
 		"check: a line for each rule that is broken, each limit that is loosened and each link that is missing; --children checks every repository below too, and --parent names the one that must be the parent.\n" +
 		"It exits with 0 when there is no problem, 1 when there is one, and 2 when it could not check all.\n" +
 		"show: the chain, the rules, the merged data and the exceptions in force, each with the layer that it comes from.",
+	"endpoint": "ygg endpoint models asks an endpoint of factory.yaml for its list of models, and prints an entry for each, to paste into that file. It changes no file and costs nothing.\n" +
+		"It sends no credential, so an endpoint that wants one for its list cannot be asked. What the list does not say is printed as missing, for you to write.",
 	"models": "preset, server, sources, image and build are advanced.",
 }
 
@@ -99,6 +101,10 @@ func (c *command) viewGroup(args []string) int {
 
 func (c *command) backlogGroup(args []string) int {
 	return c.group("backlog", args, map[string]func([]string) int{"list": c.backlogList, "get": c.backlogGet, "add": c.backlogAdd, "update": c.backlogUpdate, "delete": c.backlogDelete}, nil)
+}
+
+func (c *command) endpointGroup(args []string) int {
+	return c.group("endpoint", args, map[string]func([]string) int{"models": c.endpointModels}, nil)
 }
 
 func (c *command) libraryGroup(args []string) int {
