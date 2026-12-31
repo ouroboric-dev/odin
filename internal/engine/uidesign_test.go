@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/gateway"
@@ -433,7 +432,7 @@ func TestNoSmallRequestForANodeThatIsSkipped(t *testing.T) {
 				names = append(names, step)
 				return &gateway.Small{Status: 200, Passed: true}, nil
 			}
-			if err := askSmall(t.Context(), r, new(gungnir.Usage)); err != nil {
+			if _, err := askSmall(t.Context(), r); err != nil {
 				t.Fatal(err)
 			}
 			return strings.Join(names, " ")

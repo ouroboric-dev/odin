@@ -45,7 +45,7 @@ func TestTheRecordHoldsTheJudgementsInTheFile(t *testing.T) {
 // later fails here until it is put in one of the two lists.
 func TestEveryFieldOfTheRecordIsInOrOutOfTheRetrosView(t *testing.T) {
 	in := []string{"ID", "Status", "Mode", "Graph", "GraphVersion", "Factory", "ConfigSHA256", "BriefSHA256", "ResourcesSHA256", "Roles", "Steps", "Realms", "Time",
-		"Usage", "ByRole", "Tasks", "Leaves", "BlockedTasks", "Retries",
+		"Usage", "ByRole", "SmallRequests", "Tasks", "Leaves", "BlockedTasks", "Retries",
 		"Warnings", // without the warning about the judgements
 		"Loops", "Review", "Findings", "Interventions",
 		"Grade",         // the score's totals only

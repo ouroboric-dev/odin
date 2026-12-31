@@ -648,3 +648,56 @@ func TestReportRedactShowsNoValueOfParamsAndNoScript(t *testing.T) {
 		}
 	}
 }
+
+// What ygg itself prints of a look-up names the host and where it leads, and a session that succeeded can say a URL. None
+// of it stands in the report, wherever it is and whichever config of the run has the endpoint.
+func TestReportRedactShowsNoHostThatWasLookedUp(t *testing.T) {
+	t.Parallel()
+	dir, config, id := walked(t)
+	_, other := project(t, "script.yaml", paid)
+	const urls = "endpoints:\n  rack: { url: 'https://zelda-box.example:8443/v1', paid: false }\n"
+	prepend(t, other, urls)
+	prepend(t, config, "endpoints:\n  gone: { url: 'http://link-box.example/v1', paid: false }\n")
+	const said = "looking up zelda-box.example: lookup zelda-box.example on 192.168.7.1:53: no such host\n" +
+		"zelda-box.example leads to 203.0.113.9\n" +
+		"looking up old-box.example: [2001:db8::7 fe80::5]\n" +
+		"old-box leads to 198.51.100.4, and the folder /a leads to /b\n" +
+		"dial tcp 203.0.113.9:8443: refused, [2001:db8::7]:8443 too\n" +
+		"asked https://Zelda-Box.example:8443/v1/models and http://link-box.example/v1, on zelda-box.example:9000\n" +
+		"version 0.13.9, at 18:50:50, from 127.0.0.1, looking up: nothing\n"
+	plant(t, dir, id, "it is done: https://zelda-box.example:8443/v1 answers, at 203.0.113.9")
+	output := filepath.Join(t.TempDir(), "out.log")
+	put(t, output, said)
+	code, out, errOut := redactedReport(t, id, "--project", dir, "--config", other, "--output", output)
+	if code != ExitDone {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	lower := strings.ToLower(out + errOut)
+	for _, not := range []string{"zelda-box", "link-box", "old-box", "203.0.113.9", "198.51.100.4", "192.168.7.1", "2001:db8", "fe80::5", ":8443", ":9000"} {
+		if !strings.Contains(strings.ToLower(said), not) {
+			t.Fatalf("the test planted no %q", not)
+		}
+		if strings.Contains(lower, not) {
+			t.Errorf("%q in\n%s%s", not, out, errOut)
+		}
+	}
+	for _, want := range []string{"it is done: ", "/a leads to /b", "version 0.13.9, at 18:50:50, from 127.0.0.1, looking up: nothing"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+}
+
+func TestWhichNameOfAModelIsAPath(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{
+		"/srv/ada/q": true, "./q": true, "../q": true, "~/q": true, "~ada/q": true, "$HOME/q": true, "file:///srv/ada/q": true,
+		"C:/ada/q": true, `C:\ada\q`: true, "models/ada/q-safetensors": true, "ada/models/q.bin": true, "ada/q.gguf": true, "ada/q.GGUF:latest": true,
+		"models/ada/q.gguf:latest": true,
+		"":                         false, "q": false, "acme/q-8": false, "acme/q:free": false, "q.gguf": false, "qwen3:8b@q4_k_m": false, "claude-opus-5[1m]": false,
+	} {
+		if got := pathOfModel(name); got != want {
+			t.Errorf("pathOfModel(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

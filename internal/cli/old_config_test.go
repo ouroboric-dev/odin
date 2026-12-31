@@ -70,7 +70,11 @@ func TestStatusReadsAnOldConfig(t *testing.T) {
 	if got, want := capsLine(s), "this run 0 of 100000 tokens, 0 of 100 turns, $1.2500 billed of $5.0000; today "; !strings.HasPrefix(got, want) {
 		t.Errorf("capsLine() = %q, want it to begin with %q", got, want)
 	}
-	s.Usage.CostEstimated = true
+	s.Usage.CostEstimated = true // of a cost that nobody billed
+	if got, want := capsLine(s), "$1.2500 billed of $5.0000; today "; !strings.Contains(got, want) {
+		t.Errorf("capsLine() = %q, want %q in it", got, want)
+	}
+	s.Usage.BilledEstimated = true
 	if got, want := capsLine(s), "$1.2500 (estimated) billed of $5.0000; today "; !strings.Contains(got, want) {
 		t.Errorf("capsLine() = %q, want %q in it", got, want)
 	}

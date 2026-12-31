@@ -128,6 +128,8 @@ func (j *Journal) Day(t time.Time) (gungnir.Usage, error) {
 	var sum gungnir.Usage
 	es, err := j.entries(t)
 	for _, e := range es {
+		// An entry does not say it, since an older ygg would refuse the file. It is of one place, so its cost says it.
+		e.Usage.BilledEstimated = e.Usage.CostEstimated && e.Usage.BilledUSD > 0
 		sum = sum.Add(e.Usage)
 	}
 	return sum, err

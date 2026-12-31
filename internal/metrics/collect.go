@@ -64,6 +64,15 @@ func Collect(dir string) (*Run, error) {
 		case gungnir.EventRetry:
 			r.Retries++
 		}
+		if e.Name == gungnir.EventSmallRequest {
+			u := smallUsage(e)
+			if r.SmallRequests == nil {
+				r.SmallRequests = &Usage{}
+			}
+			r.SmallRequests.add(u)
+			r.Usage.add(u)
+			continue
+		}
 		u, ok := sessionUsage(e)
 		if !ok {
 			continue
@@ -191,10 +200,10 @@ func readEvents(path string) ([]gungnir.Event, error) {
 func SessionUsage(e gungnir.Event) (Usage, bool) { return sessionUsage(e) }
 
 // sessionUsage is the usage of a ledger line that records one session. The run's own totals (run_finished,
-// run_paused, run_failed) repeat the sessions and are left out.
+// run_paused, run_failed) repeat the sessions and are left out, and a small request is no session (smallUsage).
 func sessionUsage(e gungnir.Event) (Usage, bool) {
 	switch e.Name {
-	case gungnir.EventRunFinished, gungnir.EventRunPaused, gungnir.EventRunFailed:
+	case gungnir.EventRunFinished, gungnir.EventRunPaused, gungnir.EventRunFailed, gungnir.EventSmallRequest:
 		return Usage{}, false
 	}
 	if e.InputTokens == 0 && e.OutputTokens == 0 && e.Turns == 0 && e.Compactions == 0 && e.CostUSD == 0 {
@@ -210,7 +219,7 @@ func sessionUsage(e gungnir.Event) (Usage, bool) {
 		local = !paid && e.Endpoint != schema.EndpointClaude
 	}
 	if paid {
-		u.BilledUSD = e.CostUSD
+		u.BilledUSD, u.BilledEstimated = e.CostUSD, e.CostEstimated
 	}
 	if local {
 		u.LocalSessions = 1
@@ -221,12 +230,20 @@ func sessionUsage(e gungnir.Event) (Usage, bool) {
 	return u, true
 }
 
+// smallUsage is what the line of a small request says that it used. It counts as no session.
+func smallUsage(e gungnir.Event) Usage {
+	e.Name = gungnir.EventNodeFinished
+	u, _ := sessionUsage(e)
+	u.Sessions, u.LocalSessions, u.Unpriced = 0, 0, 0
+	return u
+}
+
 // crossCheck compares what the ledger's sessions add up to with the totals run.json keeps. They are written
 // apart, so a difference means one of them is wrong or the run was edited.
 func (r *Run) crossCheck(state *record) {
 	u := state.Usage
 	if more := u.CostUSD - r.Usage.CostUSD; r.Steps != nil && more > 1e-6 {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("run.json has $%.4f more than the ledger's sessions cost: the small requests before them have no line in the ledger", more))
+		r.Warnings = append(r.Warnings, fmt.Sprintf("run.json has $%.4f more than the lines of the ledger cost", more))
 	}
 	if u.InTok+u.OutTok+u.Turns == 0 {
 		return

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,8 +29,8 @@ const (
 )
 
 // askSmall asks for the small requests: those to one endpoint one after the other, and the endpoints side by side. The
-// first that fails ends the others, and is the error. What they all cost is added to spent.
-func askSmall(ctx context.Context, r *run.Run, spent *gungnir.Usage) error {
+// first that fails ends the others, and is the error. lines has one for each that was asked, for the ledger.
+func askSmall(ctx context.Context, r *run.Run) (lines []smallLine, first error) {
 	type kind struct{ endpoint, agent, model, effort string }
 	steps, kinds := map[kind][]run.Step{}, map[string][]kind{}
 	var left []run.Step
@@ -43,15 +44,20 @@ func askSmall(ctx context.Context, r *run.Run, spent *gungnir.Usage) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var first error
 	var once sync.Once
 	var mu sync.Mutex
-	count := func(u gungnir.Usage) { mu.Lock(); defer mu.Unlock(); *spent = spent.Add(u) }
 	var all sync.WaitGroup
 	for _, some := range kinds {
 		all.Go(func() {
 			for _, k := range some {
-				if err := smallRequest(ctx, r, steps[k], count); err != nil {
+				var got smallTries
+				err := smallRequest(ctx, r, steps[k], &got)
+				if result := got.result(ctx); result != "" {
+					mu.Lock()
+					lines = append(lines, smallLine{steps[k][0], got.used, result})
+					mu.Unlock()
+				}
+				if err != nil {
 					once.Do(func() { first = err })
 					cancel()
 					return
@@ -60,12 +66,71 @@ func askSmall(ctx context.Context, r *run.Run, spent *gungnir.Usage) error {
 		})
 	}
 	all.Wait()
-	return first
+	return lines, first
+}
+
+// smallTries is what the tries of one small request came to.
+type smallTries struct {
+	used gungnir.Usage
+	last *gateway.Small // the last that came to something; nil before that
+}
+
+// add counts one more try for st.
+func (s *smallTries) add(r *run.Run, st run.Step, a *gateway.Small) {
+	if a != nil {
+		s.used, s.last = s.used.Add(costOfSmall(r.Setup, st, a)), a
+	}
+}
+
+// result is how the request ended, in the words of the ledger's schema and never in those of a server; "" when none was
+// asked. ctx ends when another request failed first, or on an interrupt.
+func (s *smallTries) result(ctx context.Context) string {
+	a := s.last
+	switch {
+	case a == nil:
+		return ""
+	case a.Signed:
+		return "signed_reasoning"
+	case a.Passed:
+		return "passed"
+	case a.Refused != "":
+		return "refused"
+	case a.Failed != nil:
+		if c := a.Failed.Code; c != nil && *c >= 100 && *c <= 599 {
+			return strconv.Itoa(*c)
+		}
+		return "error"
+	case a.Status == 200:
+		return "not_whole"
+	case a.Status >= 100 && a.Status <= 599:
+		return strconv.Itoa(a.Status)
+	case a.Status != 0:
+		return "error"
+	case ctx.Err() != nil && a.Lost > 0:
+		return "given_up"
+	case a.Size > 0 || a.Lost > 0 || s.used != (gungnir.Usage{}):
+		return "no_answer"
+	}
+	return ""
+}
+
+// smallLine is a small request for the ledger: the step that it was asked for, what it used and how it ended.
+type smallLine struct {
+	step   run.Step
+	used   gungnir.Usage
+	result string
+}
+
+// event is the line. It names no step, since one request is for all that have its place and effort.
+func (l smallLine) event(s *run.Setup) gungnir.Event {
+	paid := s.Paid(l.step)
+	return gungnir.Event{Name: gungnir.EventSmallRequest, Adapter: l.step.Choice.Agent, Model: l.step.Choice.Model, Effort: l.step.Place.Effort,
+		Endpoint: l.step.Endpoint, EndpointModel: l.step.SentModel(), Paid: &paid, Result: l.result}.WithUsage(l.used)
 }
 
 // smallRequest asks for the one of the steps, which have the same choice and place, and judges it. A fault that can pass is
-// asked again as often as a session is, with the same waits. count is given what each try cost.
-func smallRequest(ctx context.Context, r *run.Run, steps []run.Step, count func(gungnir.Usage)) error {
+// asked again as often as a session is, with the same waits. got is given what the tries came to.
+func smallRequest(ctx context.Context, r *run.Run, steps []run.Step, got *smallTries) error {
 	st := steps[0]
 	say := func(line string) {
 		if r.Say != nil {
@@ -93,7 +158,7 @@ func smallRequest(ctx context.Context, r *run.Run, steps []run.Step, count func(
 		defer quiet.Stop()
 		began := time.Now()
 		a, asked = r.Gateway.Small(ctx, st.Name)
-		count(costOfSmall(r.Setup, st, a))
+		got.add(r, st, a)
 		if asked == nil && canPass(a) && time.Since(began) < gatewayTries {
 			return gungnir.Result{}, &gungnir.SessionError{Kind: gungnir.FailureTransient, Err: errors.New(saysOf(a))}
 		}

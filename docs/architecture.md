@@ -464,15 +464,18 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     large as the largest of the session, since neither of the two has a request that was open at that moment. Whether one
     was, and whether there were more, `ygg` cannot know. The ledger (`budget_warning`) and the terminal say it once for each
     such session, with the endpoint and, where it is paid, the dollars, and a cap in dollars that stops the run says how much this run counted so.
-  - All but a reported cost marks the session as an estimate.
+  - All but a reported cost marks the session as an estimate. What was billed has a mark of its own
+    (`Usage.BilledEstimated`): a sum that a provider reported is no estimate because of another cost beside it. The spend
+    journal does not hold that mark, which an older `ygg` would refuse; an entry is of one place, so its cost says it.
   - The tokens of a session are those that the gateway reported when they are more than the program said: at a server that is
     not paid, the caps in tokens are the only ones. The turns stay the program's. `max_tokens` of a node counts what the
     program says while it runs.
   - A `ygg` that is killed while a session runs counts nothing of that session. The run's `gateway.jsonl` has its requests.
   - The gateway's own request after a 401 is counted with the session whose report has it, at the price of the model that it was
-    sent for, and on top of the larger of the two. The small requests before the first session are one entry of the run and
-    of the spend journal, `small-requests`, and no line of the ledger. They count, and `run.json` is saved, before any
-    session goes on. When they reach a cap, no session starts, also none that waited beside the first. One with no figures
+    sent for, and on top of the larger of the two. Each small request before the first session is an entry of the spend journal,
+    `small-requests`, and a line of the ledger, `small_request`: the agent, the model, the place and the effort, the tokens and
+    dollars of all its tries, and how it ended, as `passed`, a status or a word of the schema, never a server's words. They
+    count, and `run.json` is saved, before any session goes on. When they reach a cap, no session starts, also none that waited beside the first. One with no figures
     counts its size and the 16 tokens of answer that it asks for at most. An error status costs nothing here too.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A
   loop node is Jormungandr's loop with Odin's steps: sessions, checks, ledger lines and `run.json`.
@@ -1632,6 +1635,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `/proc/<pid>/environ`, to every process of the same user for as long as `ygg` lives, whatever `ygg` takes out of it
   afterwards. A command in the config leaves no credential there.
 - The tracker config takes its token from the holder, whether the entry names `token.command` or `token_env`.
+- `ygg run report --redact` hides the address of each endpoint of the run's config and of the one that `--config` names: the
+  url, the host with its port and the host alone, wherever it stands, also in what a session that succeeded said. Of what
+  `ygg` prints of a look-up it hides the host and each IP address, and that IP address in the rest of the report too. The
+  loopback addresses stay when they have no port of an endpoint (`report_addresses.go`).
 - `ygg run report --redact` also hides the path of a model's file, by which a server calls a model that got no name: each own
   name of a model in the ledger's lines, in `run.json` and in the configs that is a path, wherever the report has it.
 - `ygg run report --redact` hides every credential the config names: each command's answer, which it asks for, and
@@ -2108,7 +2115,9 @@ warning. A line from before endpoints does not say whether its session was paid 
 rule of that time, by the agent and the model, so an older ledger gives the same figures. A line of a session at an
 endpoint holds the common name of the model, the endpoint, its own name for the model and whether it is paid, and these
 decide. Its key in `by_role` and in the harness's counts ends with `at <endpoint>`. `local_sessions` counts the sessions
-at an endpoint of the operator's own that is not paid. The small requests have no line, so their cost is a warning. The time between a `gate_pending` and its decision is an approval wait; the time from a failure, a pause or a
+at an endpoint of the operator's own that is not paid. The small requests are a part of the run's usage
+of their own (`small_requests`), of no role and no session; an older ledger has none. "By role" and the range of runs show
+what was billed beside the cost, each with its own mark of an estimate. The time between a `gate_pending` and its decision is an approval wait; the time from a failure, a pause or a
 killed process to the next `run_resumed` is stopped time; neither is the factory's. Grading after `run_finished` is
 grade time. A finding line says whether a check or a reviewer raised it (`ygg.finding.origin`), a dispute that could not
 be used is a `dispute_ignored` line, and every run records the build of ygg that wrote it (`ygg.factory.version`).

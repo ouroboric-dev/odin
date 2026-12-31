@@ -17,9 +17,23 @@ func withoutAddress(s *run.Setup, st run.Step, res gungnir.Result, err error) (g
 	if st.Endpoint == "" || err == nil && res.Status != gungnir.StatusFailed {
 		return res, err
 	}
-	u, bad := url.Parse(s.Config.Endpoints[st.Endpoint].URL)
-	if bad != nil || u.Host == "" {
+	address := AddressIn(s.Config.Endpoints[st.Endpoint].URL)
+	if address == nil {
 		return res, err
+	}
+	cut := func(text string) string {
+		return address.ReplaceAllLiteralString(text, "[the address of "+st.Endpoint+"]")
+	}
+	res.Summary = cut(res.Summary)
+	return res, reword(err, cut)
+}
+
+// AddressIn finds the address of an endpoint's url in a text: the url itself, its host with the port, and its host alone.
+// It is nil when the url names none.
+func AddressIn(endpoint string) *regexp.Regexp {
+	u, bad := url.Parse(endpoint)
+	if bad != nil || u.Host == "" {
+		return nil
 	}
 	origin := regexp.QuoteMeta(u.Scheme + "://" + u.Host)
 	words := []string{origin + regexp.QuoteMeta(strings.TrimSuffix(u.Path, "/")) + `\b`, origin + `\b`}
@@ -30,10 +44,5 @@ func withoutAddress(s *run.Setup, st run.Step, res gungnir.Result, err error) (g
 	if at, err := netip.ParseAddr(u.Hostname()); u.Hostname() != "localhost" && (err != nil || !at.IsLoopback()) {
 		words = append(words, `\b`+regexp.QuoteMeta(u.Hostname())+`\b`)
 	}
-	address := regexp.MustCompile(`(?i)` + strings.Join(words, "|"))
-	cut := func(text string) string {
-		return address.ReplaceAllLiteralString(text, "[the address of "+st.Endpoint+"]")
-	}
-	res.Summary = cut(res.Summary)
-	return res, reword(err, cut)
+	return regexp.MustCompile(`(?i)` + strings.Join(words, "|"))
 }

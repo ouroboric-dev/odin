@@ -139,6 +139,9 @@ func (r *Run) writeText(w io.Writer, c *PerRunCap) {
 			tell(w, "  %-45s %s\n", k, usageLine(r.ByRole[k]))
 		}
 	}
+	if r.SmallRequests != nil {
+		fmt.Fprintf(w, "\nsmall requests: %s\n", costText(*r.SmallRequests))
+	}
 	if len(r.Tasks) > 0 {
 		fmt.Fprintln(w, "\ntasks:")
 		for _, t := range r.Tasks {
@@ -177,24 +180,38 @@ func usageLine(u Usage) string {
 	if u.Sessions == 0 && u.Turns == 0 {
 		return ""
 	}
+	if u.Compactions > 0 {
+		return fmt.Sprintf("%d turns, %d compactions, %d sessions, %s", u.Turns, u.Compactions, u.Sessions, costText(u))
+	}
+	return fmt.Sprintf("%d turns, %d sessions, %s", u.Turns, u.Sessions, costText(u))
+}
+
+// costText is a cost, how much of it is an estimate, and what of it was billed, which has a mark of its own.
+func costText(u Usage) string {
 	cost := fmt.Sprintf("$%.4f", u.CostUSD)
-	if u.EstimatedUSD > 0 {
+	switch {
+	case u.EstimatedUSD > 0 && u.CostUSD-u.EstimatedUSD > 1e-9:
+		cost += fmt.Sprintf(", $%.4f of it estimated", u.EstimatedUSD)
+	case u.EstimatedUSD > 0:
 		cost += " (estimated)"
 	}
-	if u.Compactions > 0 {
-		return fmt.Sprintf("%d turns, %d compactions, %d sessions, %s", u.Turns, u.Compactions, u.Sessions, cost)
+	if u.BilledUSD > 0 {
+		cost += fmt.Sprintf(", $%.4f", u.BilledUSD)
+		if u.BilledEstimated {
+			cost += " (estimated)"
+		}
+		cost += " billed"
 	}
-	return fmt.Sprintf("%d turns, %d sessions, %s", u.Turns, u.Sessions, cost)
+	return cost
 }
 
 // WriteRange writes one row for each run and a total line. It adds no figure the rows do not show, such as a
 // mean reward: a mean over runs of different briefs or suites would look like a measure. folders, when given, has one
 // entry for each run: the folder that its row ends with, "" for none.
 func WriteRange(w io.Writer, runs []*Run, folders ...string) {
-	tell(w, "%-24s %-8s %-12s %9s %10s %12s %5s %7s  %s\n", "run", "status", "mode", "active", "cost", "first pass", "ints", "blocked", "reward")
+	tell(w, "%-24s %-8s %-12s %9s %10s %10s %12s %5s %7s  %s\n", "run", "status", "mode", "active", "cost", "billed", "first pass", "ints", "blocked", "reward")
 	var active time.Duration
-	var cost float64
-	var estimated bool
+	var use Usage
 	var ints, blocked int
 	for i, r := range runs {
 		reward := "not graded"
@@ -209,15 +226,14 @@ func WriteRange(w io.Writer, runs []*Run, folders ...string) {
 		if i < len(folders) && folders[i] != "" {
 			in = "  (in " + Clean(folders[i]) + ")"
 		}
-		tell(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s%s\n", r.ID, r.Status, r.Mode, dur(r.Time.Active), dollars(r.Usage.CostUSD, r.Usage.EstimatedUSD > 0), first, r.Interventions.Total(), len(r.BlockedTasks), reward, in)
+		tell(w, "%-24s %-8s %-12s %9s %10s %10s %12s %5d %7d  %s%s\n", r.ID, r.Status, r.Mode, dur(r.Time.Active), dollars(r.Usage.CostUSD, r.Usage.EstimatedUSD > 0), dollars(r.Usage.BilledUSD, r.Usage.BilledEstimated), first, r.Interventions.Total(), len(r.BlockedTasks), reward, in)
 		active += time.Duration(r.Time.Active)
-		cost += r.Usage.CostUSD
-		estimated = estimated || r.Usage.EstimatedUSD > 0
+		use.add(r.Usage)
 		ints += r.Interventions.Total()
 		blocked += len(r.BlockedTasks)
 	}
-	tell(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s\n", "total", fmt.Sprintf("%d runs", len(runs)), "", dur(Duration(active)), dollars(cost, estimated), "", ints, blocked, "")
-	if estimated {
+	tell(w, "%-24s %-8s %-12s %9s %10s %10s %12s %5d %7d  %s\n", "total", fmt.Sprintf("%d runs", len(runs)), "", dur(Duration(active)), dollars(use.CostUSD, use.EstimatedUSD > 0), dollars(use.BilledUSD, use.BilledEstimated), "", ints, blocked, "")
+	if use.EstimatedUSD > 0 {
 		fmt.Fprintln(w, "a cost with ~ is in part or in whole an estimate")
 	}
 }

@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"bytes"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -177,16 +178,92 @@ func TestAChangeOfPlace(t *testing.T) {
 	}
 }
 
-// The small requests before the first session are in run.json's cost and in no line of the ledger, and the record says so.
-func TestTheCostOfTheSmallRequestsIsMissed(t *testing.T) {
+// The small requests before the first session are a part of the run's cost, of no role and no session.
+func TestTheSmallRequestsAreAPartOfTheCost(t *testing.T) {
 	t.Parallel()
+	small := func(cost float64, estimated bool) gungnir.Event {
+		return gungnir.Event{Name: gungnir.EventSmallRequest, Adapter: "opencode", Model: "glimmer", Result: "passed", InputTokens: 9, OutputTokens: 16, CostUSD: cost, CostEstimated: estimated}
+	}
+	f := stepsFake(t)
+	f.log(1, at(small(0.02, true), "home", "glimmer-q8", false))
+	f.log(1, at(small(0.03, false), "openrouter", "z/glimmer", true))
+	f.log(2, at(session("look", "planner", "opencode", "glimmer", 10, 1, 1, 0.5, true), "home", "glimmer-q8", false))
+	f.State.Usage = gungnir.Usage{InTok: 38, OutTok: 34, Turns: 2, CostUSD: 0.55} // with the session that every such run has
+	dir := f.done()
+	r := mustCollect(t, dir)
+	if s := r.SmallRequests; s == nil || !near(s.CostUSD, 0.05) || !near(s.BilledUSD, 0.03) || !near(s.EstimatedUSD, 0.02) || s.InTok != 18 || s.Sessions != 0 {
+		t.Errorf("the small requests are %+v", s)
+	}
+	if u := r.Usage; !near(u.CostUSD, 0.55) || !near(u.BilledUSD, 0.03) || u.Sessions != 2 || u.LocalSessions != 1 || u.Unpriced != 0 {
+		t.Errorf("the usage is %+v", u)
+	}
+	if len(r.ByRole) != 2 || !near(r.ByRole["planner opencode glimmer at home"].CostUSD, 0.5) || len(r.Warnings) != 0 {
+		t.Errorf("by role %v, warnings %q", r.ByRole, r.Warnings)
+	}
+	if data, err := Encode(r); err != nil || !strings.Contains(string(data), `"small_requests"`) {
+		t.Errorf("Encode() = %v, or the part is not in\n%s", err, data)
+	}
+	var w bytes.Buffer
+	r.WriteText(&w)
+	if want := "small requests:"; !strings.Contains(w.String(), want) || !strings.Contains(w.String(), "$0.0500, $0.0200 of it estimated, $0.0300 billed") {
+		t.Errorf("the text lacks the small requests:\n%s", w.String())
+	}
+	lines, err := ReadLedgerFile(filepath.Join(dir, "ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Reset()
+	WriteCost(&w, lines)
+	if want := "ygg-cost: 2 session line(s): 38 tokens in, 34 out, 40 cache read, 2 turns\n" +
+		"ygg-cost: cost $0.5500 (at least one session's cost is an estimate); $0.0500 of it for small requests\n"; w.String() != want {
+		t.Errorf("WriteCost() wrote\n%swant\n%s", w.String(), want)
+	}
+
+	// A ledger of an older ygg has no such line, and its record no such part. A cost that no line has is said.
 	for more, want := range map[float64]bool{0: false, 0.02: true} {
-		f := stepsFake(t)
-		f.log(2, at(session("look", "planner", "opencode", "glimmer", 10, 1, 1, 0.5, true), "home", "glimmer-q8", false))
-		f.State.Usage = gungnir.Usage{InTok: 10, OutTok: 1, Turns: 1, CostUSD: 0.5 + more}
-		if got := strings.Contains(strings.Join(mustCollect(t, f.done()).Warnings, "; "), "run.json has $0.0200 more than the ledger's sessions cost"); got != want {
+		old := stepsFake(t)
+		old.log(2, at(session("look", "planner", "opencode", "glimmer", 10, 1, 1, 0.5, true), "home", "glimmer-q8", false))
+		old.State.Usage = gungnir.Usage{InTok: 20, OutTok: 2, Turns: 2, CostUSD: 0.5 + more}
+		r := mustCollect(t, old.done())
+		data, err := Encode(r)
+		if err != nil || r.SmallRequests != nil || strings.Contains(string(data), "small_requests") {
+			t.Errorf("a run with no such line has the part: %v\n%s", err, data)
+		}
+		if got := strings.Contains(strings.Join(r.Warnings, "; "), "run.json has $0.0200 more than the lines of the ledger"); got != want {
 			t.Errorf("with $%v more in run.json the warning is there: %v", more, got)
 		}
+	}
+}
+
+// What was billed is said beside the cost, with a mark of its own (ruling 89).
+func TestWhatWasBilledIsShown(t *testing.T) {
+	t.Parallel()
+	f := stepsFake(t)
+	f.log(2, at(session("plan", "planner", "claude-code", "opus", 10, 1, 1, 4, true), "claude", "opus", false))
+	f.log(3, at(session("look", "planner", "opencode", "glimmer", 10, 1, 1, 0.25, false), "openrouter", "z/g", true))
+	f.log(4, at(session("look", "planner", "pi", "glimmer", 10, 1, 1, 0.5, true), "rack", "g", true))
+	r := mustCollect(t, f.done())
+	var w bytes.Buffer
+	r.WriteText(&w)
+	for _, want := range []string{
+		"1 turns, 1 sessions, $4.0000 (estimated)\n",
+		"1 turns, 1 sessions, $0.2500, $0.2500 billed\n",
+		"1 turns, 1 sessions, $0.5000 (estimated), $0.5000 (estimated) billed\n",
+	} {
+		if !strings.Contains(w.String(), want) {
+			t.Errorf("no %q in\n%s", want, w.String())
+		}
+	}
+	w.Reset()
+	exact := &Run{ID: "b", Usage: Usage{CostUSD: 4.25, EstimatedUSD: 4, BilledUSD: 0.25}}
+	WriteRange(&w, []*Run{exact})
+	if text := w.String(); !strings.Contains(text, "billed") || strings.Count(text, " ~$4.2500 ") != 2 || strings.Count(text, "  $0.2500 ") != 2 {
+		t.Errorf("the range is\n%s", text)
+	}
+	w.Reset()
+	WriteRange(&w, []*Run{exact, r})
+	if text := w.String(); !strings.Contains(text, " ~$0.7500 ") || !strings.Contains(text, " ~$1.0000 ") {
+		t.Errorf("the range with an estimate that was billed is\n%s", text)
 	}
 }
 
