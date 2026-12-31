@@ -13,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/gateway"
+	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -107,6 +108,10 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 				if err := setAside(ctx, r, sp); err != nil {
 					return err
 				}
+			}
+			if r.Say != nil {
+				r.Say(fmt.Sprintf("the session %s failed for a reason that is not the agent's: %s. ygg tries it again in %s",
+					sp.key, strings.TrimSuffix(metrics.Clean(why), "."), wait))
 			}
 			return r.Log(gungnir.Event{Name: gungnir.EventRetry, Node: sp.key, Attempt: r.State.Attempts[sp.key],
 				Note: fmt.Sprintf("try %d failed for a reason that is not the agent's; it runs again in %s: %s", try, wait, why)})

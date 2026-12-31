@@ -138,13 +138,22 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 		code, said := failed(*rep.Last)
 		kind, answer = openAIKind(code, lastTry), "the endpoint "+at+" answers this session with "+said+toDo(code, st)
 	}
+	lost := "" // what the gateway itself did, which is no work of the model's
+	switch {
+	case rep.Died != nil: // it was started again, and no answer of the session followed
+		lost = gatewayOf(st) + " ended while the session ran: " + rep.Died.Error() + "."
+	case rep.NoReport:
+		lost = gatewayOf(st) + " did not report the session's end in time."
+	}
 	switch {
 	case !capped:
 	case claude || !stalled(err):
 		return res, err
 	case rep.Cut || kind == gungnir.FailureTransient || kind == gungnir.FailureQuota: // the program waited for its next try
+	case lost != "":
+		return transient(lost)
 	case rep.Left: // it was the server that was silent, and not the program
-		return transient("the endpoint " + at + " gave no answer to a request of this session, which was ended for its silence. Look whether the server runs.")
+		return transient("the endpoint " + at + " gave no answer to a request of this session, which was ended for its silence. Look whether the server runs. One that is only slow needs a longer endpoints." + at + ".inactivity.")
 	default:
 		return res, err
 	}
@@ -191,8 +200,8 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 		return as(gungnir.FailureInfra, rep.Gone.Error(), true)
 	case rep.Gone != nil:
 		return transient(gatewayOf(st) + " ended while the session ran: " + rep.Gone.Error() + ".")
-	case rep.Died != nil: // it was started again, and no answer of the session followed
-		return transient(gatewayOf(st) + " ended while the session ran: " + rep.Died.Error() + ".")
+	case rep.Died != nil:
+		return transient(lost)
 	case kind == gungnir.FailureTransient:
 		return transient(answer + ".")
 	case rep.Cut && !claude:
@@ -201,7 +210,7 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 		return transient("the connection to the provider broke, and no answer followed.")
 	case rep.NoReport:
 		// A machine that stalls for a while must not end an unattended run.
-		return transient(gatewayOf(st) + " did not report the session's end in time.")
+		return transient(lost)
 	case !claude && rep.Asked && rep.Last == nil && known == gungnir.FailureAgent:
 		// The session asked, and nothing answered. A reason of its own, such as its sandbox's end, comes first.
 		return transient("the endpoint " + at + " gave this session no answer. Look whether the server runs.")
