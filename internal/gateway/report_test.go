@@ -311,3 +311,50 @@ func TestACutThatWasSentIsTheLastAnswer(t *testing.T) {
 		})
 	}
 }
+
+// A request that its session left before an answer has a size and no status. It is sent and never the last answer, and
+// what the gateway ended with stays: also where the report itself calls it the last. A cut with no status is one, and
+// claude, whose lines have no size, stays as it is.
+func TestALineWithNoStatusIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	left := sentLine("answered", "s1", 0, 20, unknown)
+	ended := func(last string) string { return `{"ended":{"name":"s1","counts":[],"last":` + last + `}}` }
+	of := func(line string) string { return strings.TrimSuffix(line[strings.Index(line, ":")+1:], "}") }
+	died := sentLine("cut", "s1", 0, 20, unknown)
+	for name, c := range map[string]struct {
+		lines  []string
+		status int // of the last answer, -1 for none
+		sent   int
+		cut    bool
+	}{
+		"after an answer":              {[]string{sentLine("answered", "s1", 503, 10, unknown), left, ended(of(left))}, 503, 2, false},
+		"alone":                        {[]string{left, ended(of(left))}, -1, 1, false},
+		"the report knows the answer":  {[]string{sentLine("answered", "s1", 402, 10, unknown), left, ended(of(sentLine("answered", "s1", 402, 10, unknown)))}, 402, 2, false},
+		"after a cut, which stays one": {[]string{died, left, ended(of(left))}, 0, 2, true},
+		"a cut with no status":         {[]string{sentLine("answered", "s1", 503, 10, unknown), died, ended(strings.TrimSuffix(of(died), "}") + `,"cut":true}`)}, 0, 2, true},
+		"at claude":                    {[]string{answered200, ended(`{"name":"s1","path":"/v1/messages","model":"m"}`)}, 0, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, _ := finished(t, func(w *world, key string, value map[string]any, say func(string)) {
+				if key != "end" {
+					good(w, key, value, say)
+					return
+				}
+				for _, l := range c.lines {
+					say(l)
+				}
+			})
+			status := -1
+			if r.Last != nil {
+				status = r.Last.Status
+			}
+			if status != c.status || len(r.Sent) != c.sent || r.Cut != c.cut || !r.Asked || r.Ended == nil {
+				t.Errorf("report %+v with the last answer %+v; want the status %d and %d sent", r, r.Last, c.status, c.sent)
+			}
+			if name == "a cut with no status" && !r.Last.Cut {
+				t.Errorf("the last answer is %+v; want the cut of the gateway's report", *r.Last)
+			}
+		})
+	}
+}

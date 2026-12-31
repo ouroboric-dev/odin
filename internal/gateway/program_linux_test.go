@@ -1,0 +1,185 @@
+package gateway
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
+	"github.com/ouroboric-dev/gungnir/schema"
+)
+
+// realProgram builds the gateway's own program, which here reaches its endpoint at the socket, and returns what starts it
+// on this machine with no engine, and the address where it listens.
+func realProgram(t *testing.T, socket string) (func(context.Context, gleipnir.Engine, gleipnir.Spec) (*process, error), string) {
+	t.Helper()
+	const of = "github.com/ouroboric-dev/gleipnir/gateway"
+	bin := filepath.Join(t.TempDir(), "ygg-gateway")
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "-ldflags", "-X main.socketOverride="+socket, of+"/program").CombinedOutput(); err != nil {
+		t.Fatalf("the build: %v\n%s", err, out)
+	}
+	dir, err := exec.CommandContext(t.Context(), "go", "list", "-f", "{{.Dir}}", of).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := free.Addr().String()
+	free.Close()
+	_, at, _ := net.SplitHostPort(address)
+	return func(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) (*process, error) {
+		cmd := exec.Command(bin, "-network", "127.0.0.0/8", "-port", at, "-lists", filepath.Join(strings.TrimSpace(string(dir)), "lists", "opencode-own.json"))
+		cmd.Env = []string{}
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, err
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, err
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		return &process{name: "ygg-gateway-" + spec.Run + "-0", stdin: in, stdout: out,
+			wait:    func() (int, string) { _ = cmd.Wait(); return cmd.ProcessState.ExitCode(), "it ended" },
+			remove:  func(context.Context) error { _ = in.Close(); return nil }, // which ends it
+			address: func(context.Context) (string, error) { return "127.0.0.1", nil }}, nil
+	}, address
+}
+
+// A request that its session left before any answer came is sent, and is no answer: what the server said to another one,
+// beside it or before it, stays the last. All of it through the gateway's own program.
+func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
+	folder, err := os.MkdirTemp("", "s") // a socket's path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(folder) })
+	socket := filepath.Join(folder, "s")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	silent := make(chan struct{}, 9)
+	server := &http.Server{ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		_, asked, _ := strings.Cut(string(b), "say ")
+		status, _ := strconv.Atoi(strings.TrimRight(asked, `"}]`))
+		if status == 0 {
+			silent <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		fmt.Fprint(w, `{"error":{"message":"made up"}}`)
+	})}
+	go server.Serve(l) //nolint:errcheck // it ends with the test
+	t.Cleanup(func() { server.Close() })
+	start, address := realProgram(t, socket)
+
+	for _, c := range []struct {
+		name  string
+		first int // answered before the request that gets none, 0 for none
+		then  int // answered while that one is open
+		last  int
+	}{
+		{"402 beside it", 0, 402, 402}, {"400 beside it", 0, 400, 400}, {"503 beside it", 0, 503, 503},
+		{"402 before it", 402, 0, 402}, {"400 before it", 400, 0, 400}, {"503 before it", 503, 0, 503},
+		{"no answer at all", 0, 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld()
+			o := w.options()
+			o.beat = 100 * time.Millisecond
+			o.start = func(ctx context.Context, e gleipnir.Engine, spec gleipnir.Spec) (*process, error) {
+				p, err := start(ctx, e, spec)
+				if err == nil {
+					w.mu.Lock()
+					w.running[p.name] = true // the network holds it
+					w.mu.Unlock()
+				}
+				return p, err
+			}
+			o.Endpoint = Endpoint{Name: "home", Config: schema.Endpoint{URL: "http://127.0.0.1:1/v1"}, Socket: socket}
+			g := open(t, o)
+			s, err := g.Begin(t.Context(), "opencode", []string{"m"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ask := func(ctx context.Context, status int) error {
+				r, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+address+"/v1/chat/completions",
+					strings.NewReader(fmt.Sprintf(`{"model":"m","max_tokens":9,"messages":[{"role":"user","content":"say %d"}]}`, status)))
+				r.Header.Set("Authorization", "Bearer "+s.Gateway().Placeholder)
+				r.Header.Set("Content-Type", "application/json")
+				answer, err := http.DefaultClient.Do(r)
+				if err != nil {
+					return err
+				}
+				defer answer.Body.Close()
+				if answer.StatusCode != status {
+					b, _ := io.ReadAll(answer.Body)
+					t.Errorf("answered %d, want %d: %s", answer.StatusCode, status, b)
+				}
+				return nil
+			}
+			sent := 1
+			for _, status := range []int{c.first, c.then} {
+				if status != 0 {
+					sent++
+				}
+			}
+			if c.first != 0 {
+				if err := ask(t.Context(), c.first); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, leave := context.WithCancel(t.Context())
+			left := make(chan error, 1)
+			go func() { left <- ask(ctx, 0) }()
+			select {
+			case <-silent:
+			case err := <-left:
+				t.Fatalf("the request did not reach the server: %v", err)
+			}
+			if c.then != 0 {
+				if err := ask(t.Context(), c.then); err != nil {
+					t.Fatal(err)
+				}
+			}
+			leave()
+			<-left
+			for range 500 { // the line of the request that was left can come after its client went
+				g.mu.Lock()
+				n := len(s.seen.Sent)
+				g.mu.Unlock()
+				if n == sent {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			r := s.Finish(t.Context())
+			if r.Ended == nil || !r.Asked || len(r.Sent) != sent {
+				t.Fatalf("report %+v; want its end and %d requests sent", r, sent)
+			}
+			switch {
+			case c.last == 0 && r.Last != nil:
+				t.Errorf("the last answer is %+v, want none", *r.Last)
+			case c.last != 0 && (r.Last == nil || r.Last.Status != c.last):
+				t.Errorf("the last answer is %+v, want %d", r.Last, c.last)
+			}
+		})
+	}
+}

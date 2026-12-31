@@ -127,7 +127,7 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 	var answer string
 	if rep.Last != nil && !claude {
 		code, said := failed(*rep.Last)
-		kind, answer = openAIKind(code, lastTry), "the endpoint "+at+" answers this session with "+said
+		kind, answer = openAIKind(code, lastTry), "the endpoint "+at+" answers this session with "+said+toDo(code, st)
 	}
 	if last := rep.Last; last != nil {
 		switch {
@@ -166,6 +166,7 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 			return as(gungnir.FailureQuota, msg+"."+held, false)
 		}
 	}
+	known, _ := jormungandr.Classify(res, err)
 	transient := func(msg string) (gungnir.Result, error) {
 		if lastTry {
 			msg += held
@@ -186,6 +187,9 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 	case rep.NoReport:
 		// A machine that stalls for a while must not end an unattended run.
 		return transient("the gateway did not report the session's end in time.")
+	case !claude && rep.Asked && rep.Last == nil && known == gungnir.FailureAgent:
+		// The session asked, and nothing answered. A reason of its own, such as its sandbox's end, comes first.
+		return transient("the endpoint " + at + " gave this session no answer. Look whether the server runs.")
 	case rep.Stranger && !rep.Asked:
 		return factory("a request with an unknown placeholder came while the session ran, and none with its own: the gateway may not have learned the placeholder.")
 	}
@@ -199,11 +203,14 @@ func judgeAt(st run.Step, r *run.Run, res gungnir.Result, err error, rep gateway
 func rejectedMessage(r *run.Run, also string) string {
 	endpoint := r.Gateway.RejectedAt()
 	command, variable := credentials.SourceOf(r.Setup.Config, endpoint)
-	from := "in the variable " + variable
-	if len(command) > 0 {
-		from = "where the command " + filepath.Base(command[0]) + " gets it"
+	from := credentialOf(r, endpoint)
+	switch {
+	case len(command) > 0:
+		from = "Replace it where the command " + filepath.Base(command[0]) + " gets it"
+	case variable != "":
+		from = "Replace it in the variable " + variable
 	}
-	return "endpoints." + endpoint + ": the provider rejected the token (401), twice." + also + " Replace it " + from + ", then run: " + resumeCommand(r)
+	return "endpoints." + endpoint + ": the provider rejected the token (401), twice." + also + " " + from + ", then run: " + resumeCommand(r)
 }
 
 func inBrackets(s string) string {

@@ -98,13 +98,13 @@ func smallRequest(ctx context.Context, r *run.Run, steps []run.Step) error {
 	case a.Refused != "":
 		return stops("the gateway sent nothing, since it refuses " + a.Refused)
 	case status == 402:
-		return &jormungandr.QuotaError{Reason: what + says + ": the credit is used up"}
+		return &jormungandr.QuotaError{Reason: what + says + toDo(status, st)}
 	case status == 429:
 		return &jormungandr.QuotaError{Reason: what + says + ", also after five minutes"}
 	case status == 401:
 		return stops(says + ", so it does not take the credential. " + credentialOf(r, st.Endpoint))
 	case status == 404:
-		return stops(says + ". It may not know the model by the name in endpoints." + st.Endpoint + ".models." + st.Choice.Model + ".as, or the path in its url is another one")
+		return stops(says + toDo(status, st))
 	case (status == 400 || status == 500) && st.Place.Effort != "":
 		return stops(says + ". It may not take the effort: " + r.Setup.Change(st, "reasoning"))
 	case a.Status == 0, status == 503:
@@ -116,6 +116,17 @@ func smallRequest(ctx context.Context, r *run.Run, steps []run.Step) error {
 		return stops("it answered 200, and not with one whole answer")
 	}
 	return stops(says)
+}
+
+// toDo is what a person can look at after the code that the endpoint of st failed with, to be said after it; "" for most.
+func toDo(code int, st run.Step) string {
+	switch code {
+	case 402:
+		return ": the credit is used up"
+	case 404:
+		return ". It may not know the model by the name in endpoints." + st.Endpoint + ".models." + st.Choice.Model + ".as, or the path in its url is another one"
+	}
+	return ""
 }
 
 // credentialOf says where the credential of an endpoint is to be replaced.

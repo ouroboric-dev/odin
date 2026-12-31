@@ -2005,17 +2005,25 @@ The rows for the provider's 401, 403 and 429 are those of `claude`. At any other
 | 429 | transient, and quota at the last try | tries again; then pauses, exit code 4 |
 | 400, 403, 404, 413 or 422, any other 3xx or 4xx, or a 401 that nothing confirmed | fault of the factory | the sessions beside it go on to their end; then the run stops, exit code 1 |
 | 408 or any 5xx | transient | tries again; then stops, exit code 1 |
+| none: the session sent requests, and none had an answer | transient | tries again; then stops, exit code 1 |
 
 - **An answer that failed after it began well,** with an `error` in it, is judged by the code of that error, and as a 5xx
   when it gave none. An answer that was cut is judged by its code too, and without one by its error status. Only a cut
   with neither, or with a status of success, is a connection that broke. None of these spends a loop attempt, and the
   message names the endpoint as the config does.
+- **A silent server.** The last row above is for a session whose requests all had no answer, when nothing else says why it
+  ended. A session that reached a cap, its time or its silence limit, or whose sandbox ended, keeps that
+  reason. So does one that asked nothing, or had an answer and worked on without a request: that server was not silent.
+- **What to do.** After a 402 the message says that the credit is used up, and after a 404 that the model's name or the path
+  may be wrong, as for a small request. For a 401 at an endpoint with no credential it says where the config takes one.
 - **Signed reasoning.** A session that succeeded before it was ended is kept, since nothing had to be sent back after its
   last answer. The message names the step, the model and the endpoint, and the ways on: pi as the agent, or another model,
   where the config or the graph chose it, and then `ygg run resume`, which reads the choices again. A small request whose
   answer holds such reasoning stops the run with the same message, before the first session. A few tokens may show none.
 - **The last answer** is the last one to a request other than `HEAD /api/hello` and `count_tokens`. At `claude` a cut
-  connection is no answer. When the gateway's report did not come, the lines that it wrote before stand for it.
+  connection is no answer. At any other endpoint, a request that the session left before an answer came is none: the
+  gateway gives it a size and no status, so it is in `Report.Sent` alone, and what came before or beside it stays the last. When the
+  gateway's report did not come, the lines that it wrote before stand for it.
 - **A fault of the factory** and a 429 spend no loop attempt. The message names what was refused, or the provider's
   status and error type. A message that stops or pauses the run says that the leaf holds the uncommitted work until
   the resume; that of a gateway given up says that a leaf may hold it. After the refusal of a path, query, field, type, value, model, encoding or upgrade, the same build would
