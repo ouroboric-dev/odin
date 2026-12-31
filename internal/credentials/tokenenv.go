@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -30,6 +31,15 @@ func SecretName(name string) bool {
 	up := strings.ToUpper(name)
 	return strings.HasSuffix(up, secretSuffix) ||
 		slices.ContainsFunc(secretWords, func(w string) bool { return strings.Contains(up, w) })
+}
+
+// Shown is name for a message when the variable is set, or when name has the form that names of variables have. Another one
+// may be the credential itself, pasted where its variable belongs, so it is not shown.
+func Shown(name string, set bool) string {
+	if set || !strings.ContainsFunc(name, unicode.IsLower) {
+		return name
+	}
+	return "a variable whose name is not shown"
 }
 
 // secretForm completes the refusal of a name that SecretName does not take.

@@ -43,11 +43,14 @@ func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error
 			return nil, err
 		}
 		if err := checkAddresses(f); err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
+			return nil, fmt.Errorf("%s: %w", file, AddressError{err})
 		}
 		return f, nil
 	})
 }
+
+// AddressError is the refusal of an address that no gateway can serve, in a config that is in order otherwise.
+type AddressError struct{ error }
 
 // checkAddresses refuses an endpoint whose address no gateway can serve. The address is not shown, since a person may
 // have put a password there.

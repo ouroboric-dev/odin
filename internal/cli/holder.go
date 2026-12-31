@@ -179,7 +179,8 @@ func (c *command) hiddenValues(project, id, config string, learnt func()) ([]str
 	}
 	for _, path := range must {
 		if err := c.learn(path); err != nil {
-			if _, oldErr := loadOldFactory(path); oldErr == nil {
+			_, oldErr := loadOldFactory(path)
+			if address := (credentials.AddressError{}); oldErr == nil && !errors.As(err, &address) {
 				return nil, fmt.Errorf(not+"%s is from before endpoints, and this ygg cannot ask for the credentials that it names", path)
 			}
 			return nil, fmt.Errorf(not+"%w", err)

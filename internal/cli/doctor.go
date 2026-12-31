@@ -549,10 +549,16 @@ func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *sch
 }
 
 // checkAdapters reports what the adapter of each role warns of on this machine (agent.Spec.Doctor), each text once: each
-// is "<what>: <message>". An adapter reads a variable from the environment that ygg was started with.
+// is "<what>: <message>". An adapter reads a variable from the environment that ygg was started with, but no credential's.
 func (c *command) checkAdapters(reg agent.Registry, f *schema.Factory, configPath string, report func(level, what, msg string)) {
+	if c.holder == nil {
+		c.holder = c.newHolder(f)
+	}
 	environ := c.env()
 	env := agent.Env{Privacy: f.Privacy, ConfigDir: filepath.Dir(configPath), Getenv: func(name string) string {
+		if c.holder.IsSecret(name) {
+			return ""
+		}
 		var value string // the last one wins, as in a process environment
 		for _, kv := range environ {
 			if k, v, _ := strings.Cut(kv, "="); k == name {

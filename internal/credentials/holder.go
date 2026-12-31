@@ -211,6 +211,13 @@ func variablesOf(f *schema.Factory) []variable {
 	return out
 }
 
+// IsSecret says whether name is a variable that holds a credential, whatever a config says or by one that the holder took.
+func (h *Holder) IsSecret(name string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.secret[name]
+}
+
 // set says whether the environment the holder was given has the variable name.
 func (h *Holder) set(name string) bool {
 	return slices.ContainsFunc(h.environ, func(kv string) bool {
@@ -462,7 +469,7 @@ func (h *Holder) variable(name string) (string, error) {
 		}
 	}
 	if value == "" {
-		return "", fmt.Errorf("%s %w", name, ErrNotSet)
+		return "", fmt.Errorf("%s %w", Shown(name, false), ErrNotSet)
 	}
 	return value, nil
 }

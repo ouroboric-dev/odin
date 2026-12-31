@@ -105,7 +105,7 @@ func Resolve(ctx context.Context, projectDir, configPath string, environ []strin
 	if errors.Is(err, credentials.ErrNotSet) && entry.TokenEnv != "" {
 		// A variable that is set and empty is handed to the adapter as it is.
 		if _, set := lookup(environ, entry.TokenEnv); !set {
-			return nil, refuse("token_env names the variable %s, which is not set", entry.TokenEnv)
+			return nil, refuse("token_env names the variable %s, which is not set", credentials.Shown(entry.TokenEnv, false))
 		}
 		value, err = "", nil
 	}

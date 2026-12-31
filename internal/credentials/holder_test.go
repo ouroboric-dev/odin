@@ -1073,3 +1073,48 @@ func TestSettleWaitsForACommandThatRuns(t *testing.T) {
 		t.Errorf("Get() = %q, %v", got, err)
 	}
 }
+
+// A config that names another variable for an endpoint is another config: the holder was never asked for that one.
+func TestCanGiveComparesTheVariable(t *testing.T) {
+	t.Parallel()
+	named := func(variable string) *schema.Factory {
+		return &schema.Factory{Endpoints: map[string]schema.Endpoint{"mine": {Credential: &schema.CredentialSource{Env: variable}}}}
+	}
+	h := New(named("MINE_TOKEN"), environ("MINE_TOKEN=made-up", "OTHER_TOKEN=made-up"), nil, true)
+	defer h.Close()
+	if !h.CanGive(named("MINE_TOKEN"), []string{"mine"}) {
+		t.Error("CanGive() of the same variable = false")
+	}
+	if h.CanGive(named("OTHER_TOKEN"), []string{"mine"}) {
+		t.Error("CanGive() of another variable = true")
+	}
+}
+
+// The name of a variable that is not set is shown only in the form that names have: a token may stand in its place.
+func TestAPastedTokenIsNotShownAsAName(t *testing.T) {
+	t.Parallel()
+	const pasted = "esecret_madeup1234567890abcdef"
+	f := &schema.Factory{Endpoints: map[string]schema.Endpoint{"mine": {Credential: &schema.CredentialSource{Env: pasted}}},
+		Trackers: []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: pasted}}}
+	h := New(f, environ(), nil, true)
+	defer h.Close()
+	for name, err := range map[string]error{
+		"an endpoint": h.NeedVariables(context.Background(), []string{"mine"}),
+		"a tracker":   h.NeedVariables(context.Background(), nil, f.Trackers...),
+	} {
+		if !errors.Is(err, ErrNotSet) || strings.Contains(err.Error(), pasted) || !strings.Contains(err.Error(), "a variable whose name is not shown is not set") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, s := range h.Sources(f, []string{"mine"}) {
+		if s.EnvVar == pasted {
+			t.Errorf("the source %s shows it", s.Key)
+		}
+	}
+	// One that is set is a name.
+	set := New(f, environ(pasted+"=made-up"), nil, true)
+	defer set.Close()
+	if got := set.Sources(f, []string{"mine"}); len(got) == 0 || got[0].EnvVar != pasted {
+		t.Errorf("a variable that is set: %+v", got)
+	}
+}
