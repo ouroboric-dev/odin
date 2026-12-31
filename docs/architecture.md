@@ -902,7 +902,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   adapter says of the place (`agent.Spec.Remarks`), and which endpoints the config alone calls not billed or private.
 - `ygg run --dry-run` prints that table and starts nothing (`run.Look`). It refuses what a run refuses for its config, its
   graph and its places, and makes no copy, run folder or container, asks for no credential and leaves no process that
-  waits. It does not look at the brief, the item, the realms or the credentials, and says so. With `--json` it also gives the
+  waits. The project's pin of a graph or of libraries counts, as for a run, which is refused for it before the project is
+  copied (`readGraph`). It does not look at the brief, the item, the design, the resources, the prompts and repositories that
+  the graph names, the realms or the credentials, and says so. With `--json` it also gives the
   other endpoints that could serve each step, and how many of its sessions may run side by side. A run that only this
   build of `ygg` cannot do yet is shown, with the reason why it would be refused.
 - Builds the adapter of each step in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
