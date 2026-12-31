@@ -45,7 +45,7 @@ func (l leftover) named() string {
 		return "the sandbox of " + l.thing
 	case leftPod:
 		return "the empty pod " + l.thing
-	case leftGateway, leftNetwork:
+	case leftGateway, leftNetwork, leftSocket:
 		return "the " + l.kind + " " + l.thing
 	}
 	return fmt.Sprintf("the grader container %.12s", l.thing)
