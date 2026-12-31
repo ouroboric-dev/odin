@@ -2072,9 +2072,14 @@ The rows for the provider's 401, 403 and 429 are those of `claude`. At any other
 - **A server that falls silent**, away from `claude`. When the silence limit ends a session, and the last that the gateway says
   of it is a request that got no answer (`Report.Left`), the server was silent: the session is tried again, and spends no
   attempt, also when earlier requests had answers. The gateway gives the line of such a request before it says that the
-  session ended, so `Finish` has it. When the last answer was a passing fault, a 402 or a connection that broke, the program
-  only waited for its next try, and the row of that answer decides. With neither the program stood still, and the limit is its own. A server that
+  session ended, so `Finish` has it. The message says to look at the server, and names the longer `inactivity` that one that
+  is only slow needs. When the last answer was a passing fault, a 402 or a connection that broke, the program
+  only waited for its next try, and the row of that answer decides. When the gateway ended with no answer after it, or did
+  not report the session's end in time, its row decides and no attempt is spent. With none of these the program stood still,
+  and the limit is its own. A server that
   begins an answer and then stops cannot be told from a program that stands still, and counts as that.
+- **A new try is said** at every endpoint, on the terminal as in the ledger (`retry`): one line with the session, the reason
+  and the wait, and no address of the endpoint.
 - **What to do.** After a 402 the message says that the credit is used up, and after a 404 that the model's name or the path
   may be wrong, as for a small request. For a 401 at an endpoint with no credential it says where the config takes one.
 - **Signed reasoning.** A session that succeeded before it was ended is kept, since nothing had to be sent back after its

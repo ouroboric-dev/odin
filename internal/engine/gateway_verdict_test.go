@@ -435,7 +435,13 @@ func TestHowAFailedSessionAtOpenAIIsJudged(t *testing.T) {
 	leftAfter.Left = true
 	leftAfter402 := answered(402, "")
 	leftAfter402.Left = true
-	const noAnswer = "the endpoint home gave no answer to a request of this session"
+	// The gateway ended, or stalled, while the session waited for it: neither is the model's work (ruling 90).
+	died, died400, late := answered(200, ""), answered(400, ""), gateway.Report{NoReport: true, Asked: true, Last: &gateway.Answer{Path: "/v1/chat/completions", Status: 200}}
+	died.Died, died400.Died = errors.New("made up: it was killed"), errors.New("made up: it was killed")
+	diedLeft := died
+	diedLeft.Left = true
+	const noAnswer = "the endpoint home gave no answer to a request of this session, which was ended for its silence. Look whether the server runs. One that is only slow needs a longer endpoints.home.inactivity"
+	const ended, tooLate = "the gateway of home ended while the session ran: made up: it was killed.", "the gateway of home did not report the session's end in time."
 	for name, c := range map[string]struct {
 		kind, said string
 		at         func(*run.Run)
@@ -458,6 +464,13 @@ func TestHowAFailedSessionAtOpenAIIsJudged(t *testing.T) {
 		"a 402, and then a request open":     {"agent", stalled, atHome, leftAfter402, run.StatusPaused, "answers this session with 402", 1},
 		"a 400":                              {"agent", stalled, atHome, answered(400, ""), run.StatusDone, "", 2},
 		"no connection, at claude":           {"agent", stalled, func(*run.Run) {}, afterGood, run.StatusDone, "", 2},
+		"its gateway ended":                  {"agent", stalled, atHome, died, run.StatusDone, ended, 1},
+		"its gateway ended, after a 400":     {"agent", stalled, atHome, died400, run.StatusDone, ended, 1},
+		"its gateway ended, a request open":  {"agent", stalled, atHome, diedLeft, run.StatusDone, ended, 1},
+		"its report came too late":           {"agent", stalled, atHome, late, run.StatusDone, tooLate, 1},
+		"its gateway ended, at claude":       {"agent", stalled, func(*run.Run) {}, died, run.StatusDone, "", 2},
+		"its report was late, at claude":     {"agent", stalled, func(*run.Run) {}, late, run.StatusDone, "", 2},
+		"its tokens, when its gateway ended": {"token-limit", "over its limit", atHome, died, run.StatusDone, "", 2},
 		"its tokens, after a 503":            {"token-limit", "over its limit", atHome, answered(503, ""), run.StatusDone, "", 2},
 	} {
 		t.Run("stalled: "+name, func(t *testing.T) {
