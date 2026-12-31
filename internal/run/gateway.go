@@ -336,9 +336,10 @@ func (g *gateways) sayWithout() {
 	}
 }
 
-// StepsLeft are the steps with work from the run's position on that ask a model at an endpoint.
-func (r *Run) StepsLeft() []Step {
-	left := stepsLeft(r.Setup.Graph, r.State)
+// StepsLeft are the steps with work from the run's position on that ask a model at an endpoint, without those of the nodes
+// that skipped says will not run.
+func (r *Run) StepsLeft(skipped func(schema.Node) bool) []Step {
+	left := stepsLeft(r.Setup.Graph, r.State, skipped)
 	return slices.DeleteFunc(slices.Clone(r.Setup.Steps), func(st Step) bool { return st.Endpoint == "" || !left[st.Name] })
 }
 
@@ -502,7 +503,8 @@ func (g *gateways) of(st Step) (gateway.Running, error) {
 		why = errors.New("the choice of the endpoints that this ygg started with does not name it")
 	}
 	return nil, &NotOpenError{fmt.Sprintf("the step %s has work again, and endpoints.%s, where it runs, is not open, since only steps that were done used it: %s. "+
-		"To open it, run: %s. To give the step another place, add --serve <endpoint> to that command",
+		"What sent the work back is recorded, such as a rejection: do not give it again. "+
+		"To open the endpoint and go on, run: %s. To give the step another place, add --serve <endpoint> to that command",
 		st.Name, st.Endpoint, strings.TrimSuffix(why.Error(), "."), g.run.State.Command("run resume"))}
 }
 

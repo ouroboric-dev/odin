@@ -199,15 +199,7 @@ func willSkip(r *run.Run, n, g schema.Node) bool {
 	}
 	nodes := r.Nodes()
 	i := indexOf(nodes, g.Reruns)
-	if i < 0 || nodes[i].When != schema.WhenUIRealm || !slices.Contains(nodes[i].Input, n.ID) {
-		return false
-	}
-	spec, err := loadOutput[schema.Spec](r, n.ID)
-	if err != nil {
-		return false
-	}
-	ui, _, err := namesUIRealm(r, &spec.Leaves)
-	return err == nil && !ui // an error stops the run at the design, before its gate
+	return i >= 0 && nodes[i].When == schema.WhenUIRealm && slices.Contains(nodes[i].Input, n.ID) && namesNoUIRealm(r, n.ID)
 }
 
 // uncitedSince lists the owner decisions that a spec kept by one of nodes still does not cite: the nodes since the

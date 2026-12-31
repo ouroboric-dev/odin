@@ -79,7 +79,7 @@ func (s *spareRun) goesBack(r *Run, why string) {
 		if !errors.As(err, &closed) {
 			s.t.Fatalf("a session of design: %v", err)
 		}
-		for _, want := range []string{"the step design", "endpoints.claude", why, "ygg run resume " + s.id, "--serve <endpoint>"} {
+		for _, want := range []string{"the step design", "endpoints.claude", why, "such as a rejection: do not give it again", "ygg run resume " + s.id, "--serve <endpoint>"} {
 			if !strings.Contains(err.Error(), want) {
 				s.t.Errorf("the refusal lacks %q: %s", want, err)
 			}

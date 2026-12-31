@@ -1934,12 +1934,16 @@ sandbox opens no host of a provider.
   have cost something.
 - **Before the first session** of each `ygg` that works on a run, it asks for one small request for each model, endpoint,
   program and effort of the steps that are left (R24; `internal/engine/small.go`): those to one endpoint one after the
-  other, the endpoints side by side. The first that fails ends the wait for the others, and no session starts. A 402, or
+  other, the endpoints side by side. A step whose `when` the run already knows to be false, such as the UI design once
+  the spec names no UI leaf, is not asked for. A 5xx and a connection that broke, before the answer or in it, are asked
+  again as often as a session is and with the same waits, and each try's cost counts. A server that used up the gateway's
+  five minutes is not asked again. The first that fails ends the wait for the others, and no session starts. A 402, or
   a 429 that is still there after five minutes, pauses the run (exit code 4). Anything else stops it (exit code 1) and
   spends no attempt. The message names the endpoint, the model, the effort, the steps and the status, and what may help:
   another effort for a 400 or a 500, the model's name for a 404, the credential for a 401, and for no answer or a 503
-  that the model may have to be loaded first. An error inside an answer is judged by its code. An interrupt ends the
-  wait at once. After 15 seconds the terminal says what `ygg` waits for.
+  of a server of the operator's own that the model may have to be loaded first. An error inside an answer is judged by
+  its code. An interrupt ends the wait at once, and the gateway drops its request when it ends with the run. After 15
+  seconds the terminal says what `ygg` waits for.
 - **The engine's client** runs in a process group of its own, so an interrupt of the terminal does not end a removal.
 - **A gateway that ends** while its `ygg` lives is started again alone, and the sessions at the others go on. It comes
   back at the same address, so the firewall's rules stay right. Its first lines are the endpoint, its addresses and a
