@@ -110,6 +110,7 @@ func TestTheSmallRequests(t *testing.T) {
 func TestHowASmallRequestFails(t *testing.T) {
 	t.Parallel()
 	code := func(n int) *gateway.Failure { return &gateway.Failure{Code: &n} }
+	const later = "Such a fault can pass by itself: try again later."
 	for name, c := range map[string]struct {
 		a      gateway.Small
 		err    error
@@ -124,7 +125,9 @@ func TestHowASmallRequestFails(t *testing.T) {
 		"400":                 {gateway.Small{Status: 400}, nil, run.StatusFailed, []string{"it answered 400. It may not take the effort: change roles.planner.reasoning in "}, false},
 		"500":                 {gateway.Small{Status: 500}, nil, run.StatusFailed, []string{"it answered 500, at the last of 4 tries. It may not take the effort"}, false},
 		"404":                 {gateway.Small{Status: 404}, nil, run.StatusFailed, []string{"it answered 404", "endpoints.rack.models.qwen.as"}, false},
-		"403":                 {gateway.Small{Status: 403}, nil, run.StatusFailed, []string{"it answered 403."}, false},
+		"403":                 {gateway.Small{Status: 403}, nil, run.StatusFailed, []string{"it answered 403. This is"}, false},
+		"529":                 {gateway.Small{Status: 529}, nil, run.StatusFailed, []string{"it answered 529, at the last of 4 tries. " + later}, false},
+		"502 inside a 200":    {gateway.Small{Status: 200, Failed: code(502)}, nil, run.StatusFailed, []string{"its answer holds the error 502, at the last of 4 tries. " + later}, false},
 		"an error, no code":   {gateway.Small{Status: 200, Failed: &gateway.Failure{}}, nil, run.StatusFailed, []string{"its answer holds an error with no code"}, false},
 		"half an answer":      {gateway.Small{Status: 200}, nil, run.StatusFailed, []string{"not with one whole answer"}, false},
 		"a refused name":      {gateway.Small{Refused: "a model's name that lets the provider choose"}, nil, run.StatusFailed, []string{"the gateway sent nothing, since it refuses a model's name that lets the provider choose"}, false},
