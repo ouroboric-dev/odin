@@ -72,8 +72,11 @@ func checkModel(name string, m schema.EndpointModel, list endpoint.Model, report
 	default:
 		report("SKIP", "its context is not checked: the list does not say what the server runs with")
 	}
-	if name != schema.EndpointOpenRouter || m.Price == nil {
-		return // no other list has prices
+	if name != schema.EndpointOpenRouter {
+		return // no other list says more
+	}
+	if list.Reasons && slices.Contains(m.Efforts, "off") {
+		report("WARN", "its efforts have off, and the public list says that the model always reasons, so a request with off is refused: take it out")
 	}
 	if list.Price == nil {
 		report("SKIP", "its price is not checked: the public list has none above 0")

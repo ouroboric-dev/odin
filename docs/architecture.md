@@ -1669,7 +1669,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   line is `trackers.<project>.token`. It prints the program alone, never an argument or a value.
 - `ygg doctor` asks each endpoint of the config for its list of models, as `ygg endpoint models` does, with no credential and at no cost
   (`internal/cli/doctor_endpoints.go`). It warns when a `context` is above what the server runs with, when the price of an OpenRouter model
-  differs from the public list, when an endpoint of the operator's own on another machine has a credential and says `paid: false`, and when
+  differs from the public list or its `efforts` have `off` while the model always reasons, when an endpoint of the operator's own on another machine has a credential and says `paid: false`, and when
   its `url` there is `http`. A `SKIP` line says what it could not check: all of `claude`, which gives no list without a credential, and a
   context that the list does not name. An endpoint that does not answer is a warning, never an error.
 - What `ygg doctor` says of credentials, places, adapters and the gateway's image goes by the choices of `roles`, of `replace` and of the
