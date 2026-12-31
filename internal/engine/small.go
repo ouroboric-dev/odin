@@ -210,6 +210,8 @@ func smallRequest(ctx context.Context, r *run.Run, steps []run.Step, got *smallT
 		return stops(says + ". Look whether the server runs. It may also not load a model by a request, or take more than five minutes for it: load the model first")
 	case a.Status == 0:
 		return stops(says + ". Look at the network of this machine, and whether the provider has an outage")
+	case canPass(a):
+		return stops(says + ". Such a fault can pass by itself: try again later")
 	}
 	return stops(says)
 }
