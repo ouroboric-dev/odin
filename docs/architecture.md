@@ -1705,7 +1705,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   asks by hand; a link-local one may not. A run refuses a name that leads to this machine (`internal/gateway`), so this command and `ygg doctor`
   then say so in a line, which shows no address.
 - A config from before endpoints, with `credentials`, `models` or a role's `price` or `images`, starts nothing: it is refused
-  with the lines that take their place. What only reads or cleans a run still takes it (`credentials.LoadOld`), less those keys:
+  with the lines that take their place. `ygg doctor` prints the refusal of a config over several lines, as `ygg run` does: with the line breaks
+  of the refusal, and none that a word of the config or its path holds (`refusal` in `internal/cli/doctor.go`). What only reads or cleans a run still takes it (`credentials.LoadOld`), less those keys:
   `ygg view status`, `ygg run rm`, `ygg run clean`, the dashboard's clean-up and the metrics. A tracker's token is asked for
   as ever, so `ygg run rm` tells the tracker of such a run too, and a `token.command` keeps the rule above. `ygg run report --redact`
   refuses a run whose current config is such a one, since it cannot ask for the credentials that the report must hide.
