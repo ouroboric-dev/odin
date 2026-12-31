@@ -300,10 +300,10 @@ func (c *command) findGraders(d *sandbox.Driver, project string, runs []runcopy.
 }
 
 // findGateways lists the gateway containers and networks that a killed ygg left, by their label, that no live run
-// holds, whatever status the run records. A container that runs or is paused stays, with its network: a gateway whose
-// ygg is gone ends by itself after eight seconds, so one that runs may be fed by a ygg that no lock here shows. These,
-// and what a run holds whose lock cannot be told, are standing: ygg run rm takes no folder of such a run, since the
-// folder is what ties a gateway to its run. Nothing is said when there is none.
+// holds, whatever status the run records. A container that runs or is paused stays, with the run's others and its
+// network: a gateway whose ygg is gone ends by itself after eight seconds, so one that runs may be fed by a ygg that no
+// lock here shows. These, and what a run holds whose lock cannot be told, are standing: ygg run rm takes no folder of
+// such a run, since the folder is what ties a gateway to its run. Nothing is said when there is none.
 func (c *command) findGateways(d *sandbox.Driver, project string, runs []runcopy.Run, report func(level, what, msg string)) (left, standing []leftover) {
 	e := gateway.EngineOf(d, "")
 	all, err := gateway.Leftovers(c.ctx, e)
@@ -314,7 +314,11 @@ func (c *command) findGateways(d *sandbox.Driver, project string, runs []runcopy
 	if len(all) == 0 {
 		return nil, nil
 	}
-	fed := map[string]bool{} // the runs whose gateway runs
+	feeds := func(g gateway.Leftover) bool { return !g.Network && (g.State == "running" || g.State == "paused") }
+	fed := map[string]bool{} // the runs with a gateway that runs, known before the loop: the engine lists them in any order
+	for _, g := range all {
+		fed[g.Run] = fed[g.Run] || feeds(g)
+	}
 	containers := 0
 	for _, g := range all { // the containers come first
 		kind, thing := leftGateway, "gateway container "+g.Name
@@ -339,11 +343,10 @@ func (c *command) findGateways(d *sandbox.Driver, project string, runs []runcopy
 			continue
 		}
 		switch {
-		case fed[g.Run]:
-		case g.State == "running" || g.State == "paused":
-			fed[g.Run] = true
+		case feeds(g):
 			standing = append(standing, l)
 			report("WARN", "gateways", l.stands())
+		case fed[g.Run]:
 		default:
 			l.apply = func(ctx context.Context) error {
 				// A ygg that took the run since the look has a network of this name, with nothing on it yet.

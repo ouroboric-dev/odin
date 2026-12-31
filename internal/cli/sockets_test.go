@@ -111,6 +111,30 @@ func TestWhatAKilledYggLeftOfSeveralEndpoints(t *testing.T) {
 	}
 }
 
+// A gateway that runs may be fed by a ygg that no lock here shows, which is then just starting the others of the run: they
+// stay with it, in whatever order the engine names them.
+//
+// serial: sets YGG_HOME, PATH and XDG_RUNTIME_DIR.
+func TestTheOthersOfARunningGatewayStay(t *testing.T) {
+	runs := [3]string{"ygg-gateway-" + rmA + "-aa", rmA, "running"}
+	for _, state := range []string{"created", "exited"} {
+		other := [3]string{"ygg-gateway-" + rmA + "-bb", rmA, state}
+		for _, list := range [][][3]string{{runs, other}, {other, runs}} {
+			ownRuntime(t)
+			log, project, config, _, _ := cleanWorld(t)
+			stubSays(t, log, "gateways", gatewayJSON(list...))
+			stubSays(t, log, "gateway-networks", networkJSON(rmA))
+			_, out, _ := ygg(t, "run", "clean", "--apply", "--project", project, "--config", config)
+			if got := append(called(log, "podman rm -i "), called(log, "podman network rm ")...); len(got) != 0 {
+				t.Errorf("%v: %q", list, got)
+			}
+			if !strings.Contains(out, runs[0]) {
+				t.Errorf("%v: the running gateway is not named in\n%s", list, out)
+			}
+		}
+	}
+}
+
 // serial: sets YGG_HOME, PATH and XDG_RUNTIME_DIR, and a package variable.
 func TestASocketOfARunThatMayBeLiveStays(t *testing.T) {
 	for what, c := range map[string]struct {

@@ -253,6 +253,43 @@ func TestTheSocketsThatAKilledYggLeft(t *testing.T) {
 	}
 }
 
+// When the second socket cannot be made, the first goes too, and no gateway asks for a credential.
+func TestTheSecondSocketFails(t *testing.T) {
+	t.Parallel()
+	r, _, engines := severalRun(t, filepath.Join(t.TempDir(), "asked"), "127.0.0.1:18081")
+	twin := r.Setup.Config.Endpoints["twin"]
+	twin.URL = "https://127.0.0.1:18081/v1" // after rack, and refused there
+	r.Setup.Config.Endpoints["twin"] = twin
+	if _, err := r.ScratchRunner(ctx, "notes", "notes"); err == nil || !strings.Contains(err.Error(), "endpoints.twin: ") {
+		t.Errorf("the sandbox started: %v", err)
+	}
+	if got := sockets(t, r); len(got) != 0 {
+		t.Errorf("left: %q", got)
+	}
+	if len(engines.Opened) != 0 {
+		t.Error("the gateways were opened")
+	}
+}
+
+func TestTheGatewaysCloseBeforeTheirSockets(t *testing.T) {
+	t.Parallel()
+	r, _, engines := severalRun(t, filepath.Join(t.TempDir(), "asked"), "127.0.0.1:18081")
+	if _, err := r.ScratchRunner(ctx, "notes", "notes"); err != nil {
+		t.Fatal(err)
+	}
+	engines.OnClose = func() {
+		if n := len(sockets(t, r)); n != 2 {
+			t.Errorf("%d sockets while a gateway closes, want both", n)
+		}
+	}
+	if err := r.Close(); err != nil {
+		t.Error(err)
+	}
+	if got := sockets(t, r); engines.Closed != 5 || len(got) != 0 {
+		t.Errorf("%d gateways closed, and left: %q", engines.Closed, got)
+	}
+}
+
 // serial: sets XDG_RUNTIME_DIR.
 func TestNoSocketNoCredential(t *testing.T) {
 	asked := filepath.Join(t.TempDir(), "asked")
