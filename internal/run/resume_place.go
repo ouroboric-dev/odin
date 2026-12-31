@@ -2,9 +2,11 @@ package run
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
@@ -12,16 +14,18 @@ import (
 // config says by now, and only --serve replaces them.
 type goingOn struct {
 	id     string
-	steps  map[string]StepRecord // nil in a run of an older ygg, which takes its places from the config
-	serve  *ServeRecord          // what chose the places
-	left   map[string]bool       // the steps that --serve places anew
-	over   bool                  // the run is done, so ygg run resume refuses it
-	named  string                // what --project names in a printed command
-	config []string              // the --config of a printed command, when the run goes on with another one than it recorded
+	now    []Step                    // the steps as they go on
+	steps  map[string]StepRecord     // nil in a run of an older ygg, which takes its places from the config
+	serve  *ServeRecord              // what chose the places
+	ends   map[string]EndpointRecord // nil in a run of a ygg that kept none
+	left   map[string]bool           // the steps that --serve places anew
+	over   bool                      // the run is done, so ygg run resume refuses it
+	named  string                    // what --project names in a printed command
+	config []string                  // the --config of a printed command, when the run goes on with another one than it recorded
 }
 
 func goesOnFrom(s *State, g *schema.Graph, named string) *goingOn {
-	return &goingOn{id: s.ID, steps: s.Steps, serve: s.Serve, left: stepsLeft(g, s), over: s.Status == StatusDone, named: named}
+	return &goingOn{id: s.ID, steps: s.Steps, serve: s.Serve, ends: s.Endpoints, left: stepsLeft(g, s), over: s.Status == StatusDone, named: named}
 }
 
 // stepsLeft are the steps of the nodes from the position of st on. An expanded foreach node stands for its body once for
@@ -80,22 +84,80 @@ func (g *goingOn) settle(f *schema.Factory, cfgPath, graph string, given *schema
 		}
 		why = fmt.Sprintf("%s it, and %s", plural(servers, "serves", "serve"), by)
 	}
-	if len(servers) > 0 && !g.over {
-		why += ". This gives every step that is left its place again: " + Command(g.named, "run resume", g.id, append([]string{"--serve", strings.Join(g.names(f, st.Name, servers[0]), ",")}, g.config...)...)
+	if serve := g.again(f); serve != nil && !g.over {
+		arg, holds := strings.Join(serve.Default, ","), ""
+		if arg == "" {
+			var entries []string
+			for _, step := range slices.Sorted(maps.Keys(serve.Steps)) {
+				entries = append(entries, step+": "+serve.Steps[step])
+			}
+			arg, holds = "FILE.yaml", ", where FILE.yaml holds: steps: {"+strings.Join(entries, ", ")+"}"
+		}
+		why += ". This gives every step that is left its place again: " + Command(g.named, "run resume", g.id, append([]string{"--serve", arg}, g.config...)...) + holds
 	}
 	return "", why + ". Or " + st.change("model", cfgPath, graph)
 }
 
-// names are the endpoints for a --serve that keeps the other steps where they are and serves the step at at.
-func (g *goingOn) names(f *schema.Factory, step, at string) []string {
-	var out []string
-	for name, rec := range g.steps {
-		if _, has := f.Endpoints[rec.Endpoint]; has && name != step && rec.Endpoint != at && !slices.Contains(out, rec.Endpoint) {
-			out = append(out, rec.Endpoint)
+// again is a --serve that gives each step that has a good place that place again, and one that has none an endpoint that
+// serves it: names in an order that does so, or entries for the steps when no order does. A step without a place goes
+// where its sessions are not billed by use, when it can. It is nil when no endpoint
+// serves one of the steps.
+func (g *goingOn) again(f *schema.Factory) *schema.Serve {
+	serves, at := map[string][]string{}, map[string]string{}
+	var lost []string
+	for _, st := range g.now {
+		if spec, _ := adapters.All.Find(st.Choice.Agent); !spec.NeedsPlace() {
+			continue
+		}
+		servers, was := Servers(f, st.Choice), g.steps[st.Name].Endpoint
+		switch kept := slices.Contains(servers, was); {
+		case len(servers) == 0:
+			return nil
+		case kept && g.left[st.Name]:
+			at[st.Name] = was
+		case !kept:
+			lost = append(lost, st.Name)
+		}
+		serves[st.Name] = servers
+	}
+	for _, step := range lost {
+		servers := slices.Clone(serves[step])
+		slices.SortStableFunc(servers, func(a, b string) int {
+			paid := map[bool]int{true: 1}
+			return paid[f.Endpoints[a].Paid] - paid[f.Endpoints[b].Paid]
+		})
+		for _, name := range append(servers, servers[0]) { // the first one when none lets the others stay by an order
+			if at[step] = name; inOrder(serves, at) != nil {
+				break
+			}
 		}
 	}
-	slices.Sort(out)
-	return append(out, at)
+	if names := inOrder(serves, at); names != nil {
+		return &schema.Serve{Default: names}
+	}
+	return &schema.Serve{Steps: at}
+}
+
+// inOrder puts the endpoints of at, by step, in an order in which each step's comes before any other that serves the step,
+// or returns nil when there is none.
+func inOrder(serves map[string][]string, at map[string]string) []string {
+	rest := slices.Compact(slices.Sorted(maps.Values(at)))
+	var out []string
+	for len(rest) > 0 {
+		i := slices.IndexFunc(rest, func(name string) bool { // no step of an endpoint that is still to come would go to name
+			for step, is := range at {
+				if is != name && slices.Contains(rest, is) && slices.Contains(serves[step], name) {
+					return false
+				}
+			}
+			return true
+		})
+		if i < 0 {
+			return nil
+		}
+		out, rest = append(out, rest[i]), slices.Delete(rest, i, i+1)
+	}
+	return out
 }
 
 // text says who chose, and what: --serve, or the serve of a config.
@@ -114,12 +176,13 @@ func (r *ServeRecord) text() string {
 	return listed(names) + " (" + by + ")"
 }
 
-// changes are the lines that say which steps go on with another agent, model or place than run.json has, and for a run of
-// an older ygg, which recorded no places, where they come from.
-func (g *goingOn) changes(cfgPath string, given bool, now []Step, records map[string]StepRecord) []string {
+// changes are the lines that say which steps go on with another agent, model or place than run.json has, what changed
+// behind the name of a place, and which steps --serve (given) would have moved were they not done. For a run of an older
+// ygg, which recorded no places, they say where these come from.
+func (g *goingOn) changes(f *schema.Factory, cfgPath, graph string, given *schema.Serve, records map[string]StepRecord, ends map[string]EndpointRecord) []string {
 	var lines []string
 	if g.steps == nil {
-		for _, st := range now {
+		for _, st := range g.now {
 			if st.Endpoint != "" {
 				lines = append(lines, st.Name+" at "+st.Endpoint)
 			}
@@ -128,15 +191,27 @@ func (g *goingOn) changes(cfgPath string, given bool, now []Step, records map[st
 			return nil
 		}
 		from := cfgPath
-		if given {
+		if given != nil {
 			from = "--serve"
 		}
 		return []string{fmt.Sprintf("An older ygg started run %s and recorded no places. They come from %s: %s.", g.id, from, strings.Join(lines, ", "))}
 	}
-	for _, st := range now {
-		was, is := g.steps[st.Name].text(), records[st.Name].text()
-		if was != is {
-			lines = append(lines, fmt.Sprintf("The step %s is %s from now on. It was %s.", st.Name, is, was))
+	for _, st := range g.now {
+		was, is := g.steps[st.Name], records[st.Name]
+		if was.text() != is.text() {
+			lines = append(lines, fmt.Sprintf("The step %s is %s from now on. It was %s.", st.Name, is.text(), was.text()))
+		}
+		if st.Endpoint == "" || st.Endpoint != was.Endpoint {
+			continue
+		}
+		if g.left[st.Name] {
+			if line := behind(cfgPath, st.Name, was, is, g.ends[st.Endpoint], ends[st.Endpoint]); line != "" {
+				lines = append(lines, line)
+			}
+		} else if given != nil {
+			if at, _ := settle(f, cfgPath, graph, given, st); at != "" && at != st.Endpoint {
+				lines = append(lines, fmt.Sprintf("The step %s is done and stays at %s, also when a rejection sends the work back to it.", st.Name, st.Endpoint))
+			}
 		}
 	}
 	return lines

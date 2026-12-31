@@ -837,6 +837,13 @@ func TestCanGive(t *testing.T) {
 		t.Fatal("the failing command gave a token")
 	}
 	before := lines(t, runs)
+	moved := func(edit func(*schema.Endpoint)) *schema.Factory {
+		f := config(claude, nil, shop)
+		e := f.Endpoints[schema.EndpointClaude]
+		edit(&e)
+		f.Endpoints[schema.EndpointClaude] = e
+		return f
+	}
 
 	for name, c := range map[string]struct {
 		f         *schema.Factory
@@ -849,6 +856,9 @@ func TestCanGive(t *testing.T) {
 		"a variable that is set":            {f: made, endpoints: atRouter, trackers: []schema.FactoryTracker{docs}, want: true},
 		"a token variable set and empty":    {f: made, trackers: []schema.FactoryTracker{empty}, want: true},
 		"an endpoint with no credential":    {f: made, endpoints: []string{"mine"}, want: true},
+		"claude with another address":       {f: moved(func(e *schema.Endpoint) { e.URL = "https://models.example/v1" }), endpoints: atClaude},
+		"claude with another protocol":      {f: moved(func(e *schema.Endpoint) { e.API = schema.APIOpenAI }), endpoints: atClaude},
+		"another address, not needed":       {f: moved(func(e *schema.Endpoint) { e.URL = "https://models.example/v1" }), endpoints: atRouter, want: true},
 		"an entry with no token":            {f: made, trackers: []schema.FactoryTracker{none}, want: true},
 		"no token, another command":         {f: made, trackers: []schema.FactoryTracker{otherNone}},
 		"an added tracker with no token":    {f: made, trackers: []schema.FactoryTracker{addedNone}},

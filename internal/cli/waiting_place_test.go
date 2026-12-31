@@ -28,16 +28,21 @@ func atPlaces(ctx context.Context, out *buffer) *command {
 func TestAnAnswerThatNeedsAnotherCredential(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		edit func(config, mark string) string
-		back bool
-		says string // what the sender is told when it runs the answer itself
-		asks int    // how often a credential's command has run by then
+		edit  func(config, mark string) string
+		back  bool
+		says  string // what the sender is told when it runs the answer itself, and is refused
+		tells string // and when it is not
+		asks  int    // how often a credential's command has run by then
 	}{
 		"another serve in the config": {edit: func(config, _ string) string { return config + "serve: { default: [home] }\n" }, asks: 1},
 		"another command at the place": {edit: func(config, mark string) string {
 			i := strings.Index(config, "  rack: ")
 			return config[:i] + strings.Replace(config[i:], "echo asked", "echo asked again", 1)
 		}, back: true, asks: 2},
+		"another address at the place": {edit: func(config, _ string) string {
+			i := strings.Index(config, "  rack: ")
+			return config[:i] + strings.Replace(config[i:], "/v1", "/v2", 1)
+		}, back: true, asks: 2, tells: "The endpoint rack of the step build is not as it was: it has another address (endpoints.rack.url in "},
 		"the place is renamed": {edit: func(config, _ string) string { return strings.Replace(config, "  rack: ", "  shelf: ", 1) }, back: true,
 			says: "The run has it at rack, and ", asks: 1},
 	} {
@@ -104,7 +109,7 @@ func TestAnAnswerThatNeedsAnotherCredential(t *testing.T) {
 				s := atPlaces(context.Background(), out)
 				defer s.closeCredentials()
 				code := s.runGroup([]string{"approve", id, before.WaitsAt(), "--seen", before.Stop.Code, "--project", dir, "--config", config, "--no-wait"})
-				if (code == ExitRefused) != (c.says != "") || !strings.Contains(out.String(), c.says) {
+				if (code == ExitRefused) != (c.says != "") || !strings.Contains(out.String(), c.says+c.tells) {
 					t.Errorf("the sender: exit %d:\n%s", code, out)
 				}
 			}

@@ -265,7 +265,13 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		if o.Serve == nil && was.steps != nil {
 			s.serve = was.serve
 		}
-		s.stepsChanged = was.changes(s.ConfigPath, o.Serve != nil, s.Steps, s.stepRecords())
+		if !o.noSessions {
+			ends, err := s.endpointRecords(false)
+			if err != nil {
+				return nil, refusalBeforeSessions{err}
+			}
+			s.stepsChanged = was.changes(s.Config, s.ConfigPath, s.graphName(), o.Serve, s.stepRecords(), ends)
+		}
 	}
 	if err := s.findProject(ctx, o.Project); err != nil {
 		return nil, err
@@ -1699,6 +1705,12 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		unlock()
 		return nil, err
 	}
+	ends, err := setup.endpointRecords(true)
+	if err != nil {
+		l.Close()
+		unlock()
+		return nil, err
+	}
 	now := time.Now().UTC()
 	r := &Run{Project: project, Dir: dir, Setup: setup, Ledger: l, unlock: unlock, State: &State{
 		ID: id, Status: StatusRunning, Mode: setup.Mode,
@@ -1706,7 +1718,7 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		Realms: realmRecords(setup), GraphNamed: &setup.graphNamed, LocalLibraries: setup.localDirs, Set: setup.set, GraphSHA256: setup.GraphSHA256, ProcessSHA256: setup.procSHA256, Fingerprint: setup.fingerprint,
 		Factory:    version.Factory(),
 		ConfigPath: setup.ConfigPath, ConfigSHA256: setup.ConfigSHA256,
-		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: rolesOf(setup.Steps), Steps: setup.stepRecords(), Serve: setup.serve, Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
+		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: rolesOf(setup.Steps), Steps: setup.stepRecords(), Serve: setup.serve, Endpoints: ends, Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
 		Root: setup.Root, ProjectPath: setup.ProjectPath, Leaves: map[string]LeafRecord{},
 		Attempts: map[string]int{}, Reasons: map[string]string{}, Rulings: map[string]string{}, ReasonsGiven: map[string]int{}, RulingsGiven: map[string]int{}, Summaries: map[string]string{},
 		Waived: map[string]bool{}, GuardWaived: map[string]bool{}, GuardShown: map[string]string{}, Judged: map[string]string{}, Warned: map[string]bool{}, Loops: map[string]*LoopRecord{}, Expanded: map[string]bool{}, NewLeaves: map[string]bool{}, Returns: map[string]int{}, Refusals: map[string]string{}, Outputs: map[string]OutputRef{}, Created: now, Updated: now,
@@ -2124,7 +2136,12 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	// What a step uses from now on; the ledger has what each session used. The steps of a run that has ended, or that is only
 	// exported, stay as they were: none runs.
 	if ready && !ended {
-		s.Roles, s.Steps, s.Serve = rolesOf(setup.Steps), setup.stepRecords(), setup.serve
+		ends, err := setup.endpointRecords(true)
+		if err != nil {
+			l.Close()
+			return nil, err
+		}
+		s.Roles, s.Steps, s.Serve, s.Endpoints = rolesOf(setup.Steps), setup.stepRecords(), setup.serve, ends
 		r.Moved = append(r.Moved, setup.stepsChanged...)
 		if note := strings.Join(setup.stepsChanged, " "); note != "" {
 			if len(r.changes) == 0 { // --serve alone changed them

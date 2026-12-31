@@ -117,6 +117,9 @@ func checkReached(engines gateway.Engines, steps []Step) error {
 // was is what a run that goes on has of its places, nil for a new one (goingOn).
 func place(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, was *goingOn, steps []Step) error {
 	pick := func(st Step) (at, why string) { return settle(f, cfgPath, graph, serve, st) }
+	if was != nil {
+		was.now = steps
+	}
 	if was != nil && was.steps != nil {
 		pick = func(st Step) (at, why string) { return was.settle(f, cfgPath, graph, serve, st) }
 	} else if serve == nil {
