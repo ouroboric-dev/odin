@@ -54,6 +54,7 @@ const wrapperSource = `package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -69,6 +70,10 @@ var real, runImage, testImage, standIn, limits, cpuset string
 
 // socket says that the gateway is given a socket to a server of this machine, and so no address.
 var socket bool
+
+// provider is the address of the stand-in that takes the place of the endpoint's provider, and given the hash of the
+// credential in the first line.
+var provider, given string
 
 func refuse(why string) {
 	fmt.Fprintln(os.Stderr, "the test's podman wrapper: "+why)
@@ -89,22 +94,31 @@ func rewrite(line []byte, want string) []byte {
 		switch key {
 		case "endpoint":
 			var e struct {
-				Kind   string
-				Socket json.RawMessage
+				Kind       string
+				Credential string
+				Socket     json.RawMessage
 			}
 			if want != "endpoint" {
 				refuse("a second endpoint")
 			}
-			if json.Unmarshal(m[key], &e) != nil || e.Kind != "claude" && (e.Kind != "own" || e.Socket == nil) {
-				refuse("an endpoint that is neither claude nor a server of this machine")
+			known := json.Unmarshal(m[key], &e) == nil
+			switch {
+			case known && e.Kind == "claude":
+				provider = or("address", standIn)
+			case known && e.Kind == "openrouter" && or("openrouter", "") != "":
+				provider = or("openrouter", "")
+			case known && e.Kind == "own" && e.Socket != nil:
+				socket = true
+			default:
+				refuse("an endpoint that no stand-in takes the place of")
 			}
-			socket = e.Kind == "own"
+			given = fmt.Sprintf("%x", sha256.Sum256([]byte(e.Credential)))
 		case "addresses":
 			var a []string
 			if json.Unmarshal(m[key], &a) != nil || len(a) == 0 {
 				refuse("no address to replace")
 			}
-			return []byte("{\"addresses\":[\"" + or("address", standIn) + "\"]}\n")
+			return []byte("{\"addresses\":[\"" + provider + "\"]}\n")
 		case "begin", "end", "beat", "small":
 		default:
 			refuse("a line that it does not know")
@@ -179,9 +193,15 @@ func main() {
 	if !socket {
 		first = append(first, read("addresses")...)
 	}
-	// Each start of a gateway is a line, for the check that counts them.
+	// Each start of a gateway is a line, for the checks that count them and that ask what each was given.
 	if f, err := os.OpenFile(filepath.Join(filepath.Dir(cpuset), "starts"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-		fmt.Fprintln(f, "gateway")
+		name := ""
+		for _, a := range args {
+			if _, alias, ok := strings.Cut(a, ":alias="); ok {
+				name, _, _ = strings.Cut(alias, ",")
+			}
+		}
+		fmt.Fprintln(f, name, given)
 		f.Close()
 	}
 	begin := []string{"run", "--cpus", "1"}
@@ -324,13 +344,13 @@ func newGatewayRig(t *testing.T, limit time.Duration) *gatewayRig {
 	}
 	module := filepath.Join(strings.TrimSpace(string(out)), "gateway")
 
-	// The test's own certificate, under the provider's name.
+	// The test's own certificate, under the names of the two providers.
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "stand-in"},
-		DNSNames: []string{"api.anthropic.com"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		DNSNames: []string{"api.anthropic.com", "openrouter.ai"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	cert, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)

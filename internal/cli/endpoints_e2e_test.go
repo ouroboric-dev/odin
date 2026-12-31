@@ -11,11 +11,13 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,17 +27,22 @@ import (
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 )
 
-// ownServer answers as a server of the OpenAI protocol whose model calls ygg_submit once, and keeps who asked.
+// ownServer answers as a server of the OpenAI protocol whose model runs the session's command, if it has one, and then
+// calls ygg_submit once. It keeps who asked.
 type ownServer struct {
 	*httptest.Server
 	mu    sync.Mutex
 	asked []string // the path, the header authorization and the model of each request
 	small []int    // which of them were small requests of the gateway's own, which asks for no stream
+	by    []string // the session of each request, "" for one that names none
+	runs  map[string]string
 }
 
-func newOwnServer(t *testing.T) *ownServer {
+var sessionName = regexp.MustCompile(`\[session ([a-z0-9-]+)\]`)
+
+func newOwnServer(t *testing.T, runs map[string]string) *ownServer {
 	t.Helper()
-	o := &ownServer{}
+	o := &ownServer{runs: runs}
 	o.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Model    string
@@ -43,11 +50,17 @@ func newOwnServer(t *testing.T) *ownServer {
 			Messages []struct{ Role string }
 			Tools    []struct{ Function struct{ Name string } }
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || json.Unmarshal(raw, &body) != nil {
 			http.Error(w, "made up", http.StatusBadRequest)
 			return
 		}
+		session := ""
+		if m := sessionName.FindSubmatch(raw); m != nil {
+			session = string(m[1])
+		}
 		o.mu.Lock()
+		o.by = append(o.by, session)
 		if !body.Stream {
 			o.small = append(o.small, len(o.asked))
 		}
@@ -60,9 +73,20 @@ func newOwnServer(t *testing.T) *ownServer {
 			return
 		}
 		delta, finish := map[string]any{"role": "assistant", "content": "ok"}, "stop"
-		if n := len(body.Messages); len(body.Tools) > 0 && n > 0 && body.Messages[n-1].Role != "tool" {
-			delta, finish = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_1", "type": "function",
-				"function": map[string]any{"name": "ygg_submit", "arguments": `{"output":{"summary":"done"}}`}}}}, "tool_calls"
+		done := 0
+		for _, m := range body.Messages {
+			if m.Role == "tool" {
+				done++
+			}
+		}
+		calls := [][2]string{{"ygg_submit", `{"output":{"summary":"done"}}`}}
+		if command := o.runs[session]; command != "" {
+			input, _ := json.Marshal(map[string]any{"command": command, "description": "A step of the check", "timeout": 600000})
+			calls = append([][2]string{{"bash", string(input)}}, calls...)
+		}
+		if len(body.Tools) > 0 && done < len(calls) {
+			delta, finish = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprint("call_", done+1), "type": "function",
+				"function": map[string]any{"name": calls[done][0], "arguments": calls[done][1]}}}}, "tool_calls"
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		say := func(delta map[string]any, finish any) {
@@ -82,7 +106,7 @@ func newOwnServer(t *testing.T) *ownServer {
 // serial: changes the process environment.
 func TestTwoEndpointsOnARealEngine(t *testing.T) {
 	g := newGatewayRig(t, 15*time.Minute)
-	server := newOwnServer(t)
+	server := newOwnServer(t, nil)
 	own := g.token + "-of-the-rack" // made up when the test starts
 	r := g.newRun(t, smokeSpec{nodes: []string{"a:one", "b:two"}, endpoints: "endpoints:\n  claude: {}\n  rack:\n    url: " + server.URL + "/v1\n" +
 		"    paid: false\n    credential: { command: [cat, " + g.write(filepath.Join(g.dir, "rack-credential"), own+"\n", 0o600) + "] }\n" +
