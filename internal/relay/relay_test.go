@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -648,6 +649,69 @@ func TestAPathTooLong(t *testing.T) {
 		t.Errorf("the message holds the path: %v", err)
 	}
 	empty(t, tooLong)
+}
+
+// The form of the path, written out as in TestWhatIsMounted of Gleipnir's gateway/start_test.go, which mounts no other.
+func TestTheFormOfThePath(t *testing.T) {
+	t.Parallel()
+	r := start(t, runtimeFolder(t), server(t, echo))
+	if !regexp.MustCompile(`^/.+/ygg-relay-20261225-100000-abc123-[0-9a-f]{8}/socket$`).MatchString(r.Path()) {
+		t.Errorf("the path is %s", r.Path())
+	}
+}
+
+// The gateway refuses a path that another user can change, or that says more than one thing to the engine. The relay
+// says so first, with the name of what is to be changed.
+func TestThePathToTheRuntimeFolder(t *testing.T) {
+	t.Parallel()
+	address := server(t, echo)
+	for what, c := range map[string]struct {
+		above  string // the name of the folder above
+		mode   os.FileMode
+		linked bool
+		want   string // of the message; empty when the folder is taken
+	}{
+		"a folder of the user's":            {above: "a", mode: 0o755},
+		"one like /tmp":                     {above: "a", mode: 0o777 | os.ModeSticky},
+		"one that others may write in":      {above: "a", mode: 0o757, want: "can be changed by another user"},
+		"one that its group may write in":   {above: "a", mode: 0o775, want: "can be changed by another user"},
+		"a link":                            {above: "a", mode: 0o755, linked: true, want: "is a link"},
+		"a comma":                           {above: "a,b", mode: 0o755, want: "a comma, a quote or a control character"},
+		"a quote":                           {above: `a"b`, mode: 0o755, want: "a comma, a quote or a control character"},
+		"a line feed":                       {above: "a\nb", mode: 0o755, want: "a comma, a quote or a control character"},
+		"a space and a letter not of ASCII": {above: "a é", mode: 0o755},
+	} {
+		// Two folders lie between, so the whole path is looked at and not the next folder alone.
+		top := runtimeFolder(t)
+		above := filepath.Join(top, c.above)
+		runtime := filepath.Join(above, "b", "c")
+		if err := errors.Join(os.MkdirAll(runtime, 0o700), os.Chmod(above, c.mode)); err != nil {
+			t.Fatal(err)
+		}
+		if c.linked {
+			if err := os.Symlink(above, filepath.Join(top, "l")); err != nil {
+				t.Fatal(err)
+			}
+			runtime = filepath.Join(top, "l", "b", "c")
+		}
+		r, err := Start(runtime, run, address)
+		if err == nil {
+			_ = r.Close()
+		}
+		if c.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", what, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "XDG_RUNTIME_DIR") || strings.Contains(err.Error(), top) {
+			t.Errorf("%s: %v", what, err)
+		}
+		if err := RemoveLeft(runtime, run); err != nil { // nothing of ours is there, and a run without a socket goes on
+			t.Errorf("RemoveLeft() with %s = %v", what, err)
+		}
+		empty(t, runtime)
+	}
 }
 
 // dead makes what a killed ygg leaves: the folder and the socket's file, which nobody listens on or holds.

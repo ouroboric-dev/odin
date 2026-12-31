@@ -18,9 +18,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 const (
@@ -144,18 +146,41 @@ func RemoveLeft(runtime, run string) error {
 	return errors.Join(errs...)
 }
 
-// checkRuntime refuses a runtime folder in which another user could put something in the place of ours.
+// checkRuntime refuses a runtime folder in which another user could put something in the place of ours, and one on a path
+// that the gateway would refuse (checkSocket in Gleipnir's gateway/start.go), since only the message here can say what to
+// change.
 func checkRuntime(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return errors.New("XDG_RUNTIME_DIR does not name the user's runtime folder")
 	}
-	st, err := os.Lstat(filepath.Clean(dir)) // with a slash at its end a link would be followed
+	dir = filepath.Clean(dir) // with a slash at its end a link would be followed
+	if strings.ContainsFunc(dir, func(r rune) bool { return r == ',' || r == '"' || unicode.IsControl(r) }) {
+		return errors.New("the path in XDG_RUNTIME_DIR has a comma, a quote or a control character, which the engine cannot " +
+			"mount: set it to a folder without one")
+	}
+	st, err := os.Lstat(dir)
 	if err != nil {
 		return fmt.Errorf("the folder of XDG_RUNTIME_DIR: %w", reason(err))
 	}
 	sys, ok := st.Sys().(*syscall.Stat_t)
 	if !st.IsDir() || !ok || int64(sys.Uid) != int64(os.Geteuid()) || st.Mode().Perm()&0o022 != 0 {
 		return errors.New("XDG_RUNTIME_DIR has to be a folder of this user, no link, that no other user can write in")
+	}
+	for dir != filepath.Dir(dir) {
+		dir = filepath.Dir(dir)
+		st, err := os.Lstat(dir)
+		if err != nil {
+			return fmt.Errorf("a folder above that of XDG_RUNTIME_DIR: %w", reason(err))
+		}
+		if !st.IsDir() {
+			return errors.New("a folder above that of XDG_RUNTIME_DIR is a link: set XDG_RUNTIME_DIR to the path without links")
+		}
+		sys, ok := st.Sys().(*syscall.Stat_t)
+		// Where all may write, as in /tmp, the sticky bit keeps each from the folders of others.
+		if !ok || sys.Uid != 0 && int64(sys.Uid) != int64(os.Geteuid()) || st.Mode().Perm()&0o022 != 0 && st.Mode()&os.ModeSticky == 0 {
+			return errors.New("a folder above that of XDG_RUNTIME_DIR can be changed by another user: set XDG_RUNTIME_DIR to a " +
+				"folder below those that only root and this user can write in, such as /run/user/<user id>")
+		}
 	}
 	return nil
 }
