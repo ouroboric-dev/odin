@@ -1,6 +1,7 @@
 package run
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -269,5 +270,52 @@ func TestNoSocketNoCredential(t *testing.T) {
 	}
 	if _, serr := os.Stat(asked); serr == nil || engines.Images != 0 {
 		t.Error("a credential was asked for, or the engine")
+	}
+}
+
+func TestASmallRequestGoesToThePlaceOfItsStep(t *testing.T) {
+	t.Parallel()
+	r, _, engines := severalRun(t, filepath.Join(t.TempDir(), "asked"), "127.0.0.1:18081")
+	r.Setup.Steps[3].Place.Effort = "high"
+	if _, err := r.ScratchRunner(ctx, "notes", "notes"); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"notes", "tasks-build", "other"} {
+		if a, err := r.Gateway.Small(ctx, step); err != nil || !a.Passed {
+			t.Errorf("Small(%s) = %+v, %v", step, a, err)
+		}
+	}
+	full, err := gatewayModels(r.Setup.Steps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"claude claude-code " + full[0], "rack opencode glimmer high", "openrouter opencode glimmer"}
+	if !slices.Equal(engines.Smalls, want) {
+		t.Errorf("asked for %q, want %q", engines.Smalls, want)
+	}
+	if _, err := r.Gateway.Small(ctx, "script"); err == nil {
+		t.Error("a step that asks no model has a small request")
+	}
+}
+
+// Sessions that begin side by side wait for one call, and an interrupt is not kept as its result.
+func TestBeforeSessions(t *testing.T) {
+	t.Parallel()
+	var r Run
+	stopped, cancel := context.WithCancel(ctx)
+	if err := r.BeforeSessions(stopped, func() error { cancel(); return errors.New("made up") }); !errors.Is(err, context.Canceled) {
+		t.Errorf("BeforeSessions() = %v, want the interrupt", err)
+	}
+	calls, out := 0, make(chan error)
+	for range 5 {
+		go func() { out <- r.BeforeSessions(ctx, func() error { calls++; return errors.New("made up") }) }()
+	}
+	for range 5 {
+		if err := <-out; err == nil || err.Error() != "made up" {
+			t.Errorf("BeforeSessions() = %v", err)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("%d calls", calls)
 	}
 }

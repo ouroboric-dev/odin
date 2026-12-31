@@ -1164,6 +1164,11 @@ type Run struct {
 
 	gateways   *gateways // those that this process opened, which Close ends
 	gatewayErr error     // why they could not be opened
+	before     struct {  // BeforeSessions
+		sync.Mutex
+		done bool
+		err  error
+	}
 }
 
 // Nodes returns the nodes the run walks, in order: the graph's, with each foreach node that has been

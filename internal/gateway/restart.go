@@ -78,7 +78,11 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 	}
 	g.mu.Lock()
 	g.gen = gen // before the first write, so that Close finds it
-	addresses := g.addresses
+	addresses, asked := g.addresses, (*smallLine)(nil)
+	if g.answer != nil { // a small request that is waited for
+		line := g.asked
+		asked = &line
+	}
 	var live []*Session
 	for i := 1; i <= g.count; i++ {
 		if s := g.sessions["s"+strconv.Itoa(i)]; s != nil && !s.over.Load() {
@@ -98,6 +102,9 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 		g.send(gen, s.begin())
 	}
 	g.send(gen, command{Beat: true})
+	if asked != nil {
+		g.send(gen, command{Small: asked})
+	}
 	return gen
 }
 

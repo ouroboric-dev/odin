@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,7 @@ type ownServer struct {
 	*httptest.Server
 	mu    sync.Mutex
 	asked []string // the path, the header authorization and the model of each request
+	small []int    // which of them were small requests of the gateway's own, which asks for no stream
 }
 
 func newOwnServer(t *testing.T) *ownServer {
@@ -37,6 +39,7 @@ func newOwnServer(t *testing.T) *ownServer {
 	o.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Model    string
+			Stream   bool
 			Messages []struct{ Role string }
 			Tools    []struct{ Function struct{ Name string } }
 		}
@@ -45,8 +48,17 @@ func newOwnServer(t *testing.T) *ownServer {
 			return
 		}
 		o.mu.Lock()
+		if !body.Stream {
+			o.small = append(o.small, len(o.asked))
+		}
 		o.asked = append(o.asked, r.URL.Path+" "+r.Header.Get("Authorization")+" "+body.Model)
 		o.mu.Unlock()
+		if !body.Stream {
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "made-up", "object": "chat.completion", "created": 1, "model": body.Model,
+				"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": "ok"}, "finish_reason": "length"}},
+				"usage":   map[string]any{"prompt_tokens": 7, "completion_tokens": 1, "total_tokens": 8}})
+			return
+		}
 		delta, finish := map[string]any{"role": "assistant", "content": "ok"}, "stop"
 		if n := len(body.Messages); len(body.Tools) > 0 && n > 0 && body.Messages[n-1].Role != "tool" {
 			delta, finish = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_1", "type": "function",
@@ -100,10 +112,10 @@ func TestTwoEndpointsOnARealEngine(t *testing.T) {
 
 	// Each server was asked with its own credential, and never with the other's or a placeholder.
 	server.mu.Lock()
-	asked := server.asked
+	asked, small := server.asked, server.small
 	server.mu.Unlock()
-	if len(asked) == 0 {
-		t.Error("nothing reached the server on this machine")
+	if len(asked) < 2 || !slices.Equal(small, []int{0}) {
+		t.Errorf("%d requests reached the server on this machine, and those at %v were small ones; want the first alone", len(asked), small)
 	}
 	for _, a := range asked {
 		if a != "/v1/chat/completions Bearer "+own+" glimmer" {

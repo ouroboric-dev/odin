@@ -29,6 +29,7 @@ type fakeGateway struct {
 	once     sync.Once
 	finished []error // the error of the context of each Finish
 	givenUp  chan struct{}
+	small    func(ctx context.Context, step string) (*gateway.Small, error) // nil: every small request passes
 }
 
 func newFake() *fakeGateway {
@@ -41,6 +42,13 @@ func (f *fakeGateway) Rejected() <-chan struct{} { return f.rejected }
 func (f *fakeGateway) RejectedAt() string        { return cmp.Or(f.at, schema.EndpointClaude) }
 
 func (f *fakeGateway) GivenUp(string) <-chan struct{} { return f.givenUp }
+
+func (f *fakeGateway) Small(ctx context.Context, step string) (*gateway.Small, error) {
+	if f.small == nil {
+		return &gateway.Small{Passed: true, Status: 200}, nil
+	}
+	return f.small(ctx, step)
+}
 
 func (f *fakeGateway) Begin(_ context.Context, key, _ string) (run.GatewaySession, error) {
 	f.mu.Lock()

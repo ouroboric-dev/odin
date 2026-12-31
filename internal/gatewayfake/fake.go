@@ -6,6 +6,7 @@ import (
 	"context"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
@@ -34,6 +35,7 @@ type Engines struct {
 	Programs []string           // of each session that began
 	Places   []string           // the endpoint of each
 	Sessions [][]string         // the models of each session that began
+	Smalls   []string           // the endpoint, program, model and effort of each small request
 	Closed   int
 	running  []*running
 }
@@ -128,6 +130,9 @@ func (r *running) Begin(_ context.Context, program string, models []string) (gat
 
 // Small implements gateway.Running: every small request passes.
 func (r *running) Small(_ context.Context, program, model, effort string) (*gateway.Small, error) {
+	r.e.mu.Lock()
+	defer r.e.mu.Unlock()
+	r.e.Smalls = append(r.e.Smalls, strings.TrimSpace(strings.Join([]string{r.name, program, model, effort}, " ")))
 	return &gateway.Small{Model: model, Program: program, Effort: effort, Passed: true, Status: 200}, nil
 }
 
