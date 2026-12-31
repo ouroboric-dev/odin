@@ -20,8 +20,9 @@ endpoints:
   openrouter:
     models:
       # Example values: take the sizes, the efforts and the price (dollars per million tokens) from the model's page.
+      # This price is that of OpenRouter's public list, https://openrouter.ai/api/v1/models, read on 2026-12-31.
       qwen3.8-27b:
-        { as: qwen/qwen3.8-27b, context: 131072, output: 32768, efforts: [low, medium, high], price: { input: 0.10, output: 0.40 } }
+        { as: qwen/qwen3.8-27b, context: 131072, output: 32768, efforts: [low, medium, high], price: { input: 0.06, output: 1.96, cache_read: 0.059 } }
 roles:
   implementer: { agent: claude-code, model: sonnet }
   reviewer: { agent: opencode, model: qwen3.8-27b }
