@@ -14,8 +14,9 @@ import (
 // --dry-run says where each step would be served and leaves nothing: no copy, no run folder, no container, and no
 // credential's command has run. In a copy of the project and in the project itself.
 //
-// serial: sets HOME and YGG_HOME.
+// serial: sets HOME, YGG_HOME and XDG_RUNTIME_DIR.
 func TestDryRunStartsNothing(t *testing.T) {
+	ownRuntime(t)
 	work := workFolder(t)
 	dir, _ := leafProject(t, nil)
 	mark := filepath.Join(t.TempDir(), "asked")
@@ -24,7 +25,7 @@ func TestDryRunStartsNothing(t *testing.T) {
 	for _, place := range [][]string{nil, {"--disposable-clone"}} {
 		args := append([]string{"--project", dir, "--config", config, "--graph", graph, "--serve", "home", "--dry-run"}, place...)
 		code, out, errOut, box := yggServed(t, args...)
-		if code != ExitDone || !strings.Contains(out, "glimmer") || !strings.Contains(out, "home") || !strings.Contains(out, "Nothing was started. This looked at the config, the steps of the graph and their places alone.") {
+		if code != ExitDone || !strings.Contains(out, "glimmer") || !strings.Contains(out, "home") || !strings.Contains(out, "Nothing was started. This looked only at the config, the steps of the graph, their places, and the hosts that the realms of the project open.") {
 			t.Errorf("%v: exit %d:\n%s%s", place, code, out, errOut)
 		}
 		if strings.Contains(out, "started in") || strings.Contains(out, "run: ") {
@@ -58,6 +59,15 @@ func TestDryRunStartsNothing(t *testing.T) {
 	}
 	if code, _, errOut, _ := yggServed(t, "--project", dir, "--config", config, "--graph", graph, "--serve", "home", "--json"); code != ExitRefused || !strings.Contains(errOut, "--dry-run") {
 		t.Errorf("--json alone: exit %d:\n%s", code, errOut)
+	}
+	open := filepath.Join(t.TempDir(), "open")
+	if err := os.CopyFS(open, os.DirFS(graph)); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(open, "pack.yaml"), strings.Replace(read(t, filepath.Join(open, "pack.yaml")), "egress: [", "egress: [models.example, ", 1))
+	if code, out, errOut, _ := yggServed(t, "--project", dir, "--config", config, "--graph", open, "--serve", "home", "--dry-run"); code != ExitRefused ||
+		!strings.Contains(errOut, "the realm toy-sandbox opens the host of endpoints.rack ") || strings.Contains(out+errOut, "models.example") {
+		t.Errorf("a realm that opens the host of an endpoint: exit %d:\n%s%s", code, out, errOut)
 	}
 
 	// The run itself prints the same table.

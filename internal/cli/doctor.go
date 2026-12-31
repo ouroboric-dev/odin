@@ -179,6 +179,11 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 		choices = choicesOf(factory, graphs)
 		c.checkCredentials(factory, choices, report)
 		c.checkEndpoints(path, factory, report)
+		for _, name := range endpointsOf(factory, choices) {
+			if err := run.RefusedServer(factory.Endpoints[name]); err != nil {
+				report("WARN", "endpoints."+name, "a run that takes a model there is refused: "+err.Error())
+			}
+		}
 	}
 	root := f.root
 	if root == "" {
@@ -200,7 +205,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 	all, hidden, _ := runsOf(project) // an error is of the runs in place, which are read below
 	settled := false                  // no containers of a bump hold a product: git in a product is safe only when this is true
 	if factory != nil {
-		checkRealms(factory, report)
+		checkRealms(factory, choices, report)
 		checkGraphs(path, factory, pins, project, report)
 		checkBudget(factory, report)
 		checkGrader(factory, report)
@@ -341,8 +346,9 @@ func checkConfig(path string, read configReader, report func(level, what, msg st
 
 // checkRealms says which realm leaves the store holds and at which versions, and that each loads: a realm
 // a project pins must load at the pinned version, or its runs stop before they start (change
-// realm-leaf-naming). A config with no realms section is fine: a project just can't pin a realm leaf.
-func checkRealms(f *schema.Factory, report func(level, what, msg string)) {
+// realm-leaf-naming). One that a run with a gateway refuses is a warning, when a choice needs a gateway. A config with no
+// realms section is fine: a project just can't pin a realm leaf.
+func checkRealms(f *schema.Factory, choices []schema.Choice, report func(level, what, msg string)) {
 	if f.Realms == nil {
 		report("WARN", "realms", "no realms section: a project can't pin a realm leaf")
 		return
@@ -353,6 +359,7 @@ func checkRealms(f *schema.Factory, report func(level, what, msg string)) {
 		return
 	}
 	var found []string
+	needed, refused := len(endpointsOf(f, choices)) > 0, false
 	for _, e := range entries {
 		dir := filepath.Join(f.Realms.Dir, e.Name())
 		if _, err := os.Stat(filepath.Join(dir, "pack.yaml")); err != nil {
@@ -367,7 +374,15 @@ func checkRealms(f *schema.Factory, report func(level, what, msg string)) {
 			report("ERROR", "realms", fmt.Sprintf("%s holds the realm %s, so a project can't pin %s", dir, r.Name, e.Name()))
 			continue
 		}
+		if err := run.RefusedRealm(f, r); needed && err != nil {
+			report("WARN", "realms", "a run with a gateway refuses it: "+err.Error())
+			refused = true
+			continue
+		}
 		found = append(found, r.Name+" "+r.Version)
+	}
+	if len(found) == 0 && refused {
+		return
 	}
 	if len(found) == 0 {
 		report("ERROR", "realms", f.Realms.Dir+" holds no realm leaf")
