@@ -71,7 +71,7 @@ func CheckServed(f *schema.Factory, cfgPath, role string) error {
 	}
 	at := Servers(f, c)
 	if len(at) == 0 {
-		return fmt.Errorf("%s. %s", choiceText(c), servedNowhere(f, cfgPath, c, Step{Role: role}.change(cfgPath, "")))
+		return fmt.Errorf("%s. %s", choiceText(c), servedNowhere(f, cfgPath, c, Step{Role: role}.change("model", cfgPath, "")))
 	}
 	if !slices.ContainsFunc(at, func(name string) bool { return gateway.Podman{}.Serves(agent.KindOf(name)) }) {
 		return notReached(c.Agent, at[0])
@@ -82,7 +82,7 @@ func CheckServed(f *schema.Factory, cfgPath, role string) error {
 // servedNowhere says why no endpoint of f serves a choice, and what to add. change says where the choice stands.
 func servedNowhere(f *schema.Factory, cfgPath string, c schema.Choice, change string) string {
 	if spec, _ := adapters.All.Find(c.Agent); spec.API != schema.APIAnthropic {
-		return fmt.Sprintf("No endpoint of %s serves it: add %s, with its context and its output, under endpoints.<name>.models", cfgPath, c.Model)
+		return fmt.Sprintf("No endpoint of %s serves it: add %s, with its context and its output, under endpoints.<name>.models, or %s", cfgPath, c.Model, change)
 	}
 	if _, ok := f.Endpoints[schema.EndpointClaude]; !ok {
 		return fmt.Sprintf("Only the endpoint claude serves %s, and %s does not have it: add claude: {} under endpoints", c.Agent, cfgPath)
@@ -142,7 +142,7 @@ func place(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, steps 
 	for i := range steps {
 		if st := &steps[i]; st.Endpoint != "" {
 			var err error
-			if st.Place, err = placeAt(f, st.Endpoint, st.Choice); err != nil {
+			if st.Place, err = placeAt(f, st.Endpoint, st.Choice, st.change("reasoning", cfgPath, graph)); err != nil {
 				return fmt.Errorf("%s: the step %s (%s) is served at %s, and no other endpoint is tried: %w", cfgPath, st.Name, choiceText(st.Choice), st.Endpoint, err)
 			}
 		}
@@ -172,7 +172,7 @@ func checkEntries(serve *schema.Serve, graph string, steps []Step) error {
 func settle(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, st Step) (at, why string) {
 	servers := Servers(f, st.Choice)
 	if len(servers) == 0 {
-		return "", servedNowhere(f, cfgPath, st.Choice, st.change(cfgPath, graph))
+		return "", servedNowhere(f, cfgPath, st.Choice, st.change("model", cfgPath, graph))
 	}
 	if serve == nil {
 		if len(servers) == 1 {
@@ -226,8 +226,8 @@ func listed(names []string) string {
 
 // placeAt is the place that the endpoint at gives a choice, with the facts of the model there, or the refusal of one
 // that cannot be used: a strict run without the operator's word, a name of a model that no gateway lets through, or an
-// effort that the model does not take.
-func placeAt(f *schema.Factory, at string, c schema.Choice) (agent.Place, error) {
+// effort that the model does not take. change says where the effort stands.
+func placeAt(f *schema.Factory, at string, c schema.Choice, change string) (agent.Place, error) {
 	if err := checkPrivacy(f, at); err != nil {
 		return agent.Place{}, err
 	}
@@ -241,7 +241,7 @@ func placeAt(f *schema.Factory, at string, c schema.Choice) (agent.Place, error)
 	}
 	effort, err := m.Effort(c.Reasoning)
 	if err != nil {
-		return agent.Place{}, err
+		return agent.Place{}, fmt.Errorf("%w; %s", err, change)
 	}
 	p.Model, p.Context, p.Output, p.Images, p.Efforts, p.Effort = m.As, m.Context, m.Output, m.Images, m.Efforts, effort
 	return p, nil
@@ -297,7 +297,7 @@ func checkServed(f *schema.Factory, cfgPath, graph string, steps []Step) error {
 	var faults []error
 	for _, st := range steps {
 		if spec, _ := adapters.All.Find(st.Choice.Agent); spec.NeedsPlace() && len(Servers(f, st.Choice)) == 0 {
-			faults = append(faults, fmt.Errorf("the step %s: %s. %s", st.Name, choiceText(st.Choice), servedNowhere(f, cfgPath, st.Choice, st.change(cfgPath, graph))))
+			faults = append(faults, fmt.Errorf("the step %s: %s. %s", st.Name, choiceText(st.Choice), servedNowhere(f, cfgPath, st.Choice, st.change("model", cfgPath, graph))))
 		}
 	}
 	return errors.Join(faults...)

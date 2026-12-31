@@ -1,6 +1,7 @@
 package run
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
+	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
 // chosen is the choice that graph made for a step.
@@ -302,10 +304,13 @@ func TestEveryStepWithoutAChoiceIsNamed(t *testing.T) {
 	if err == nil {
 		t.Fatal("choose() took steps with no agent and model")
 	}
-	for _, want := range []string{"factory.yaml", "flow/site", "implement (role implementer)", "implement-screens (role reader)", "roles:\n  implementer: {agent: ", "\n  reader: {agent: "} {
+	for _, want := range []string{"factory.yaml", "flow/site", "implement (role implementer)", "implement-screens (role reader)", "roles:\n  reader: {agent: ", "roles.implementer is there with limits alone: give it an agent and a model"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("choose() = %v\nwant %q in it", err, want)
 		}
+	}
+	if strings.Contains(err.Error(), "\n  implementer: ") {
+		t.Errorf("the message says to write a key a second time: %v", err)
 	}
 	if strings.Contains(err.Error(), "plan") {
 		t.Errorf("the message names a step that has one: %v", err)
@@ -327,5 +332,62 @@ func TestEveryStepWithoutAChoiceIsNamed(t *testing.T) {
 	}
 	if got := runFolders(t, project); len(got) > 0 {
 		t.Errorf("a refused run left %v", got)
+	}
+}
+
+// An entry of replace that nothing in the run uses is said: a slip in the graph's name costs money in silence.
+func TestAReplaceForAnotherGraphIsSaid(t *testing.T) {
+	t.Parallel()
+	f := choiceConfig(t, entryPlanner+entryImplementer+entryReader, "replace:\n  site: { planner: { agent: claude-code, model: sonnet }, reader: { agent: claude-code, model: sonnet } }\n"+
+		"  flow/other: { planner: { agent: claude-code, model: sonnet } }\n  flow/site: { reader: { agent: claude-code, model: sonnet } }\n")
+	steps, err := choose(f, "factory.yaml", "flow/site", choiceGraph())
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := choiceNotes(f, "factory.yaml", "flow/site", steps)
+	want := "Not used in this run, which is of the graph flow/site: replace.flow/other.planner, replace.site.planner, replace.site.reader in factory.yaml."
+	if !slices.Contains(notes, want) {
+		t.Errorf("the run says:\n%s\nwant the line:\n%s", strings.Join(notes, "\n"), want)
+	}
+}
+
+// The adapter itself gets the limits of the entry for its role, and never the options of an entry that did not choose it.
+func TestWhatTheAdapterIsMadeWith(t *testing.T) {
+	t.Parallel()
+	g := &schema.Graph{Nodes: []schema.Node{{ID: "build", Kind: schema.KindAgent, Role: "implementer"}}}
+	cfg := filepath.Join(t.TempDir(), "factory.yaml")
+	put := func(more string) *schema.Factory { return choiceConfig(t, entryImplementer, more) }
+	putFile(t, filepath.Dir(cfg), "s.yaml", string(mustRead(t, filepath.Join(toySandbox(t), "script.yaml"))))
+	if _, err := planSteps(put(""), cfg, "flow/site", nil, g); err != nil {
+		t.Fatalf("the entry's own agent does not get its options: %v", err)
+	}
+	if _, err := planSteps(put("replace: { flow/site: { implementer: { agent: scripted, model: none } } }\n"), cfg, "flow/site", nil, g); err == nil || !strings.Contains(err.Error(), "script") {
+		t.Errorf("the agent that replace chose has the options of the entry: %v", err)
+	}
+	limits := choiceConfig(t, "  implementer: { agent: claude-code, model: opus, inactivity: 2m }\n", "")
+	entry := limits.Roles["implementer"]
+	entry.Inactivity = "not a time" // an adapter refuses it, so this one was given it
+	limits.Roles["implementer"] = entry
+	if _, err := planSteps(limits, cfg, "flow/site", nil, g); err == nil || !strings.Contains(err.Error(), "not a time") {
+		t.Errorf("the adapter was not given the entry's limit: %v", err)
+	}
+}
+
+// Only a graph that the resolver wrote may have a choice at a step (ruling 27). A person's pack with one is refused, by
+// Prepare itself too.
+func TestAPlainPackWithAChoiceAtAStepIsRefused(t *testing.T) {
+	t.Parallel()
+	pack := t.TempDir()
+	if err := os.CopyFS(pack, os.DirFS(toySandbox(t))); err != nil {
+		t.Fatal(err)
+	}
+	text := string(mustRead(t, filepath.Join(pack, "graph.yaml")))
+	putFile(t, pack, "graph.yaml", strings.Replace(text, "role: planner,", "role: planner, choice: { agent: claude-code, model: opus, graph: flow/site },", 1))
+	o := Options{Project: treetest.Project(t, "repos/app"), Config: sandboxConfig(t, claudeRole, "endpoints:\n  claude: {}\n"), Graph: pack,
+		Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)}
+	for name, check := range map[string]func() error{"CheckGraph": func() error { return CheckGraph(o, nil) }, "Prepare": func() error { _, err := Prepare(ctx, o); return err }} {
+		if err := check(); err == nil || !strings.Contains(err.Error(), "choice") {
+			t.Errorf("%s() = %v, want the refusal of choice", name, err)
+		}
 	}
 }

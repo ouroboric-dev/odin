@@ -51,15 +51,15 @@ func (st Step) text() string {
 	return choiceText(st.Choice) + " at " + st.Endpoint
 }
 
-// change says what to change for another model at the step: where its choice stands.
-func (st Step) change(cfgPath, graph string) string {
+// change says what to change for another key of the step's choice, such as model: where what chose it stands.
+func (st Step) change(key, cfgPath, graph string) string {
 	switch {
 	case st.Replaced:
-		return fmt.Sprintf("change replace.%s.%s.model in %s", graph, st.Role, cfgPath)
+		return fmt.Sprintf("change replace.%s.%s.%s in %s", graph, st.Role, key, cfgPath)
 	case st.Graph != "":
 		return fmt.Sprintf("the graph %s chose it: put another choice under replace.%s.%s in %s", st.Graph, graph, st.Role, cfgPath)
 	}
-	return fmt.Sprintf("change roles.%s.model in %s", st.Role, cfgPath)
+	return fmt.Sprintf("change roles.%s.%s in %s", st.Role, key, cfgPath)
 }
 
 // byEntry says that the config's entry for the role chose.
@@ -127,7 +127,7 @@ func choose(f *schema.Factory, cfgPath, graph string, g *schema.Graph) ([]Step, 
 		}
 	}
 	if len(none) > 0 {
-		return nil, noChoice(none, cfgPath, graph)
+		return nil, noChoice(f, none, cfgPath, graph)
 	}
 	return steps, nil
 }
@@ -144,19 +144,28 @@ func checkAgent(name string, f *schema.Factory) error {
 }
 
 // noChoice is the refusal of the steps that nobody gave an agent and a model, all in one message, with what to add.
-func noChoice(steps []Step, cfgPath, graph string) error {
-	var names, lines []string
+func noChoice(f *schema.Factory, steps []Step, cfgPath, graph string) error {
+	var names, lines, there []string
 	for _, st := range steps {
 		names = append(names, fmt.Sprintf("%s (role %s)", st.Name, st.Role))
-		if line := "\n  " + st.Role + ": {agent: <agent>, model: <model>}"; !slices.Contains(lines, line) {
+		if _, ok := f.Roles[st.Role]; ok { // to add its line would write the key twice
+			if said := "roles." + st.Role + " is there with limits alone: give it an agent and a model."; !slices.Contains(there, said) {
+				there = append(there, said)
+			}
+		} else if line := "\n  " + st.Role + ": {agent: <agent>, model: <model>}"; !slices.Contains(lines, line) {
 			lines = append(lines, line)
 		}
 	}
-	return fmt.Errorf("these steps of the graph %s have no agent and no model: %s. The graph does not choose them, and neither does %s. Add to it:\nroles:%s",
-		graph, strings.Join(names, ", "), cfgPath, strings.Join(lines, ""))
+	todo := strings.Join(there, " ")
+	if len(lines) > 0 {
+		todo = strings.TrimSpace(todo + " Add to it:\nroles:" + strings.Join(lines, ""))
+	}
+	return fmt.Errorf("these steps of the graph %s have no agent and no model: %s. The graph does not choose them, and neither does %s. %s",
+		graph, strings.Join(names, ", "), cfgPath, todo)
 }
 
-// choiceNotes are the lines in which a run says what replace changed, and which words of roles it does not use.
+// choiceNotes are the lines in which a run says what replace changed, and which words of roles and entries of replace it
+// does not use.
 func choiceNotes(f *schema.Factory, cfgPath, graph string, steps []Step) []string {
 	var notes []string
 	byRole := map[string][]Step{}
@@ -202,6 +211,17 @@ func choiceNotes(f *schema.Factory, cfgPath, graph string, steps []Step) []strin
 			note += " Its inactivity counts."
 		}
 		notes = append(notes, note)
+	}
+	var unused []string // a config may serve several graphs, so this refuses nothing
+	for _, other := range slices.Sorted(maps.Keys(f.Replace)) {
+		for _, role := range slices.Sorted(maps.Keys(f.Replace[other])) {
+			if other != graph {
+				unused = append(unused, "replace."+other+"."+role)
+			}
+		}
+	}
+	if len(unused) > 0 {
+		notes = append(notes, fmt.Sprintf("Not used in this run, which is of the graph %s: %s in %s.", graph, strings.Join(unused, ", "), cfgPath))
 	}
 	return notes
 }

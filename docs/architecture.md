@@ -870,7 +870,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   refused before its copy of the project and its folder for: steps that nobody gives an agent and a model, all in one
   message with the lines to add; an entry of `replace` for a role that the graph lacks; and an agent of a graph that this
   `ygg` does not know, or that needs a sandbox where the config has none. A run says each role that `replace` changed, with
-  what it was, and which words of an entry in `roles` it does not use. Only the graph of a process pack is read with a
+  what it was, and which words of an entry in `roles` and which entries of `replace` it does not use. A refusal names what
+  chose the value: `replace`, the graph or `roles`. Only the graph of a process pack is read with a
   choice at a step (`schema.ParseRunGraph`, `graphmap.Parse`); in a pack that a person writes, it stands under `roles`.
   The sessions still find their adapter by the role, so a role whose steps have two models or two
   endpoints is refused.
