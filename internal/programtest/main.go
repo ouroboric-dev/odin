@@ -9,8 +9,8 @@ import (
 )
 
 // machines are the programs of the machine that act for the person who uses it: agents, container engines, and those that
-// hold or give credentials.
-var machines = []string{"claude", "codex", "opencode", "pi", "podman", "docker", "devcontainer", "gh", "glab", "secret-tool", "kwallet-query",
+// hold or give credentials. No code of Odin names the commands of a host of repositories (internal/remote).
+var machines = []string{"claude", "codex", "opencode", "pi", "podman", "docker", "devcontainer", "secret-tool", "kwallet-query",
 	"security", "pass", "gopass", "op", "bw", "rbw", "vault", "gcloud", "aws", "az", "hf", "uvx", "sudo", "nvidia-ctk", "npm", "npx"}
 
 // Main runs the tests of a package, for its TestMain, so that none reaches one of these programs through PATH: a program
