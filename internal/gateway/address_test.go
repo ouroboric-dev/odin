@@ -64,6 +64,8 @@ func TestAnAddressThatIsRefused(t *testing.T) {
 		"192.0.2.7 ::1":          machine,
 		"192.0.2.7 2001:db8::20": machine,
 		elsewhere:                "",
+		"100.64.0.1":             "", // 100.64.0.0/10 is what Tailscale gives the machines of a home network
+		"100.127.255.254":        "",
 		// IPv6 of another machine is left out, since a gateway has none.
 		"192.0.2.7 2001:db8::1 64:ff9b::192.0.2.8 2002:c000:207::1": "",
 	} {
@@ -152,6 +154,39 @@ func TestTheSecondLookup(t *testing.T) {
 	// It is shown again after a good one.
 	set("127.0.0.1")
 	waitFor(t, "a second line", func() bool { return len(shown()) == 2 })
+}
+
+// The addresses that a refused look-up keeps are the last good ones: a gateway that is started again gets them.
+func TestTheLastGoodAddressesAreKept(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	o := w.options()
+	o.refresh = 10 * time.Millisecond
+	open(t, o)
+	set := func(list string) { w.mu.Lock(); defer w.mu.Unlock(); w.addresses = addrs(list) }
+	lookups := func() int { w.mu.Lock(); defer w.mu.Unlock(); return w.lookups }
+	const last = `{"addresses":["192.0.2.8","192.0.2.9"]}`
+	set("192.0.2.8 192.0.2.9")
+	waitFor(t, "the second addresses", func() bool { return slices.Contains(w.lines(), last) })
+	set("192.0.2.7 127.0.0.1")
+	before := lookups()
+	waitFor(t, "three more look-ups", func() bool { return lookups() > before+3 })
+	w.restart(t, 1)
+	if got := w.sent(2); len(got) < 2 || got[1] != last {
+		t.Errorf("the gateway that was started again got %q", got)
+	}
+}
+
+// A server in a container has an address that leads nowhere from the gateway's: the message says what to write.
+func TestAServerInAContainer(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	w.addresses = addrs("10.88.0.4")
+	_, err := w.options().withDefaults().lookUp(t.Context(), "models.example", "")
+	if want := "models.example leads to 10.88.0.4, so no gateway may reach it: this is in the network podman of the container engine; " +
+		"for a server in a container, publish its port on this machine and name it by localhost and that port in the url"; err == nil || err.Error() != want {
+		t.Errorf("%v\nwant %s", err, want)
+	}
 }
 
 // The first look-up comes before the run's network, which can be given a subnet that holds the address.
