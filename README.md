@@ -259,7 +259,7 @@ the engine. `--folder` and `--engine` together ask nothing; `--yes` takes the so
 The config folder is `$YGG_HOME`, else `~/.ygg`, and holds `config.yaml`, `workspaces.yaml`, `projects.yaml`, the dashboard
 key and index and the operator's model list and credentials file. The XDG variables are not read for it. A `YGG_HOME` that is not
 an absolute path is refused. One file set is outside the config folder: the spend journal, which the daily caps read. It is in
-the folder `budget.journal` of `factory.yaml` names, else `$XDG_STATE_HOME/ygg/spend`, else `~/.local/state/ygg/spend`. `YGG_HOME`
+the folder `budget.journal` of `factory.yaml` names, else `$XDG_STATE_HOME/ygg/spend`, else `~/.local/state/ygg/spend`. That folder also has `endpoint-marks.key`, with which a resume sees that an endpoint has another address, since no run records one. `YGG_HOME`
 does not move it, on purpose: a run with another `YGG_HOME` still counts against the same daily caps. To move to another
 machine, copy that folder with the config folder, or the day's spend starts at zero there.
 

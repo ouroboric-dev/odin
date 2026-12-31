@@ -895,10 +895,19 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the model of each step again, with `replace`, and serves each step at the endpoint that `run.json` recorded. The config's
   `serve` of today changes nothing. A step whose agent asked no model before goes by the recorded `serve`.
   - An endpoint that the config lacks, or that does not serve the step's model any more, refuses the command. It names the
-    step, the place, and the `ygg run resume --serve` that gives a place.
+    step, the place, and the `ygg run resume --serve` that gives a place. That command moves no step that is left and has a
+    good place: its names stand in an order that keeps each, and where no order does, the message gives the lines of a run
+    file (`goingOn.again`). A step without a place goes where its sessions are not billed by use, when it can.
   - `ygg run resume --serve` gives new places to the steps of the nodes from the run's position on, by the checks of a new
     run, and takes the place of the recorded `serve`. A step that is done keeps its place while that serves it, since a
-    rejection can send the work back to it.
+    rejection can send the work back to it; a line says so when `--serve` names another one.
+  - A server that changed under its name does not stop the run, since the operator wrote it: for each step that is left at
+    the endpoint a line says what is new there, of its address, protocol, `paid`, `private`, the context and where its
+    credential comes from. `run.json` holds no address: `endpoints` has a mark of it and one of the credential's source
+    (`endpoint_mark.go`), made with a key in the folder of the spend journal (`endpoint-marks.key`), which no run's folder
+    has. Without that key the line says that `ygg` cannot tell.
+  - A process that waits gives an answer back to its sender when the address, the protocol or the credential's source of one of
+    the run's endpoints changed (`Holder.CanGive`): a credential is used only at the server that it was asked for.
   - Each step that goes on with another agent, model or place is said in a line, which the ledger keeps in the note of
     `config_changed`; the event stands there for `--serve` alone too. The lines come once: `run.json` then has the new ones.
   - A run of an older `ygg` recorded no places: it takes them from the config, says so and records them.
