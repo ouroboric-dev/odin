@@ -287,7 +287,7 @@ func TestACleanScreenIsDrawnKeptAndPasses(t *testing.T) {
 	up := c.sandbox.Ups[0]
 	folder := filepath.Join(c.r.Dir, "render", "ui-design")
 	if up.Name != "render/ui-design/midgard-react" || !up.Scratch || !strings.Contains(up.Stack, "golang:1.26.7") || up.Leaf != folder ||
-		len(up.Egress) != 0 || len(up.Services) != 0 || up.Models != nil || up.GitDir != "" {
+		len(up.Egress) != 0 || len(up.Services) != 0 || len(up.Gateways) != 0 || up.GitDir != "" {
 		t.Errorf("the sandbox of the drawing is %+v", up)
 	}
 	// The folder holds what Odin wrote: the pages with what they load, and the rules.

@@ -29,7 +29,8 @@ type Engines struct {
 	mu       sync.Mutex
 	Images   int               // the calls of HasImage
 	Opened   []gateway.Options // of each Open
-	Tokens   []string          // what each Open's Token gave
+	Tokens   []string          // what each Open's Token gave; "" for an endpoint that needs none
+	Programs []string          // of each session that began
 	Sessions [][]string        // the models of each session that began
 	Closed   int
 }
@@ -60,9 +61,12 @@ func (e *Engines) Open(ctx context.Context, _ string, _ sandbox.Config, _ string
 			return nil, err
 		}
 	}
-	token, err := o.Token(ctx)
-	if err != nil {
-		return nil, err
+	token := ""
+	if o.Token != nil {
+		var err error
+		if token, err = o.Token(ctx); err != nil {
+			return nil, err
+		}
 	}
 	e.Tokens = append(e.Tokens, token)
 	return &running{e: e, rejected: make(chan struct{}), givenUp: make(chan struct{})}, nil
@@ -82,15 +86,21 @@ type running struct {
 	givenUp  chan struct{}
 }
 
-func (r *running) Begin(_ context.Context, models []string) (gateway.Try, error) {
+func (r *running) Begin(_ context.Context, program string, models []string) (gateway.Try, error) {
 	r.e.mu.Lock()
 	r.e.Sessions = append(r.e.Sessions, slices.Clone(models))
+	r.e.Programs = append(r.e.Programs, program)
 	n, hook := len(r.e.Sessions), r.e.OnBegin
 	r.e.mu.Unlock()
 	if hook != nil {
 		hook()
 	}
 	return &try{r: r, placeholder: "made-up-placeholder-" + strconv.Itoa(n)}, nil
+}
+
+// Small implements gateway.Running: every small request passes.
+func (r *running) Small(_ context.Context, program, model, effort string) (*gateway.Small, error) {
+	return &gateway.Small{Model: model, Program: program, Effort: effort, Passed: true, Status: 200}, nil
 }
 
 func (r *running) Rejected() <-chan struct{} { return r.rejected }

@@ -43,14 +43,14 @@ type givenUpError struct{ text string }
 func (e *givenUpError) Error() string        { return e.text }
 func (e *givenUpError) Is(target error) bool { return target == ErrGivenUp }
 
-// spawn starts a gateway at address, "" for any, and writes its first lines: the token, the addresses, a begin for each
+// spawn starts a gateway at address, "" for any, and writes its first lines: the endpoint, its addresses, a begin for each
 // live session, and only then a beat, since the gateway listens at the first beat.
 func (g *Gateway) spawn(ctx context.Context, address, token string) *generation {
 	gen := &generation{ready: make(chan struct{}), gone: make(chan struct{})}
 	// The limit is for the engine's calls of the start: the gateway lives on past it.
 	limit, cancel := context.WithTimeout(ctx, g.o.startWait)
 	proc, err := g.o.start(limit, g.o.Engine, gleipnir.Spec{Run: g.o.Run, Network: g.network, Name: name, Port: port,
-		Sessions: g.o.Sessions, Address: address})
+		Sessions: g.o.Sessions, Address: address, Socket: g.o.Socket})
 	cancel()
 	if err != nil {
 		gen.why, gen.reason = err, err.Error()
@@ -91,8 +91,9 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 	}
 	g.working.Add(1)
 	go g.read(gen)
-	g.send(gen, command{Token: token})
-	g.send(gen, command{Addresses: addresses})
+	for _, c := range g.opening(token, addresses) {
+		g.send(gen, c)
+	}
 	for _, s := range live {
 		g.send(gen, s.begin())
 	}

@@ -227,7 +227,7 @@ func TestASessionOfTheNewGatewayDidNotMeetTheEnd(t *testing.T) {
 	g := open(t, w.options())
 	got := make(chan *Session, 1)
 	go func() {
-		s, err := g.Begin(context.Background(), []string{"m"})
+		s, err := g.Begin(context.Background(), "claude-code", []string{"m"})
 		if err != nil {
 			t.Error(err)
 		}
@@ -369,7 +369,7 @@ func TestGuardsOfARestart(t *testing.T) {
 		begin(t, g)
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
-		if _, err := g.Begin(ctx, []string{"m"}); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := g.Begin(ctx, "claude-code", []string{"m"}); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("a third session beside two: %v", err)
 		}
 	})

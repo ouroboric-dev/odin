@@ -27,6 +27,9 @@ import (
 // The token of every test. It is made up.
 const madeUp = "made-up-token-0123456789abcdef"
 
+// The first line of the gateway for claude, in a run that is not strict.
+const firstLine = `{"endpoint":{"kind":"claude","credential":"` + madeUp + `","strict":false}}`
+
 // world is a fake engine and a fake gateway: what ygg ran and what it wrote, and what answers.
 type world struct {
 	mu sync.Mutex
@@ -339,8 +342,8 @@ func (w *world) options() Options {
 		Engine: gleipnir.Engine{Podman: "podman", Env: []string{"CONTAINER_HOST=unix:///made-up"}, Work: os.TempDir()},
 		Run:    "20261225-100000-abc123", Sessions: 3, Needed: true,
 		Resume: "ygg run resume 20261225-100000-abc123", retryWait: time.Millisecond, goneWait: 20 * time.Millisecond,
-		Token: func(context.Context) (string, error) { return madeUp, nil },
-		beat:  10 * time.Millisecond, podman: w.podman, start: w.start,
+		Name: "claude", Token: func(context.Context) (string, error) { return madeUp, nil },
+		beat: 10 * time.Millisecond, podman: w.podman, start: w.start,
 		own: func(a netip.Addr) (bool, error) { return slices.Contains(addrs("127.0.0.1 ::1"), a), nil },
 		lookup: func(context.Context, string) ([]netip.Addr, error) {
 			w.mu.Lock()
@@ -365,7 +368,7 @@ func begin(t *testing.T, g *Gateway) *Session {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	s, err := g.Begin(ctx, []string{"claude-sonnet-5"})
+	s, err := g.Begin(ctx, "claude-code", []string{"claude-sonnet-5"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +387,7 @@ func TestTheOrderOfTheLines(t *testing.T) {
 	g := open(t, w.options())
 	got := make(chan *Session)
 	go func() {
-		s, err := g.Begin(t.Context(), []string{"claude-sonnet-5"})
+		s, err := g.Begin(t.Context(), "claude-code", []string{"claude-sonnet-5"})
 		if err != nil {
 			t.Error(err)
 		}
@@ -400,11 +403,11 @@ func TestTheOrderOfTheLines(t *testing.T) {
 	if _, err := s.End(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"token", "addresses", "beat", "begin", "end"}; !slices.Equal(w.keys(), want) {
+	if want := []string{"endpoint", "addresses", "beat", "begin", "end"}; !slices.Equal(w.keys(), want) {
 		t.Errorf("ygg wrote %q, want %q", w.keys(), want)
 	}
 	lines := w.lines()
-	if lines[0] != `{"token":"`+madeUp+`"}` || lines[1] != `{"addresses":["192.0.2.7"]}` || lines[2] != `{"beat":true}` {
+	if lines[0] != firstLine || lines[1] != `{"addresses":["192.0.2.7"]}` || lines[2] != `{"beat":true}` {
 		t.Errorf("the first lines: %q", lines[:3])
 	}
 	to := s.Gateway()
@@ -686,7 +689,7 @@ func TestWhatIsLeftIsRemoved(t *testing.T) {
 	if n := len(calls); calls[n-1] != "network rm ygg-gw-"+run || !strings.HasPrefix(calls[n-2], "remove ") {
 		t.Errorf("Close ran %q", calls)
 	}
-	if _, err := g.Begin(t.Context(), []string{"m"}); err == nil {
+	if _, err := g.Begin(t.Context(), "claude-code", []string{"m"}); err == nil {
 		t.Error("a session began on a closed gateway")
 	}
 	if err := g.Close(); err != nil {
@@ -739,7 +742,7 @@ func TestWhatIsLeftIsRemoved(t *testing.T) {
 		good(w, key, value, say)
 	}
 	g = open(t, w.options())
-	if _, err := g.Begin(t.Context(), []string{"m"}); err == nil || !strings.Contains(err.Error(), "no line for too long") {
+	if _, err := g.Begin(t.Context(), "claude-code", []string{"m"}); err == nil || !strings.Contains(err.Error(), "no line for too long") {
 		t.Errorf("Begin() on a gateway that ends = %v", err)
 	}
 }

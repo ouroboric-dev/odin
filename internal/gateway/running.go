@@ -27,7 +27,10 @@ type Try interface {
 
 // Running is the gateway of a run that goes, as the run uses it.
 type Running interface {
-	Begin(ctx context.Context, models []string) (Try, error)
+	// Begin starts a session of program (agent.Spec.Program) that may ask for models.
+	Begin(ctx context.Context, program string, models []string) (Try, error)
+	// Small has the gateway send one small request of its own, and says what it came to.
+	Small(ctx context.Context, program, model, effort string) (*Small, error)
 	Rejected() <-chan struct{}
 	GivenUp() <-chan struct{}
 	// Sandbox is what a sandbox that can hold a session is told of the gateway.
@@ -90,8 +93,8 @@ func (Podman) Open(ctx context.Context, engine string, cfg sandbox.Config, dir s
 // running is a Gateway as Running: its Begin returns the interface.
 type running struct{ *Gateway }
 
-func (r running) Begin(ctx context.Context, models []string) (Try, error) {
-	s, err := r.Gateway.Begin(ctx, models)
+func (r running) Begin(ctx context.Context, program string, models []string) (Try, error) {
+	s, err := r.Gateway.Begin(ctx, program, models)
 	if err != nil {
 		return nil, err
 	}
