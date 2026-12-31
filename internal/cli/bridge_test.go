@@ -196,16 +196,17 @@ func TestBridgeRefusesWhatItCannotRunBeforeItStartsAnything(t *testing.T) {
 }
 
 // The adapter stops the factory when spend passes its budget, but the factory should never plan to.
-func TestACapOfThePaidRolesAboveTheTasksBudgetIsRefused(t *testing.T) {
+func TestACapOfThePaidEndpointsAboveTheTasksBudgetIsRefused(t *testing.T) {
 	t.Parallel()
-	paid := &schema.Factory{Roles: map[string]schema.Role{"implementer": {Agent: "opencode", Model: "openrouter/x"}}, Budget: schema.Budget{PerRun: schema.Cap{USD: 50}}}
+	models := map[string]schema.EndpointModel{"x": {As: "made-up/x"}}
+	paid := &schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointOpenRouter: {Paid: true, Models: models}}, Budget: schema.Budget{PerRun: schema.Cap{USD: 50}}}
 	if err := checkTaskBudget(paid, 10); err == nil || !strings.Contains(err.Error(), "50") {
 		t.Errorf("checkTaskBudget(paid $50, $10) = %v; want a refusal that names the cap", err)
 	}
 	if err := checkTaskBudget(paid, 100); err != nil {
 		t.Errorf("checkTaskBudget(paid $50, $100) = %v", err)
 	}
-	sub := &schema.Factory{Roles: map[string]schema.Role{"implementer": {Agent: "claude-code", Model: "sonnet"}}, Budget: schema.Budget{PerRun: schema.Cap{USD: 50}}}
+	sub := &schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {}}, Budget: schema.Budget{PerRun: schema.Cap{USD: 50}}}
 	if err := checkTaskBudget(sub, 10); err != nil {
 		t.Errorf("a subscription's dollar figure is not a cap: checkTaskBudget() = %v", err)
 	}
@@ -405,7 +406,7 @@ func TestNoCredentialCommandOutlivesYggBridge(t *testing.T) {
 	}
 	planner := regexp.MustCompile(`(?m)^  planner:.*$`)
 	body := planner.ReplaceAllString(read(t, config), "  planner: { agent: claude-code, model: sonnet }") +
-		"sandbox:\n  engine: unix:///nonexistent/podman.sock\ncredentials:\n  claude:\n    command: [sh, " + tool + "]\n"
+		"sandbox:\n  engine: unix:///nonexistent/podman.sock\nendpoints:\n  claude:\n    credential:\n      command: [sh, " + tool + "]\n"
 	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

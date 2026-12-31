@@ -14,13 +14,11 @@ import (
 
 // The sandbox that draws the prototype pages of a fanout (change ui-design-quality, the measured check) runs factory
 // code on a session's markup, so it is given the least there is: the UI realm's image, one folder of the run that Odin
-// wrote, and no network. The run has model APIs to open, a model server and a realm with services; none of them
-// reaches this sandbox.
+// wrote, and no network. The run has a realm with registries and services; none of them reaches this
+// sandbox.
 func TestTheRenderSandboxHasNoNetworkAndMountsOnlyTheRunsRenderFolder(t *testing.T) {
 	t.Parallel()
 	r, fake := gallery(t, apiServices)
-	r.Setup.Sandbox.Hosts = []string{"api.anthropic.com"}
-	r.Setup.Sandbox.Models = &gungnir.ModelServer{Network: "ygg-models", Name: "models", Port: 8080}
 	web := webRealm(t, r)
 	if web.Pack.Sandbox == nil || len(web.Pack.Sandbox.Egress) == 0 || len(web.Pack.Services) == 0 {
 		t.Fatalf("the test needs a realm with registries and services of its own, and has %+v, %+v", web.Pack.Sandbox, web.Pack.Services)

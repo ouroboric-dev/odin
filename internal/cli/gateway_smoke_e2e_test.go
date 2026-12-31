@@ -57,11 +57,11 @@ const sandboxLabel = "dev.ouroboric.ygg.run"
 
 // smokeSpec is one run: nodes as "id:session", which run one after the other.
 type smokeSpec struct {
-	nodes   []string
-	token   *string // nil: the made-up token
-	model   string  // of the role; "" is sonnet
-	config  string  // more lines of the config
-	sandbox string  // more lines of the realm's pack
+	nodes     []string
+	token     *string // nil: the made-up token
+	model     string  // of the role; "" is sonnet
+	endpoints string  // the endpoints of the config; claude with its usual variable when empty
+	sandbox   string  // more lines of the realm's pack
 	// loop: a loop in a leaf, with the sessions of its implementer and of its two reviewers, which run side by side
 	loop []string
 	// project makes the person's project, and leaf is the leaf of it that the loop works in and the work is merged in. Without them the project has
@@ -138,10 +138,14 @@ func (g *gatewayRig) newRun(t *testing.T, spec smokeSpec) *smokeRun {
 		}
 	}
 	g.write(filepath.Join(r.realm, "graph.yaml"), graph, 0o644)
+	endpoints := spec.endpoints
+	if endpoints == "" {
+		endpoints = "endpoints:\n  claude: {}\n"
+	}
 	r.config = g.write(filepath.Join(d, "cfg", "factory.yaml"), "mode: unattended\nroles:\n  planner: { agent: claude-code, model: "+model+" }\n"+
 		"  implementer: { agent: claude-code, model: "+model+" }\n  reviewer: { agent: claude-code, model: "+model+" }\n"+
 		"budget:\n  journal: "+r.journal+"\n  per_run: { tokens: 90000000, turns: 1000 }\n  per_day: { tokens: 90000000, turns: 2000 }\n"+
-		"sandbox:\n  engine: "+g.socket+"\n  mounts: [ { host: "+g.tree+", engine: "+g.tree+" } ]\n"+spec.config, 0o644)
+		"sandbox:\n  engine: "+g.socket+"\n  mounts: [ { host: "+g.tree+", engine: "+g.tree+" } ]\n"+endpoints, 0o644)
 	for _, dir := range []string{r.home, r.work, r.journal} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -849,7 +853,7 @@ touch out/looked; env; ps -ef 2>/dev/null; sleep 30`
 	// A command gives the token, so it is in no environment at all.
 	none := ""
 	r := g.newRun(t, smokeSpec{nodes: []string{"a:hostile"}, token: &none,
-		config: "credentials:\n  claude:\n    command: [cat, " + token + "]\n"})
+		endpoints: "endpoints:\n  claude:\n    credential:\n      command: [cat, " + token + "]\n"})
 	r.start()
 	r.until("the hostile step", func() bool { return r.has("a", "looked") })
 	r.nowhere("while the hostile session runs", token)
@@ -1461,7 +1465,7 @@ func rejected(t *testing.T, g *gatewayRig) {
 	g.order(t, map[string]any{"*": map[string]any{"status": 401, "type": "authentication_error"}})
 	own := len(g.reached("none")) // the requests that carry no session
 	r := g.newRun(t, smokeSpec{nodes: []string{"a:all"}}).start()
-	r.ends(ExitFailed, 3*time.Minute, "credentials.claude", "rejected the token", "Replace it")
+	r.ends(ExitFailed, 3*time.Minute, "endpoints.claude", "rejected the token", "Replace it")
 	r.nowhere("after a provider that answers 401")
 	// The first 401 answers the session, and the second the gateway's own small request: the run stops there.
 	confirms := g.reached("none")[own:]
@@ -1614,7 +1618,7 @@ func shortToken(t *testing.T, g *gatewayRig) {
 		token := token
 		r := g.newRun(t, smokeSpec{nodes: []string{"a:short"}, token: &token}).start()
 		code, out := r.wait(3 * time.Minute)
-		if code == ExitDone || !strings.Contains(out, "credentials.claude") && !strings.Contains(out, "CLAUDE_CODE_OAUTH_TOKEN") {
+		if code == ExitDone || !strings.Contains(out, "endpoints.claude") && !strings.Contains(out, "CLAUDE_CODE_OAUTH_TOKEN") {
 			t.Errorf("a token of %d characters: exit %d\n%s", len(token), code, out)
 		}
 		if token != "" {

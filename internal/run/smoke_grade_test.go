@@ -55,17 +55,14 @@ func TestTheGraderSmokeRealmPreparesWithRealAgentsAndRealCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config, tasks, suites := realExample(t, nil)
+	config, tasks, suites := realExample(t, func(s string) string { return servedNow(t, s) })
 	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: config, Graph: smoke, Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	loop, last := s.Graph.Nodes[0], s.Graph.Nodes[len(s.Graph.Nodes)-1]
-	if loop.Kind != "loop" || last.Kind != "grade" || s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" {
+	if loop.Kind != "loop" || last.Kind != "grade" || s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "claude-code" {
 		t.Errorf("first node %+v, last node %+v, agents %v", loop, last, s.Agents)
-	}
-	if strings.Join(s.Sandbox.Hosts, ",") != "openrouter.ai" { // Claude Code reaches the run's gateway, and no host
-		t.Errorf("egress %v: the scratch egress is the model API of the role on OpenRouter and nothing else", s.Sandbox.Hosts)
 	}
 	// Every session has a turn cap and a time cap in the graph; the run has token, turn and dollar caps.
 	if loop.MaxTurns != 40 || time.Duration(loop.Timeout) != 20*time.Minute || len(loop.Reviewers) != 1 ||
@@ -104,7 +101,7 @@ func TestTheRealExampleNeedsItsDollarCaps(t *testing.T) {
 // setting named, and the four it lists load into the role.
 func TestTheFactoryFileRefusesAnUnknownReasoning(t *testing.T) {
 	t.Parallel()
-	reviewer := "reviewer: { agent: opencode, model: openrouter/qwen/qwen3.8-27b }"
+	reviewer := "reviewer: { agent: opencode, model: qwen3.8-27b }"
 	for _, v := range []string{"low", "medium", "high", "off"} {
 		config, _, _ := realExample(t, func(s string) string {
 			return strings.Replace(s, reviewer, strings.TrimSuffix(reviewer, " }")+", reasoning: "+v+" }", 1)

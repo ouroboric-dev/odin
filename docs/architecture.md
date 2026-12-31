@@ -440,7 +440,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Keeps the records of a run in the project that it works in: a commit that holds `.factory` as anything but a folder, or a link or a
   repository in it, is refused (`run.CheckRecords`), the start commit before a copy is made and `HEAD` for a run in place. In place, a link that git
   does not have may lead out of the project, and not to another place in it.
-- Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
+- Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session at a `paid` endpoint
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A
   loop node is Jormungandr's loop with Odin's steps: sessions, checks, ledger lines and `run.json`.
@@ -621,11 +621,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `yaml` fence, whole: Odin never cuts a task's words (B-176). `init` creates the leaves the spec stage named from
   their realms' templates and records the pins. Scratch sessions (the nodes marked `scratch: true`: the design, spec,
   plan and reuse-review stages and the conformance check) run in a Gleipnir sandbox on the factory layer,
-  the stack every session shares, never on a realm's stack; the model APIs of their adapters are their
-  only egress. A loop's implementers and reviewers are no scratch sessions. An implementer runs in the leaf's
+  the stack every session shares, never on a realm's stack, and open no host: a session reaches its
+  model through the run's gateway. A loop's implementers and reviewers are no scratch sessions. An implementer runs in the leaf's
   sandbox, on the realm's stack. Each reviewer runs in a sandbox of its own on the leaf (`run.ReviewRunner`, change
   reviewers-side-by-side): `review/<leaf>/<reviewer id>`, the leaf mounted read-only, the factory layer with no
-  stack and no service, and the model APIs as its only egress. It starts the first time the reviewer is asked, is
+  stack, no service and no host to reach. It starts the first time the reviewer is asked, is
   recorded in `run.json` like a leaf's, serves the reviewer's later rounds, and stops when Advance returns. A
   command in a sandbox empties its HOME and kills what is left after it, so no two sessions share one.
   The reviewers of an attempt run side by side while every cap is under 80% used (`loopSteps.SideBySide`);
@@ -725,7 +725,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the reason, before any screen session.
   - The render sandbox (`run.RenderRunner`). It is a scratch sandbox on the UI realm's stack, named
     `render/<fanout>/<realm>`. It mounts one folder that only Odin writes, `render/<fanout>/` in the run folder. It
-    has no egress host, no model API, no model server, no service and no git dir. It is recorded in `run.json` like
+    has no egress host, no service and no git dir. It is recorded in `run.json` like
     a leaf's sandbox, so Advance, a resume and `ygg doctor` stop it. A command that ends kills every process of the
     container, so one sandbox draws one screen at a time: a lock for each render folder guards it. In a parallel
     fanout the command runs with the lock of the run's state let go.
@@ -862,10 +862,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     in the page's header and mark the shell there (`uireview.Review.Shells`). No screen is marked for the fault of
     its shell. The gate stops, and is approved and rejected, as before.
 - Builds each role's adapter in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
-  role's agent and calls its `New` with the factory's privacy, the model list and the config folder, and names no
-  adapter itself. `ReadsImages` and the hosts a sandbox opens come from the same specs, and so do the warnings of
-  `ygg doctor` (the prices of a role on OpenRouter, an `ANTHROPIC_API_KEY` that a claude-code session never receives);
-  the loader of factory.yaml (`cli.loadFactory`) takes the registry too. A role's optional `inactivity` (a Go duration
+  role's agent and calls its `Make` with the role's settings, the place that serves it (`PlaceOf`), the factory's privacy
+  and the config folder, and names no adapter itself. An adapter is given no credential and no variable of `ygg`'s
+  environment. The place of Claude Code is the endpoint `claude`; a config without it is refused, with the lines to add,
+  and so is a role on `opencode` or `pi`, which no endpoint serves yet. Both refusals come before the run is recorded, for
+  a role that the graph uses. `ReadsImages` comes from the same specs, and so do the warnings of `ygg doctor` (an
+  `ANTHROPIC_API_KEY` that a claude-code session never receives), which names each role that no endpoint serves; the loader of factory.yaml (`cli.loadFactory`) takes the registry too. A role's optional `inactivity` (a Go duration
   from 30s to 1h; gungnir checks it when factory.yaml loads) is the time a session may print no event before the adapter
   ends it, for opencode and for claude-code. Unset keeps the adapter's default: 5 minutes for opencode, none for
   claude-code; a scripted role ignores it.
@@ -1379,21 +1381,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   spaces); with `--config FACTORY` it adds `ENGINE_WEIGHTS` and `ENGINE_STATE`, those two paths mapped through the
   factory's `sandbox.mounts` with `sandbox.Config.MapPath` (the Podman machine sees host files only through them),
   and refuses, with nothing on stdout, a factory with no sandbox section, a path no mount covers, or a mapped path
-  that is not plain; `models.Ready` still writes `<state>/allowed` on the host path), `ygg models sources FILE` prints, for each model in sorted name order and each file of its `download` in the list's
+  that is not plain), `ygg models sources FILE` prints, for each model in sorted name order and each file of its `download` in the list's
   order, the line `<model> <repo> <revision or main> <path>` (a model with no `download` prints nothing; a bad list is
   refused with nothing on stdout), for the setup script to fetch; `ygg models image [--cuda-arch N]`
   prints the tag of the model server's image without building it (the tag `build` with the same value prints: another
   architecture gives another tag), and `ygg models build [--cuda-arch N]` builds the
-  image (`Driver.BuildModels`) and prints the tag. `ygg doctor` checks each local role (`checkModels`): the list
-  not holding the model is an error; a server that does not answer at the host URL (it names
-  `scripts/ygg-models.sh start`), or a model network that `podman network inspect` does not call internal, is a
-  warning, and so are roles that name more than one local model (a run may use only one). A config with no local role
-  adds no line.
-- Runs one local model per run (local-models spec §3.9). `Prepare` reads the model list only when a graph role is
-  local, and refuses a graph whose local roles name more than one model, or one the list lacks. `Start` and a resume
-  (`Open`, `OpenWith`: resume, approve, reject) call `Ready` on the model server before any sandbox starts, so no
-  session's time limit pays for the load; a done run and the bridge's export (`OpenForExport`) run no session and never
-  call it. The leaf and scratch sandboxes join the model network; the snapshot, grader and deps sandboxes never do.
+  image (`Driver.BuildModels`) and prints the tag. The config names no model list: `ygg models` takes `--models`, or
+  `models.yaml` of the config folder, and `ygg doctor --models` and `--gpu` look at that default place alone. No run uses
+  the server, and no sandbox joins its network.
 - Knows a live run, or a live bump, by its lock file (`internal/lock`). Who takes a lock writes one line into the file,
   `<pid> <start>` and a line feed: its process id, and field 22 of that process's `/proc/<pid>/stat`. `lock.Take` and
   the clean's own `takeLock` do it through `lock.WriteHolder`. The entry stays after the release, so a reader
@@ -1487,33 +1482,35 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 
 ### Credentials
 
-- One holder serves the credentials of a `ygg` process (`internal/credentials`): `claude`, `openrouter` and each
-  tracker's token. For a credential whose config names a command, it runs the program with its arguments and no
-  shell, with the environment of `ygg` less every credential variable (`CLAUDE_CODE_OAUTH_TOKEN`,
-  `OPENROUTER_API_KEY`, each tracker's `token_env`, and `YGG_TRACKER_TOKEN`), its standard error on the standard error of `ygg`, and reads
+- One holder serves the credentials of a `ygg` process (`internal/credentials`): each endpoint's, by the endpoint's
+  name, and each tracker's token. An endpoint's `credential` names a command or a variable (`env`). Without one,
+  `claude` and `openrouter` read their usual variables, `CLAUDE_CODE_OAUTH_TOKEN` and `OPENROUTER_API_KEY`, and an endpoint
+  of the operator's own needs no credential. For a credential whose config names a command, it runs the program with its arguments and no
+  shell, with the environment of `ygg` less every credential variable (the two usual
+  ones, each `credential.env`, each tracker's `token_env`, and `YGG_TRACKER_TOKEN`), its standard error on the standard error of `ygg`, and reads
   the credential from its standard output, less one trailing line end. It runs the command at the first need and at
   most once in the life of the process. The command runs under no caller's context: a caller that is cancelled stops
-  waiting, and the command goes on and answers the others. For a credential with no command it reads the environment variable
-  (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`, the tracker's `token_env`).
+  waiting, and the command goes on and answers the others. For a credential with no command it reads its environment variable.
 - Every program that `ygg` starts on the host gets an environment without `CLAUDE_CODE_OAUTH_TOKEN`,
-  `OPENROUTER_API_KEY`, `YGG_TRACKER_TOKEN` and each variable that a tracker's `token_env` names. The program keeps the
+  `OPENROUTER_API_KEY`, `YGG_TRACKER_TOKEN` and each variable that an endpoint's `credential.env` or a tracker's `token_env` names. The program keeps the
   environment it was started with for the holder and for `report --redact`, and takes those variables out of its own:
-  the three fixed names before it starts anything, a `token_env` name as soon as `ygg` reads a config that names it.
+  the three fixed names before it starts anything, any other name as soon as `ygg` reads a config that names it.
   The names come from the file's bytes, so a config that does not load gives them too (`ygg doctor` still starts an
   engine from one), and so does the work folder's config that `ygg models` reads for itself. A config that loads gives
   them from its parsed form as well, so that no spelling the loader takes is missed. The host's checks, `oasdiff`, the
   tracker's adapter and the sandbox's engine calls get only the variables each names for itself.
-- The accepted limit: a command that reads no config cannot know a tracker's `token_env` name, so its children keep
-  that variable; the three fixed names are always removed. Such are `ygg init`, `ygg project sync`,
+- The accepted limit: a command that reads no config cannot know the names that a config gives, so its children keep
+  those variables; the three fixed names are always removed. Such are `ygg init`, `ygg project sync`,
   `ygg library pin`, `ygg layers check` and `ygg layers show`, whose git reads a layer with it, `ygg run rm --no-containers`, and
   `ygg dashboard serve` until it has loaded a run's config.
-- A `token_env` must look like the name of a secret, since `ygg` takes it out of its own environment: its name holds
+- A `token_env`, and an endpoint's `credential.env`, must look like the name of a secret, since `ygg` takes it out of its own environment: its name holds
   `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`, or ends in `_PAT`, in any letter case (the rule by which a
   report takes a variable for a secret). Any other, such as `PATH`, `HOME` or `XDG_STATE_HOME`, is never taken out,
   and the config is refused: `<file>: trackers: project "<name>": token_env <NAME> does not look like the name of a
-  secret: such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL, or ends in _PAT`.
-- Two programs get a credential: the session, to which the adapter gives the one it needs, and a `ygg` that the
-  dashboard or the graph editor starts, which gets the environment the server was started with, so that it works when
+  secret: such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL, or ends in _PAT`. The refusal of an endpoint's
+  variable does not repeat it, since a person may have put the credential itself there.
+- No session and no adapter gets a credential: the run's gateway holds the one of `claude`. A `ygg` that the
+  dashboard or the graph editor starts gets the environment the server was started with, so that it works when
   the source is the environment. The adapter of the tracker is handed its token as `YGG_TRACKER_TOKEN`.
 - The environment is the weakest source: the system still shows the environment a process was started with, in
   `/proc/<pid>/environ`, to every process of the same user for as long as `ygg` lives, whatever `ygg` takes out of it
@@ -1531,18 +1528,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   them names for a token.
 - An answer the command has given is returned to every later caller, one whose own context has ended too. When `ygg`
   ends, a command that still runs is killed, with the processes below it, and waited for: no command outlives `ygg`.
-- The agent adapters take each credential from the holder, never from the environment of `ygg`: `claude-code` takes
-  `claude`, and `opencode` and `pi` take `openrouter` on a model that is not `local/<name>`.
 - `ygg run`, and each command that takes a run up again (`resume`, `retry`, `approve`, `reject`), refuses before it
   starts a session or records anything when a credential it needs fails: its command fails, or it has no source (the
-  config names no command for it and its variable is not set). It asks for the credentials of the roles of the run's
-  graph, on a resume too, and, for a run of a tracker item only, for the token of the run's project, by its
-  `token.command` or its `token_env`. A role on a local model, a credential that no role of the graph uses, and the
+  config names no command for it and its variable is not set). It asks for the credentials of the endpoints that
+  serve the roles of the run's graph (`Setup.Endpoints`), on a resume too, and, for a run of a tracker item only, for the token of the run's project, by its
+  `token.command` or its `token_env`. An endpoint that serves no role of the graph, and the
   tracker's token of a run with no item are not asked for, and neither does opening a run to run no session (an
   export, or a run that is done) ask for any. A resume takes the source that the config names then.
 - That check looks first at every variable, which costs nothing, and only then runs the commands, once each. The
-  refusal of a credential with no source reads `credentials.claude: CLAUDE_CODE_OAUTH_TOKEN is not set: name a command
-  under credentials.claude, or set the variable`, and for a tracker `trackers.<project>.token: <NAME> is not set: name
+  refusal of a credential with no source reads `endpoints.claude.credential: CLAUDE_CODE_OAUTH_TOKEN is not set: name a
+  command under endpoints.claude.credential, or set the variable`, and for a tracker `trackers.<project>.token: <NAME> is not set: name
   a command under trackers.<project>.token, or set the variable`. A credential's variable that is empty is not set; a
   `token_env` variable that is set and empty passes, since the adapter is handed it as it is.
 - A run that is refused this way is left as it was: nothing is written to its files and no kept tracker update is sent
@@ -1551,9 +1546,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   and before any role's command runs; a `token.command` of the tracker runs for that reading.
 - A command that exits with a failure, prints nothing, prints more than 64 KiB or does not end within five minutes
   fails the `ygg` command that needed it. The message names the credential and the program and never holds the
-  command's output: `credentials.claude: the command op failed: exit status 1`. When `ygg` has no terminal on its
+  command's output: `endpoints.claude.credential: the command op failed: exit status 1`. When `ygg` has no terminal on its
   standard input the message adds that the secret tool may need to be unlocked first.
-- `ygg` refuses a config in which `credentials` or a tracker's `token` names a command when the config file, or any
+- `ygg` refuses a config in which an endpoint's `credential` or a tracker's `token` names a command when the config file, or any
   link followed to it (a file's or a folder's), lies inside a git work tree: a folder that holds `.git`, or any folder
   below one. A link that can be edited would choose the file. The message:
   `<file>: a credential's command may only be named in a config outside every repository`.
@@ -1561,10 +1556,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   read, such as a pipe, is taken only when it names no command. The message:
   `<file>: a credential's command may only be named in a config file whose place can be checked`.
 - Both refusals come when the config is loaded, before any command or session runs.
-- `ygg doctor` names the source of each credential that a role's agent or a tracker entry of the project's config needs,
-  and runs no credential's command: `credentials.claude: from the command op` or `credentials.claude: from the
+- `ygg doctor` names the source of the credential of each endpoint that serves a role, and of each tracker entry,
+  and runs no credential's command: `endpoints.claude.credential: from the command op` or `endpoints.claude.credential: from the
   environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source`, with a warning when that variable is not set. A tracker's
-  line is `credentials.trackers.<project>`. It prints the program alone, never an argument or a value.
+  line is `trackers.<project>.token`. It prints the program alone, never an argument or a value.
 
 ## A run that waits
 
@@ -1689,8 +1684,8 @@ the provider.
 - **Who gets it.** The sandboxes that can hold a session: a leaf's, a reviewer's and a scratch one. A snapshot and a
   drawing get none.
 - **Refused before a session starts,** and before the credential's command runs: a role whose model the gateway's lists
-  lack (the message names the role, the known models and what to change in `factory.yaml`), a realm or role that opens `api.anthropic.com` to a sandbox, a
-  model server or a service named `ygg-gateway`, no sandbox section, and an engine without the gateway's image (the
+  lack (the message names the role, the known models and what to change in `factory.yaml`), a realm that opens `api.anthropic.com` to a sandbox, a
+  service named `ygg-gateway`, no sandbox section, and an engine without the gateway's image (the
   message names `ygg sandbox build`). `ygg doctor` reports each role with a model that the lists lack. A paused run goes
   on after the model is changed in `factory.yaml`, since a resume takes a changed config.
 
@@ -1707,7 +1702,7 @@ the provider.
   A network that a sandbox is still on stops the run with a message that names `ygg doctor` and `ygg run clean`, so
   `ygg` opens the gateway after it stopped the sandboxes that the run recorded. A token with fewer than 20 characters,
   or with a space or a character that is not printable ASCII, stops the run with a message that names
-  `credentials.claude`.
+  the endpoint `claude`.
 - **The addresses.** `ygg` looks up `api.anthropic.com` on the host and takes the IPv4 addresses alone, and again every
   five minutes. A first look-up that gives none stops the run. A later one keeps those of before.
 - **The network** `ygg-gw-<run>` is internal and has no IPv6. `ygg` asks the engine about it before the gateway starts,
@@ -1757,8 +1752,7 @@ the provider.
 - **`ygg sandbox build`** builds the gateway's image, once for all realms, and prints its tag. It builds it after the
   stacks and the services, so a failure takes none of them, and leaves an image that is there.
 - **`ygg doctor`** says, when a role needs a gateway, whether the engine has that image, and else the command that builds
-  it. It names each role whose session is still given a credential that its agent can read,
-  such as `opencode` on OpenRouter. It names the gateway containers and networks that are left, found by the label
+  it. It names the gateway containers and networks that are left, found by the label
   `dev.ouroboric.ygg.gateway`. The label alone does not decide: the run is a run id, and the names are
   `ygg-gateway-<run>-…` and `ygg-gw-<run>`. A label's text is printed with no control character.
 - **`ygg run clean`** removes the gateway container and network of a run of the project that no `ygg` works on, whatever

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -230,20 +231,18 @@ func TestARepairSessionOfAReviewGetsThePictures(t *testing.T) {
 	}
 }
 
-// A run whose reviewer declares screens is refused before the UI design when the role's adapter reads no images,
-// whatever the role's images flag says; one that reads them goes on to the design.
+// A run whose reviewer declares screens is refused before the UI design when the role's adapter reads no images;
+// one that reads them goes on to the design.
 func TestAReviewerWithoutImagesRefusesAUIRun(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
-		roles string // the roles of factory.yaml
-		reads *bool  // the wrapper that stands for the adapter; nil leaves the scripted adapter
+		reads *bool // the wrapper that stands for the adapter; nil leaves the scripted adapter
 		ok    bool
 	}{
-		{"an adapter that reads none", defaultRoles, nil, false},
-		{"the flag alone, with an adapter that reads none", strings.Replace(defaultRoles, "reviewer: { agent: scripted,", "reviewer: { images: true, agent: scripted,", 1), nil, false},
-		{"an adapter that says it reads none", defaultRoles, new(false), false},
-		{"an adapter that reads images", defaultRoles, new(true), true},
+		{"an adapter that reads none", nil, false},
+		{"an adapter that says it reads none", new(false), false},
+		{"an adapter that reads images", new(true), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -252,7 +251,7 @@ func TestAReviewerWithoutImagesRefusesAUIRun(t *testing.T) {
 			realms[0].files["u.md"] = "Design the interface.\n"
 			realms[0].files["p.md"] = "Build.\n"
 			realms[1].files["p.md"] = "Build.\n"
-			r := startRealms(t, realmsSetup{nodes: screensNodes, realms: realms, design: dir, roles: tc.roles,
+			r := startRealms(t, realmsSetup{nodes: screensNodes, realms: realms, design: dir, roles: defaultRoles,
 				leaves: map[string]string{"repos/web": "midgard-react", "repos/api": "helheim-go"},
 				script: "steps:\n" + step("spec", uiSpec(t)) + step("ui-design", scriptOutput(t, schema.ContractUI, stateUI()))})
 			if tc.reads != nil {
@@ -279,23 +278,9 @@ func TestAReviewerWithoutImagesRefusesAUIRun(t *testing.T) {
 	}
 }
 
-// ygg doctor asks the configuration, not the adapter: claude-code reads images, opencode when the role says so, and
-// no other adapter does. ScreenRoles lists the roles whose sessions declare screens, once each.
-func TestTheConfigSaysWhichRolesReadImages(t *testing.T) {
+// ScreenRoles lists the roles whose sessions declare screens, once each.
+func TestTheRolesWhoseSessionsDeclareScreens(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		role schema.Role
-		want bool
-	}{
-		{schema.Role{Agent: "claude-code", Model: "opus"}, true},
-		{schema.Role{Agent: "opencode", Model: "qwen/qwen3.8-27b"}, false},
-		{schema.Role{Agent: "opencode", Model: "qwen/qwen3.8-27b", Images: true}, true},
-		{schema.Role{Agent: "scripted", Model: "none", Images: true}, false},
-	} {
-		if got := ReadsImages(tc.role); got != tc.want {
-			t.Errorf("ReadsImages(%+v) = %v, want %v", tc.role, got, tc.want)
-		}
-	}
 	g, err := schema.ParseGraph("g.yaml", []byte("name: g\nversion: 1.0.0\nschema: 2\nnodes:\n"+screensNodes))
 	if err != nil {
 		t.Fatal(err)
@@ -413,21 +398,22 @@ func TestARoleInAForeachBodyWithoutImagesRefusesAUIRun(t *testing.T) {
 // TestReadsImagesTable is the "reads images" column of the capability table of the agent-adapters spec (§4.1).
 func TestReadsImagesTable(t *testing.T) {
 	t.Parallel()
+	at := func(kind string, images bool) agent.Place { return agent.Place{Kind: kind, Model: "m", Images: images} }
 	for _, tc := range []struct {
-		name string
-		role schema.Role
-		want bool
+		agent string
+		place agent.Place
+		want  bool
 	}{
-		{"claude-code", schema.Role{Agent: "claude-code", Model: "opus"}, true},
-		{"claude-code with images: false", schema.Role{Agent: "claude-code", Model: "opus", Images: false}, true},
-		{"opencode", schema.Role{Agent: "opencode", Model: "qwen/qwen3.8-27b"}, false},
-		{"opencode with images: true", schema.Role{Agent: "opencode", Model: "qwen/qwen3.8-27b", Images: true}, true},
-		{"scripted", schema.Role{Agent: "scripted", Model: "none"}, false},
-		{"scripted with images: true", schema.Role{Agent: "scripted", Model: "none", Images: true}, false},
-		{"an unknown agent", schema.Role{Agent: "nothing", Model: "x", Images: true}, false},
+		{"claude-code", at(schema.EndpointClaude, false), true}, // a place at claude says nothing of images
+		{"opencode", at(schema.EndpointOpenRouter, false), false},
+		{"opencode", at(schema.EndpointOpenRouter, true), true},
+		{"pi", at(agent.OwnEndpoint, false), false},
+		{"pi", at(agent.OwnEndpoint, true), true},
+		{"scripted", agent.Place{}, false},
+		{"an unknown agent", at(agent.OwnEndpoint, true), false},
 	} {
-		if got := ReadsImages(tc.role); got != tc.want {
-			t.Errorf("%s: ReadsImages = %v, want %v", tc.name, got, tc.want)
+		if got := ReadsImages(tc.agent, tc.place); got != tc.want {
+			t.Errorf("ReadsImages(%s, %+v) = %v, want %v", tc.agent, tc.place, got, tc.want)
 		}
 	}
 }

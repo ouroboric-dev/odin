@@ -4,6 +4,8 @@
 workspace: NAME
 mode: unattended
 privacy: strict
+endpoints:
+  claude: {}
 roles:
   planner:
     agent: claude-code

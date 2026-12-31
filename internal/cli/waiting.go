@@ -221,7 +221,7 @@ func (c *command) answered(l *leftStop, a waiter.Answer) (code int, giveBack boo
 		if key != "" {
 			trackers = run.TrackerOf(cfg, key)
 		}
-		if !c.holder.CanGive(cfg, l.roles, trackers...) { // asked before the holder is asked for anything else
+		if !c.holder.CanGive(cfg, run.EndpointsOf(cfg, l.roles), trackers...) { // asked before the holder is asked for anything else
 			return 0, true
 		}
 		if c.settled == nil {

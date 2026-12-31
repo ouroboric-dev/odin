@@ -38,7 +38,7 @@ func TestARunThatWaitsBetweenPartsGetsAGateway(t *testing.T) {
 	if !strings.Contains(cfg, scriptedRole) {
 		t.Fatalf("no scripted role in %s", cfg)
 	}
-	if err := os.WriteFile(config, []byte(strings.ReplaceAll(cfg, scriptedRole, "{ agent: claude-code, model: sonnet }")), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte("endpoints:\n  claude: {}\n"+strings.ReplaceAll(cfg, scriptedRole, "{ agent: claude-code, model: sonnet }")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	box, engines := &sandboxfake.Sandbox{}, &gatewayfake.Engines{NoImage: true}

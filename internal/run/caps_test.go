@@ -18,7 +18,7 @@ var ctx = context.Background()
 
 const (
 	scriptedRoles = "roles:\n  planner: { agent: scripted, model: none, options: { script: SCRIPT } }\n  implementer: { agent: scripted, model: none, options: { script: SCRIPT } }\n"
-	paidRoles     = "roles:\n  planner: { agent: opencode, model: openrouter/qwen }\n  implementer: { agent: scripted, model: none, options: { script: SCRIPT } }\n"
+	paidRoles     = "endpoints:\n  openrouter: { models: { qwen: { as: made-up/qwen, context: 32768, output: 4096, price: { input: 1, output: 2 } } } }\nroles:\n  planner: { agent: opencode, model: qwen }\n  implementer: { agent: scripted, model: none, options: { script: SCRIPT } }\n"
 	fullCaps      = "budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 )
 
@@ -50,7 +50,7 @@ func TestRunRefusesWithoutCompleteCaps(t *testing.T) {
 	}{
 		{"no caps", scriptedRoles, []string{"budget.per_run", "budget.per_day"}},
 		{"a per-run cap but no per-day cap", scriptedRoles + "budget:\n  per_run: { tokens: 100000, turns: 100 }\n", []string{"budget.per_day"}},
-		{"a paid-API role and no spend limit", paidRoles + fullCaps, []string{"budget.per_run.usd", "budget.per_day.usd"}},
+		{"a paid endpoint with models and no spend limit", paidRoles + fullCaps, []string{"budget.per_run.usd", "budget.per_day.usd"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

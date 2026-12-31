@@ -10,10 +10,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/ouroboric-dev/gleipnir/adapters"
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gungnir"
-	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/services"
@@ -35,9 +33,13 @@ type Gateway interface {
 // GatewaySession is one try of a session at the gateway.
 type GatewaySession = gateway.Try
 
-// gatewayNeed is what the adapter of the role needs the gateway for, or nil.
-func (s *Setup) gatewayNeed(role string) (*agent.GatewayNeed, error) {
-	return adapters.All.Gateway(s.Config.Roles[role])
+// gatewayModels is the full names of the models that the sessions of role may ask the gateway for, by the lists of the
+// gateway, and none for a role that needs no gateway.
+func (s *Setup) gatewayModels(role string) ([]string, error) {
+	if s.EndpointOf(role) == "" {
+		return nil, nil
+	}
+	return gleipnir.Models(s.Config.Roles[role].Model)
 }
 
 // checkGateway makes the refusals of R18, for a run that goes on to start sessions: before the credential's command
@@ -47,12 +49,12 @@ func (s *Setup) gatewayNeed(role string) (*agent.GatewayNeed, error) {
 // it kept.
 func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	for _, role := range slices.Sorted(maps.Keys(s.Agents)) {
-		need, err := s.gatewayNeed(role)
+		names, err := s.gatewayModels(role)
 		if err != nil {
 			return fmt.Errorf("role %s: %w; change roles.%s.model in %s, then run the command again; a newer model needs a newer ygg",
 				role, err, role, s.ConfigPath)
 		}
-		s.needsGateway = s.needsGateway || need != nil
+		s.needsGateway = s.needsGateway || len(names) > 0
 	}
 	if !s.needsGateway {
 		return nil
@@ -66,12 +68,6 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 				return orNewRun(err, resumed)
 			}
 		}
-	}
-	if err := noProvider("a role of the graph", s.Sandbox.Hosts); err != nil { // from the config, which a resume reads again
-		return err
-	}
-	if m := s.Sandbox.Models; m != nil && strings.EqualFold(m.Name, gateway.Host) {
-		return fmt.Errorf("the model server of the model list is named %s, the name of the gateway: give it another", m.Name)
 	}
 	byUmbrella := s.byUmbrella(sortedUnique(slices.Concat(s.projectLeaves(), s.Create)))
 	for _, u := range s.umbrellas() { // each alone: two of them may have different services of one name
@@ -202,12 +198,12 @@ func (r *Run) say(line string) {
 // gatewayToken gives the gateway the token, as the holder has it at that moment. Its error holds nothing that the
 // holder, or the credential's command, wrote.
 func (s *Setup) gatewayToken(ctx context.Context) (string, error) {
-	token, err := s.credentials.Get(ctx, schema.CredentialClaude)
+	token, err := s.credentials.Get(ctx, schema.EndpointClaude)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("the credential %s could not be had from its command or its variable", schema.CredentialClaude)
+		return "", fmt.Errorf("the credential of the endpoint %s could not be had from its command or its variable", schema.EndpointClaude)
 	}
 	return token, nil
 }
@@ -227,9 +223,9 @@ type sessions struct {
 }
 
 func (g *sessions) Begin(ctx context.Context, _, role string) (GatewaySession, error) {
-	need, err := g.setup.gatewayNeed(role)
-	if err != nil || need == nil {
+	names, err := g.setup.gatewayModels(role)
+	if err != nil || len(names) == 0 {
 		return nil, err
 	}
-	return g.Running.Begin(ctx, need.Models)
+	return g.Running.Begin(ctx, names)
 }

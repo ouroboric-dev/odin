@@ -729,7 +729,7 @@ func TestCleanConfigRefusesACredentialCommandInsideARepository(t *testing.T) {
 	studio := t.TempDir()
 	config := filepath.Join(studio, "factory.yaml")
 	writeTo(t, filepath.Join(studio, ".git"), "gitdir: elsewhere\n")
-	writeTo(t, config, "credentials:\n  claude:\n    command: [op]\n"+sandboxFactory)
+	writeTo(t, config, "endpoints:\n  claude:\n    credential:\n      command: [op]\n"+sandboxFactory)
 	runDir := t.TempDir()
 	writeTo(t, filepath.Join(runDir, "run.json"), `{"schema":"ygg.run/v3","id":"20261224-000000-a1b2c3","status":"done","config_path":"`+config+`"}`)
 	got, engine, why, _ := cleanConfig(workspace.Entry{Name: "studio", Dir: studio}, runDir)

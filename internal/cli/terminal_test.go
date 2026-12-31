@@ -63,7 +63,7 @@ func TestADetachedRunIsToldToUnlockTheSecretTool(t *testing.T) {
 	}
 	planner := regexp.MustCompile(`(?m)^  planner:.*$`)
 	body := planner.ReplaceAllString(read(t, config), "  planner: { agent: claude-code, model: sonnet }") +
-		"sandbox:\n  engine: unix:///nonexistent/podman.sock\ncredentials:\n  claude:\n    command: [sh, " + tool + "]\n"
+		"sandbox:\n  engine: unix:///nonexistent/podman.sock\nendpoints:\n  claude:\n    credential:\n      command: [sh, " + tool + "]\n"
 	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestADetachedRunIsToldToUnlockTheSecretTool(t *testing.T) {
 		environ: func() []string { return []string{"PATH=/usr/bin:/bin"} }}
 	defer c.closeCredentials()
 	code := c.runGroup([]string{"start", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t)})
-	want := "credentials.claude: the command sh failed: exit status 1; with no terminal, unlock the secret tool first"
+	want := "endpoints.claude.credential: the command sh failed: exit status 1; with no terminal, unlock the secret tool first"
 	if code != ExitRefused || !strings.Contains(out.String(), want) {
 		t.Errorf("exit %d, %q; want %d and %q", code, out.String(), ExitRefused, want)
 	}

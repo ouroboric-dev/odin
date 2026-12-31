@@ -17,7 +17,7 @@ import (
 
 // naming is a config that names a credential's command.
 func naming() *schema.Factory {
-	return &schema.Factory{Credentials: map[string]schema.CredentialSource{schema.CredentialClaude: {Command: []string{"op"}}}}
+	return &schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {Credential: &schema.CredentialSource{Command: []string{"op"}}}}}
 }
 
 // outsideDir is a temporary folder that lies in no git work tree. TMPDIR may point into one, and then nothing here
@@ -206,7 +206,7 @@ func TestCheckPlaceFromALinkedFolder(t *testing.T) {
 const factory = "roles:\n  planner: { agent: scripted, model: none, options: { script: s.yaml } }\n" +
 	"budget:\n  per_run: { tokens: 1, turns: 1 }\n  per_day: { tokens: 1, turns: 1 }\n"
 
-const withCommand = "credentials:\n  claude:\n    command: [op]\n" + factory
+const withCommand = "endpoints:\n  claude:\n    credential: {command: [op]}\n" + factory
 
 func TestLoad(t *testing.T) {
 	t.Parallel()

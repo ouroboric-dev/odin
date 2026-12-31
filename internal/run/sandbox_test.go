@@ -191,13 +191,11 @@ func TestAScriptedOnlyRunHasNoRunner(t *testing.T) {
 }
 
 // Each reviewer of a loop gets a sandbox of its own on the leaf (change reviewers-side-by-side): the leaf mounted
-// read-only, the factory layer with no stack and no service, and the run's model APIs as its only egress. It is
-// started once, recorded as a leaf's is, and stopped with the others.
+// read-only, the factory layer with no stack, no service and no egress. It is started once, recorded as a leaf's is, and stopped with the others.
 func TestReviewRunnerStartsAReadOnlySandboxForEachReviewer(t *testing.T) {
 	t.Parallel()
 	r, fake, project, _ := startSandboxed(t)
 	defer r.Close()
-	r.Setup.Sandbox.Hosts = []string{"api.anthropic.com"}
 	for _, rv := range []string{"spec", "quality", "spec"} {
 		if run, err := r.ReviewRunner(ctx, "repos/app", rv, nil); err != nil || run == nil {
 			t.Fatalf("ReviewRunner(%s) = %v, %v", rv, run, err)
@@ -209,7 +207,7 @@ func TestReviewRunnerStartsAReadOnlySandboxForEachReviewer(t *testing.T) {
 	up := fake.Ups[0]
 	if up.Name != "review/repos/app/spec" || !up.ReadOnly || up.Run != r.State.ID || up.Parent != project || up.Leaf != r.RepoDir("repos/app") ||
 		up.GitDir != filepath.Join(project, ".git", "modules", "repos", "app") || up.Stack != "" || len(up.Services) != 0 ||
-		strings.Join(up.Egress, ",") != "api.anthropic.com" {
+		len(up.Egress) != 0 {
 		t.Errorf("spec = %+v", up)
 	}
 	if err := up.Validate(); err != nil {

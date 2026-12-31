@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,9 +30,10 @@ const maxLinks = 40
 // Load reads and parses the operator's factory.yaml at configPath, and refuses it by its place as CheckPlace does.
 // It reads the very file whose place it judged: the path's links are resolved once, before the read. A path that
 // cannot be resolved and can be read, such as a pipe, has no place to judge: its config is taken only when it names
-// no command (ErrPlaceUnknown). It refuses a tracker's token_env that does not look like a secret's name (SecretName),
-// and takes the others out of the program's environment (UnsetTokenEnvs), from a config it refuses too. Errors name the path as given. The bytes are returned whenever they were read, with a refusal too; the
-// config only without one.
+// no command (ErrPlaceUnknown). It refuses a variable of an endpoint's credential, or a tracker's token_env, that does
+// not look like a secret's name (SecretName), and takes the others out of the program's environment (UnsetTokenEnvs),
+// from a config it refuses too. Errors name the path as given. The bytes are returned whenever they were read, with a
+// refusal too; the config only without one.
 func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error) {
 	file, place, unresolved := resolve(configPath)
 	if unresolved != nil {
@@ -51,6 +54,12 @@ func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error
 	if err != nil {
 		return nil, data, err
 	}
+	for _, name := range slices.Sorted(maps.Keys(f.Endpoints)) {
+		if c := f.Endpoints[name].Credential; c != nil && c.Env != "" && !SecretName(c.Env) {
+			// The name is not shown, since a person may have put the credential there.
+			return nil, data, fmt.Errorf("%s: %s.env does not look like the name of a secret: %s", configPath, key(name), secretForm())
+		}
+	}
 	for _, t := range f.Trackers {
 		if t.TokenEnv != "" && !SecretName(t.TokenEnv) {
 			return nil, data, fmt.Errorf("%s: trackers: project %q: token_env %s does not look like the name of a secret: %s",
@@ -58,8 +67,8 @@ func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error
 		}
 	}
 	// The names as parsed too: what the loader took is taken out, however the bytes' reading above saw it.
-	for _, t := range f.Trackers {
-		if err := unsetOnLoad(t.TokenEnv); err != nil {
+	for _, v := range variablesOf(f) {
+		if err := unsetOnLoad(v.name); err != nil {
 			return nil, data, fmt.Errorf("%s: %w", configPath, err)
 		}
 	}

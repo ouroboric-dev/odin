@@ -8,6 +8,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/realm"
 )
 
@@ -171,10 +172,15 @@ func checkPrompt(graphPath, node string, pack *realm.Realm, prompt string) error
 	return nil
 }
 
-// checkRole checks that factory.yaml defines the role of a session of node (a node, or a loop's reviewer).
+// checkRole checks that factory.yaml defines the role of a session of node (a node, or a loop's reviewer), and has the
+// endpoint that serves it.
 func checkRole(graphPath, node, role string, cfg *schema.Factory, cfgPath string) error {
-	if _, ok := cfg.Roles[role]; !ok {
+	r, ok := cfg.Roles[role]
+	if !ok {
 		return fmt.Errorf("%s: node %s uses role %s, which %s doesn't define", graphPath, node, role, cfgPath)
+	}
+	if _, err := agents.PlaceOf(r, cfg); err != nil {
+		return fmt.Errorf("%s: role %s: %w", cfgPath, role, err)
 	}
 	return nil
 }

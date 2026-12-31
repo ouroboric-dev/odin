@@ -11,6 +11,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -29,19 +30,19 @@ type screensRequest struct {
 	Commit  string `json:"commit"`
 }
 
-// readsImages says whether the adapter of role reads images, as the adapter itself says: the role's images setting
-// is the adapter's to read (opencode), and an adapter that says nothing reads none.
+// readsImages says whether the adapter of role reads images, as the adapter itself says for its place. An
+// adapter that says nothing reads none.
 func readsImages(r *run.Run, role string) bool {
 	a, ok := r.Setup.Agents[role].(gungnir.ImageReader)
 	return ok && a.ReadsImages()
 }
 
-// ReadsImages says whether the adapter that factory.yaml names for role reads images, without the adapter, as the
-// registry's spec for it says: claude-code does, opencode when the role sets images: true, and no other does. An
-// agent the registry does not hold reads none. It is what ygg doctor asks.
-func ReadsImages(role schema.Role) bool {
-	spec, ok := adapters.All.Find(role.Agent)
-	return ok && spec.ReadsImages != nil && spec.ReadsImages(role)
+// ReadsImages says whether the sessions of agent at a place read images, without the adapter, as the registry's spec
+// for it says: claude-code's do, those of opencode and pi when the model does there, and no other's. An agent the
+// registry does not hold reads none. It is what ygg doctor asks.
+func ReadsImages(name string, place agent.Place) bool {
+	spec, ok := adapters.All.Find(name)
+	return ok && spec.ReadsImages != nil && spec.ReadsImages(place)
 }
 
 // ScreenRoles lists the roles of g whose sessions declare the input screens, each once, in the graph's order. It reads
@@ -73,7 +74,7 @@ func checkScreenReaders(r *run.Run) error {
 			continue
 		}
 		return fmt.Errorf("the role %s (model %s) declares the input screens, and its adapter %s reads no images: "+
-			"give it a model that reads images (an opencode role says so with images: true), or this run can't show its screens to a reviewer",
+			"give it a model that reads images there (its entry at the endpoint says so with images: true), or this run can't show its screens to a reviewer",
 			role, r.Setup.Config.Roles[role].Model, agent.Name())
 	}
 	return nil

@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/layers"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -1303,7 +1302,7 @@ func capsLine(s *run.State) string {
 	if err != nil {
 		return ""
 	}
-	m := &budget.Meter{Run: &s.Usage, Caps: cfg.Budget, USD: cfg.PaysPerToken(adapters.All), Journal: j}
+	m := &budget.Meter{Run: &s.Usage, Caps: cfg.Budget, USD: cfg.PaysPerToken(), Journal: j}
 	day, err := m.Today()
 	if err != nil {
 		return "the day's spend can't be read: " + err.Error()
@@ -1315,7 +1314,7 @@ func capsLine(s *run.State) string {
 func describeCaps(cfg *schema.Factory, runUse, dayUse gungnir.Usage) string {
 	one := func(c schema.Cap, u gungnir.Usage) string {
 		out := fmt.Sprintf("%d of %d tokens, %d of %d turns", u.CapTokens(), c.Tokens, u.Turns, c.Turns)
-		if cfg.PaysPerToken(adapters.All) {
+		if cfg.PaysPerToken() {
 			out += fmt.Sprintf(", $%.4f billed of $%.4f", u.BilledUSD, c.USD)
 		}
 		return out
