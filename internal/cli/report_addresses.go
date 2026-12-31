@@ -60,15 +60,31 @@ func cutAddresses(text string, urls []string) string {
 				text = words.ReplaceAllString(text, "${1}"+redacted+"${2}")
 			}
 		} else if address := engine.AddressIn(u); address != nil {
-			text = address.ReplaceAllLiteralString(text, redacted)
+			text = inEachLine(text, address)
 		}
 	}
 	slices.SortFunc(ips, func(a, b string) int { return len(b) - len(a) })
 	for _, ip := range slices.Compact(ips) {
-		text = regexp.MustCompile(`(?i)\[?\b`+regexp.QuoteMeta(ip)+`\b\]?`).ReplaceAllLiteralString(text, redacted)
+		text = inEachLine(text, regexp.MustCompile(`(?i)\[?\b`+regexp.QuoteMeta(ip)+`\b\]?`))
 	}
 	return portAfter.ReplaceAllLiteralString(text, redacted)
 }
+
+// inEachLine puts [REDACTED] in the place of what words finds in text. A line of the ledger holds the line breaks of a text as
+// JSON writes them, a backslash and an n: that n is no part of the word after it.
+func inEachLine(text string, words *regexp.Regexp) string {
+	var out strings.Builder
+	from := 0
+	for _, at := range jsonEscape.FindAllStringIndex(text, -1) {
+		out.WriteString(words.ReplaceAllLiteralString(text[from:at[0]], redacted))
+		out.WriteString(text[at[0]:at[1]])
+		from = at[1]
+	}
+	out.WriteString(words.ReplaceAllLiteralString(text[from:], redacted))
+	return out.String()
+}
+
+var jsonEscape = regexp.MustCompile(`\\(?:[bfnrt]|u[0-9A-Fa-f]{4})`)
 
 // portAfter is a port that is left of an address that was cut.
 var portAfter = regexp.MustCompile(regexp.QuoteMeta(redacted) + `:[0-9]{1,5}\b`)
