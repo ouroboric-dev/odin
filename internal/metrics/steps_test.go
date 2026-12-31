@@ -91,3 +91,19 @@ func TestTheReasoningOfARoleIsThatOfItsSteps(t *testing.T) {
 		t.Errorf("warnings = %q", r.Warnings)
 	}
 }
+
+// A role whose steps were sent two efforts has none in the setup, whichever step is read first. steps has them.
+func TestARoleWithTwoEffortsHasNone(t *testing.T) {
+	t.Parallel()
+	for _, efforts := range [][2]string{{"high", "low"}, {"", "low"}, {"low", ""}} {
+		f := stepsFake(t)
+		st := f.State.Steps["build"]
+		st.Effort = efforts[0]
+		f.State.Steps["build"] = st
+		st.Effort = efforts[1]
+		f.State.Steps["again"] = st
+		if got := mustCollect(t, f.done()).Setup.Roles["implementer"].Reasoning; got != "" {
+			t.Errorf("with %q the reasoning of the implementer is %q, want none", efforts, got)
+		}
+	}
+}

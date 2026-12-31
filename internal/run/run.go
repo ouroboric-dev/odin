@@ -2107,14 +2107,23 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	}
 	// The switches apply in memory now, and reach the ledger and run.json with the command's first
 	// write (Log or Save). A refused command writes nothing, so it switches nothing.
-	if setup.ConfigSHA256 != s.ConfigSHA256 || setup.ConfigPath != s.ConfigPath {
-		if u := (UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256}); !slices.Contains(s.EarlierConfigs, u) {
-			s.EarlierConfigs = append(s.EarlierConfigs, u) // a report hides the values of each
+	// A run that has ended keeps its own config on record, and the one of now beside it: a report hides the values of each.
+	is, now := UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256}, UsedConfig{Path: setup.ConfigPath, SHA256: setup.ConfigSHA256}
+	if now != is && !(ended && slices.Contains(s.EarlierConfigs, now)) {
+		other := is
+		if ended {
+			other = now
+		} else {
+			s.ConfigPath, s.ConfigSHA256 = now.Path, now.SHA256
 		}
-		s.ConfigSHA256, s.ConfigPath = setup.ConfigSHA256, setup.ConfigPath
+		if !slices.Contains(s.EarlierConfigs, other) {
+			s.EarlierConfigs = append(s.EarlierConfigs, other)
+		}
 		r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventConfigChanged, ConfigHash: setup.ConfigSHA256})
 	}
-	if ready && !ended { // else its steps may have no place, and none runs
+	// What a step uses from now on; the ledger has what each session used. The steps of a run that has ended, or that is only
+	// exported, stay as they were: none runs.
+	if ready && !ended {
 		s.Roles, s.Steps, s.Serve = rolesOf(setup.Steps), setup.stepRecords(), setup.serve
 		r.Moved = append(r.Moved, setup.stepsChanged...)
 		if note := strings.Join(setup.stepsChanged, " "); note != "" {

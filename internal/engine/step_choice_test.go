@@ -93,3 +93,38 @@ func TestTheStepOfASession(t *testing.T) {
 		}
 	}
 }
+
+// submitting is an adapter whose sessions hand back their answer through submit.
+type submitting struct{ gungnir.Agent }
+
+func (submitting) Submits() bool { return true }
+
+// How an answer is handed back goes by the adapter of the session's own step: not by the implementer's for a reviewer, and
+// for a screen by that of its node.
+func TestTheAnswerIsAskedForAsTheStepsAdapterTakesIt(t *testing.T) {
+	t.Parallel()
+	const submit = "Hand back your answer by calling the tool `submit`"
+	says := func(r *run.Run, session string, want bool) {
+		t.Helper()
+		if got := strings.Contains(promptOf(t, r, session), submit); got != want {
+			t.Errorf("the prompt of %s says to submit: %v, want %v", session, got, want)
+		}
+	}
+	// What the sessions answer is not looked at: the script submits nothing.
+	r := startReview(t, "key-points", "steps:\n  build:\n    - actions: [ "+write("build.txt", "done")+" ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n"+
+		"  build-spec:\n    - result: { status: ok, report: [] }\n")
+	r.Setup.Agents["build-spec"] = submitting{r.Setup.Agents["build-spec"]}
+	if _, err := Advance(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	says(r, "build-1", false)
+	says(r, "build-spec-1", true)
+
+	r, _, _ = fanoutRun(t, fanoutNodes(), goodScreens())
+	r.Setup.Agents["ui-screen"] = submitting{r.Setup.Agents["ui-screen"]}
+	if _, err := Advance(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	says(r, "ui-outline-1", false)
+	says(r, "ui-screen-home-1", true)
+}

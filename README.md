@@ -457,7 +457,8 @@ a run's branch its name: switch back, or name the file with `--config`. The byte
 that `core.autocrlf` rewrote at the checkout is refused too: name it with `--config`. A file that `--config` names and the work folder's
 are used as they are. A command that goes on with a run (`resume`, `approve`, `reject`, `retry`, `grade`) reads the config
 that the run recorded. When that file lies in a project and has changed since, the command is refused before it does
-anything: put the file back, or name it with `--config`, and the run records the file you name. The other commands still take the
+anything: put the file back, or name it with `--config`, and the run records the file you name. A run that is done
+keeps its own config on record, and `grade` adds the one that it read. The other commands still take the
 current folder for `--project`, unless they say otherwise, and `factory.yaml` in it for `--config`.
 
 `ygg run` works in a copy of its own, `runs/<run-id>/` in the work folder that `config.yaml` names. Your checkout stays as it is: no

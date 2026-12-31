@@ -61,7 +61,8 @@ type RoleRecord struct {
 	Model string `json:"model"`
 }
 
-// StepRecord is who does a step of the run and where, as its line in the table says (Row). The effort is as it is sent.
+// StepRecord is who does a step of the run from now on and where, as its line in the table says (Row). What each session
+// used is in the ledger. The effort is as it is sent.
 type StepRecord struct {
 	Role string `json:"role"`
 	schema.StepChoice
@@ -107,7 +108,7 @@ type State struct {
 	Factory         string                 `json:"factory,omitempty"`         // the build of ygg that started the run (version.Factory)
 	ConfigPath      string                 `json:"config_path"`
 	ConfigSHA256    string                 `json:"config_sha256"`
-	EarlierConfigs  []UsedConfig           `json:"earlier_configs,omitempty"` // each other config the run used before that one
+	EarlierConfigs  []UsedConfig           `json:"earlier_configs,omitempty"` // each other config the run used before that one, or that a command read after its end, such as ygg run grade
 	Brief           string                 `json:"brief,omitempty"`
 	BriefSHA256     string                 `json:"brief_sha256,omitempty"`
 	Reference       string                 `json:"reference,omitempty"`         // the brief's reference (a ticket id), from the factory config's run_name pattern
