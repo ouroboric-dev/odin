@@ -1721,13 +1721,9 @@ func realmRecords(setup *Setup) map[string]RealmRecord {
 // stepRecords is what run.json keeps of each step.
 func (s *Setup) stepRecords() map[string]StepRecord {
 	out := map[string]StepRecord{}
-	for _, r := range s.Table().Steps {
-		rec := StepRecord{Role: r.Role, Context: r.Context, Output: r.Output, Private: r.Private, Remarks: r.Remarks,
-			StepChoice: schema.StepChoice{Agent: r.Agent, Model: r.Model, Effort: r.Effort}}
-		if r.Endpoint != "" {
-			rec.Endpoint, rec.EndpointModel, rec.Paid = r.Endpoint, r.SentModel, &r.Billed
-		}
-		out[r.Step] = rec
+	for _, st := range s.Steps {
+		out[st.Name] = StepRecord{Role: st.Role, StepChoice: st.view(s.Config), Context: st.Place.Context, Output: st.Place.Output,
+			Private: s.Config.Endpoints[st.Endpoint].Private, Remarks: st.remarks()}
 	}
 	return out
 }

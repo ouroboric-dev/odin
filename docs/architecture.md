@@ -885,6 +885,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   paid or private, and the remarks. `serve` has what said which endpoints may serve the run, `--serve` or the config, and
   the endpoints. `roles` stays for a reader from before `steps`, and leaves out a role whose steps have not the same agent
   and model. A run of an older `ygg` has no `steps`, and still reads and goes on.
+  `ygg view metrics`, the experiment record and the view of a run have the choice of each step from there. The effort of a
+  role is that of its steps; only for a run with no `steps` is it read from the config.
 - Says where each step is served, in one function (`place`, `internal/run/place.go`), before a copy of the project, the
   run's folder, a container or a credential's command. `ygg run --serve` takes names of endpoints with commas between, or
   a run file: an argument that holds a `/` or ends in `.yaml` or `.yml` (`ReadServe`). A path is the caller's, also in the
@@ -2110,7 +2112,8 @@ The editor has three parts:
   in the drawing's bounds, not by moving boxes. The page never closes a frame that is in a stage, and a stage that
   closes with the pick inside leaves nothing picked.
 
-The server has three `api` routes for the packs, all `GET`, all under the key: `api/store` lists the packs, the roles (with the
+The server has three `api` routes for the packs, all `GET`, all under the key: `api/store` lists the packs (each with who does
+the steps of its graph, and where, as far as the config alone tells: `run.StepChoices`), the roles (with the
 reasoning, images and inactivity `factory.yaml` sets for each) and the realms, with the contract's words (`about`);
 `api/view` gives the view of one pack; and `api/prompt?pack=&node=&realm=` gives the text of the prompt a run gives the
 session of one node, as `text/plain`. The route finds the file from the graph it parses, by the node's id or a

@@ -403,6 +403,49 @@ func TestStoreRolesAndRealms(t *testing.T) {
 	}
 }
 
+// Each pack that loads says who does each step of its graph, and where, as far as the config alone tells: a step that
+// nobody gives an agent and a model is left out (ruling 33), and one that several endpoints serve has no place yet.
+func TestStoreHasTheChoiceOfEachStep(t *testing.T) {
+	cfg := storeConfig(t)
+	step := func(id, role string) string {
+		return "  - { id: " + id + ", kind: agent, role: " + role + ", prompt: p.md, repo: ., input: [rejection], output: ygg.implement/v1 }\n"
+	}
+	for name, nodes := range map[string]string{"alpha": step("plan", "planner"), "beta": step("plan", "planner") + step("build", "implementer") + step("look", "critic") + step("ask", "asker")} {
+		text := "name: " + name + "\nversion: 0.1.0\nschema: 2\nnodes:\n" + nodes
+		if err := os.WriteFile(filepath.Join(cfg.Graphs.Dir, name, "graph.yaml"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	model := func(as string) schema.EndpointModel {
+		return schema.EndpointModel{As: as, Context: 32768, Output: 4096, Efforts: []string{"high"}}
+	}
+	cfg.Roles = map[string]schema.Role{"planner": {Agent: "claude-code", Model: "opus"}, "implementer": {Agent: "opencode", Model: "glimmer", Reasoning: "high"}, "asker": {Agent: "pi", Model: "both"}}
+	cfg.Endpoints = map[string]schema.Endpoint{schema.EndpointClaude: {API: schema.APIAnthropic},
+		"home": {API: schema.APIOpenAI, Models: map[string]schema.EndpointModel{"glimmer": model("glimmer-q8"), "both": model("both")}},
+		"rack": {API: schema.APIOpenAI, Paid: true, Models: map[string]schema.EndpointModel{"qwen": model("qwen"), "both": model("both")}}}
+	cfg.Replace = map[string]map[string]schema.Choice{"beta": {"planner": {Agent: "pi", Model: "qwen"}}}
+	s, err := Store(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid(t, schema.ContractGraphStore, s)
+	got := map[string]map[string]schema.StepChoice{}
+	for _, p := range s.Packs {
+		got[p.Name] = p.Steps
+	}
+	paid, free := true, false
+	want := map[string]map[string]schema.StepChoice{
+		"alpha": {"plan": {Agent: "claude-code", Model: "opus", Endpoint: "claude", EndpointModel: "opus", Paid: &free}},
+		"beta": {"plan": {Agent: "pi", Model: "qwen", Effort: "high", Endpoint: "rack", EndpointModel: "qwen", Paid: &paid},
+			"build": {Agent: "opencode", Model: "glimmer", Effort: "high", Endpoint: "home", EndpointModel: "glimmer-q8", Paid: &free},
+			"ask":   {Agent: "pi", Model: "both"}},
+		"broken": nil,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the steps are %+v, want %+v", got, want)
+	}
+}
+
 func TestStoreWithoutSections(t *testing.T) {
 	s, err := Store(&schema.Factory{})
 	if err != nil {
