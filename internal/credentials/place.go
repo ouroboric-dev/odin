@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,13 +17,14 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
-// ErrInRepository is wrapped by the refusal of a config that names a credential's command and is reached through a git
-// work tree.
-var ErrInRepository = errors.New("a credential's command may only be named in a config outside every repository")
+// ErrInRepository is wrapped by the refusal of a config that names endpoints or a credential's command and is reached
+// through a git work tree.
+var ErrInRepository = errors.New("endpoints or a credential's command may only be named in a config outside every repository: " +
+	"move the file out of the repository, and name it with --config")
 
-// ErrPlaceUnknown is wrapped by the refusal of a config that names a credential's command and can be read, but whose
-// path cannot be resolved, such as a pipe.
-var ErrPlaceUnknown = errors.New("a credential's command may only be named in a config file whose place can be checked")
+// ErrPlaceUnknown is wrapped by the refusal of a config that names endpoints or a credential's command and can be read,
+// but whose path cannot be resolved, such as a pipe.
+var ErrPlaceUnknown = errors.New("endpoints or a credential's command may only be named in a config file whose place can be checked")
 
 // maxLinks is how many links the walk to a config follows before it calls the path a loop, as Linux does.
 const maxLinks = 40
@@ -30,12 +32,39 @@ const maxLinks = 40
 // Load reads and parses the operator's factory.yaml at configPath, and refuses it by its place as CheckPlace does.
 // It reads the very file whose place it judged: the path's links are resolved once, before the read. A path that
 // cannot be resolved and can be read, such as a pipe, has no place to judge: its config is taken only when it names
-// no command (ErrPlaceUnknown). It refuses a variable of an endpoint's credential, or a tracker's token_env, that does
+// no endpoint and no command (ErrPlaceUnknown). It refuses a variable of an endpoint's credential, or a tracker's token_env, that does
 // not look like a secret's name (SecretName), and takes the others out of the program's environment (UnsetTokenEnvs),
 // from a config it refuses too. Errors name the path as given. The bytes are returned whenever they were read, with a
 // refusal too; the config only without one.
 func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error) {
-	return load(configPath, ad, schema.ParseFactory)
+	return load(configPath, ad, func(file string, data []byte, ad schema.Adapters) (*schema.Factory, error) {
+		f, err := schema.ParseFactory(file, data, ad)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkAddresses(f); err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		return f, nil
+	})
+}
+
+// checkAddresses refuses an endpoint whose address no gateway can serve. The address is not shown, since a person may
+// have put a password there.
+func checkAddresses(f *schema.Factory) error {
+	for _, name := range slices.Sorted(maps.Keys(f.Endpoints)) {
+		e := f.Endpoints[name]
+		u, err := url.Parse(e.URL)
+		switch {
+		case err != nil: // the parse of the config takes none like it
+			return fmt.Errorf("endpoints.%s.url: is not an address", name)
+		case strings.Contains(u.Hostname(), ":"):
+			return fmt.Errorf("endpoints.%s.url: an IPv6 address is not served: use the server's name, or its IPv4 address", name)
+		case u.Scheme == "https" && e.OnThisMachine():
+			return fmt.Errorf("endpoints.%s.url: a server on this machine is reached with http, not https", name)
+		}
+	}
+	return nil
 }
 
 // LoadOld is Load for a command that only reads or cleans a run. It takes a config from before endpoints too, less what
@@ -82,7 +111,7 @@ func load(configPath string, ad schema.Adapters, parse func(string, []byte, sche
 			return nil, data, fmt.Errorf("%s: %w", configPath, err)
 		}
 	}
-	if f.NamesCredentialCommand() && place != nil {
+	if needsPlace(f) && place != nil {
 		return nil, data, place
 	}
 	return f, data, nil
@@ -102,13 +131,16 @@ func Expect(configPath string, data []byte) (done func()) {
 	}
 }
 
-// CheckPlace refuses a config that names a credential's command and is reached through a git work tree: a file an
-// agent can edit must never name a program that ygg runs on the host, and a link an agent can edit would choose that
-// file. So neither the file nor any link followed to it, a folder's link included, may lie in a work tree: a folder
+// needsPlace reports whether f may stand only where no agent can edit it.
+func needsPlace(f *schema.Factory) bool { return len(f.Endpoints) > 0 || f.NamesCredentialCommand() }
+
+// CheckPlace refuses a config that names endpoints or a credential's command and is reached through a git work tree: a
+// file an agent can edit must never name a program that ygg runs on the host, nor the server that prompts and a
+// credential go to, and a link an agent can edit would choose that file. So neither the file nor any link followed to it, a folder's link included, may lie in a work tree: a folder
 // that holds .git, a folder or a file, or any folder below one. It starts no git. A caller that has yet to read the
 // config uses Load, which reads what it checked.
 func CheckPlace(configPath string, f *schema.Factory) error {
-	if !f.NamesCredentialCommand() {
+	if !needsPlace(f) {
 		return nil
 	}
 	_, place, err := resolve(configPath)
@@ -122,7 +154,7 @@ func CheckPlace(configPath string, f *schema.Factory) error {
 }
 
 // resolve walks configPath one name at a time and returns the file it ends at, a path with no link in it. place is why
-// a command may not be named there: the file, or a link followed on the way, lies in a work tree. err is a path that
+// no endpoint and no command may be named there: the file, or a link followed on the way, lies in a work tree. err is a path that
 // leads to no file, with the words a read of it would give.
 func resolve(configPath string) (file string, place, err error) {
 	rest := configPath

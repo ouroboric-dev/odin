@@ -42,7 +42,7 @@ func refusedConfig(t *testing.T, body string) (config, line, marker string) {
 	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return config, config + ": a credential's command may only be named in a config outside every repository", marker
+	return config, config + ": endpoints or a credential's command may only be named in a config outside every repository: move the file out of the repository, and name it with --config", marker
 }
 
 func read(t *testing.T, path string) string {
@@ -123,7 +123,7 @@ func TestACredentialCommandInsideARepositoryIsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, stdout, errOut := ygg(t, "graph", "--project", t.TempDir(), "--config", inRepo)
-		wantRefusal(t, code, stdout+errOut, inRepo+": a credential's command may only be named in a config outside every repository", marker)
+		wantRefusal(t, code, stdout+errOut, inRepo+": endpoints or a credential's command may only be named in a config outside every repository: move the file out of the repository, and name it with --config", marker)
 	})
 
 	t.Run("a run's own config", func(t *testing.T) {
@@ -159,6 +159,40 @@ func TestDoctorOfTheHostRefusesACredentialCommandInsideARepository(t *testing.T)
 	for _, args := range [][]string{{"doctor", "--host"}, {"doctor", "--gpu", "--config", config}, {"doctor", "--models"}} {
 		code, out, errOut := ygg(t, args...)
 		wantRefusal(t, code, out+errOut, line, marker)
+	}
+}
+
+// Endpoints that name no command are refused there too: the work folder's config, which a run finds with no --config,
+// and one that --config names.
+// serial: it sets the process environment
+func TestEndpointsInsideARepositoryAreRefused(t *testing.T) {
+	dir, plain := project(t, "script.yaml", "")
+	config, line, marker := refusedConfig(t, "")
+	if err := os.WriteFile(config, []byte("endpoints: { claude: {} }\n"+strings.Replace(read(t, plain), claudeEndpoint, "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	graph, err := filepath.Abs(toyRealm(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("folder: "+filepath.Dir(config)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YGG_HOME", home)
+	for _, args := range [][]string{
+		{"run", "--disposable-clone", "--project", dir, "--graph", graph},
+		{"run", "--disposable-clone", "--project", dir, "--graph", graph, "--config", config},
+		{"doctor", "--host"},
+		{"doctor", "--project", dir, "--config", config},
+	} {
+		code, out, errOut := ygg(t, args...)
+		wantRefusal(t, code, out+errOut, line, marker)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".factory", "runs")); err == nil {
+		t.Error("a refused run made a run folder")
 	}
 }
 
@@ -203,7 +237,7 @@ func TestDoctorOfAConfigOnAPipe(t *testing.T) {
 		refusedCopy, _, marker := refusedConfig(t, read(t, config))
 		path := pipe(t, read(t, refusedCopy))
 		code, out, errOut := ygg(t, "doctor", "--project", dir, "--config", path)
-		wantRefusal(t, code, out+errOut, path+": a credential's command may only be named in a config file whose place can be checked", marker)
+		wantRefusal(t, code, out+errOut, path+": endpoints or a credential's command may only be named in a config file whose place can be checked", marker)
 	})
 }
 
