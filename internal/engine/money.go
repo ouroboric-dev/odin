@@ -103,15 +103,23 @@ func withCost(s *run.Setup, st run.Step, u gungnir.Usage, rep gateway.Report) gu
 		p.add(&u, openRequest(s, st, rep), p.model.Price != nil)
 	}
 	for _, a := range rep.Confirms { // the program knows nothing of these, so they come on top of the larger
-		of := p
+		answer := gateway.Answer{Status: a.Status, Size: a.Size, Spent: a.Spent}
+		usd, estimated, found := 0.0, false, false
 		for name, m := range s.Config.Endpoints[st.Endpoint].Models {
-			if a.Model == cmp.Or(m.As, name) {
-				of.model = m // it was sent for this one, which can be another step's
+			if a.Model != cmp.Or(m.As, name) {
+				continue
+			}
+			// It was sent for this one, which can be another step's. Of two with one name there the dearer counts.
+			of := p
+			of.model = m
+			if c, e := of.small().cost(answer, 1); !found || c > usd {
+				usd, estimated, found = c, e, true
 			}
 		}
-		of = of.small()
-		usd, estimated := of.cost(gateway.Answer{Status: a.Status, Size: a.Size, Spent: a.Spent}, 1)
-		of.add(&u, usd, estimated)
+		if !found {
+			usd, estimated = p.small().cost(answer, 1)
+		}
+		p.add(&u, usd, estimated)
 	}
 	return u
 }
@@ -145,10 +153,13 @@ func sayUnseen(r *run.Run, st run.Step, key string, rep gateway.Report) error {
 	if usd == 0 {
 		return nil
 	}
+	line := fmt.Sprintf("the gateway of endpoints.%s ended while the session %s ran, or gave no report. A request may have been open then", st.Endpoint, key)
 	if r.Setup.Paid(st) {
 		r.State.UnseenUSD += usd
+		line += fmt.Sprintf(", and ygg counts $%.4f for it, which is nearly always too much", usd)
+	} else {
+		line += ". Nothing is billed for it there"
 	}
-	line := fmt.Sprintf("the gateway of endpoints.%s ended while the session %s ran, or gave no report: $%.4f more is counted for a request that may have been open then, and nearly always too much", st.Endpoint, key, usd)
 	if r.Say != nil {
 		r.Say(line)
 	}
