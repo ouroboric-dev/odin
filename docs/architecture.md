@@ -1721,7 +1721,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`internal/cli/doctor_endpoints.go`). It warns when a `context` is above what the server runs with, when the price of an OpenRouter model
   differs from the public list or its `efforts` have `off` while the model always reasons, when an endpoint of the operator's own on another machine has a credential and says `paid: false`, and when
   its `url` there is `http`. A `SKIP` line says what it could not check: all of `claude`, which gives no list without a credential, and a
-  context that the list does not name. A server that wants a credential, and whose entry names none, is a warning. An endpoint that does not answer is a warning, never an error.
+  context that the list does not name. It warns of a model whose name at the operator's own server is the path of a file, since the ledger and
+  the views of a run show that name, and never prints the path. A server that wants a credential, and whose entry names none, is a warning. An endpoint that does not answer is a warning, never an error.
 - What `ygg doctor` says of credentials, places, adapters and the gateway's image goes by the choices of `roles`, of `replace` and of the
   library graphs that the config names in `default_graph`, `params` or `replace`. Of those graphs and of the packs in `graphs.dir` it prints the
   remarks of the run's own table (`run.LookAt`), such as a step that may get pictures and whose model reads none, or why a
