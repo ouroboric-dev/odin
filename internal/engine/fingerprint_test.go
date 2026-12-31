@@ -52,11 +52,11 @@ func TestAPromptChangedDuringTheRunFailsTheNextSessionBeforeItStarts(t *testing.
 	}
 	changed := []byte("Do other work.\n")
 	var ran []string
-	r.Setup.Agents["planner"] = editAgent{Agent: r.Setup.Agents["planner"], after: "a", nodes: &ran, edit: func() {
+	setAgent(r, "planner", editAgent{Agent: agentOf(r, "planner"), after: "a", nodes: &ran, edit: func() {
 		if err := os.WriteFile(prompt, changed, 0o644); err != nil {
 			t.Error(err)
 		}
-	}}
+	}})
 	out, err := Advance(context.Background(), r)
 	want := "the prompt p.md changed during the run (recorded sha256 " + hexSum(before)[:12] + "…, now " + hexSum(changed)[:12] + "…); start a new run"
 	if err != nil || out.Status != run.StatusFailed || out.Err == nil || !strings.Contains(out.Err.Error(), want) {

@@ -46,6 +46,16 @@ func sandboxConfig(t *testing.T, implementer, extra string) string {
 	return p
 }
 
+// adapterOf names the adapter of the first step of role, "" for none.
+func adapterOf(s *Setup, role string) string {
+	for _, st := range s.Steps {
+		if st.Role == role && s.Agents[st.Name] != nil {
+			return s.Agents[st.Name].Name()
+		}
+	}
+	return ""
+}
+
 func TestPrepareSetsUpTheSandboxFromTheConfigAndThePack(t *testing.T) {
 	t.Parallel()
 	project := treetest.Project(t, "repos/app")
@@ -63,8 +73,8 @@ func TestPrepareSetsUpTheSandboxFromTheConfigAndThePack(t *testing.T) {
 	if _, egress, _, err := s.SandboxFor("repos/app"); err != nil || strings.Join(egress, ",") != "proxy.golang.org,sum.golang.org" {
 		t.Errorf("the leaf's egress = %v, %v", egress, err)
 	}
-	if s.Agents["implementer"].Name() != "claude-code" {
-		t.Errorf("the implementer is %s", s.Agents["implementer"].Name())
+	if adapterOf(s, "implementer") != "claude-code" {
+		t.Errorf("the implementer is %s", adapterOf(s, "implementer"))
 	}
 }
 
@@ -229,7 +239,7 @@ func TestTheSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" {
+	if adapterOf(s, "implementer") != "claude-code" || adapterOf(s, "reviewer") != "opencode" {
 		t.Errorf("agents %v", s.Agents)
 	}
 }

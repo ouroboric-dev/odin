@@ -61,7 +61,7 @@ func TestTheGraderSmokeRealmPreparesWithRealAgentsAndRealCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	loop, last := s.Graph.Nodes[0], s.Graph.Nodes[len(s.Graph.Nodes)-1]
-	if loop.Kind != "loop" || last.Kind != "grade" || s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" {
+	if loop.Kind != "loop" || last.Kind != "grade" || adapterOf(s, "implementer") != "claude-code" || adapterOf(s, "reviewer") != "opencode" {
 		t.Errorf("first node %+v, last node %+v, agents %v", loop, last, s.Agents)
 	}
 	// Every session has a turn cap and a time cap in the graph; the run has token, turn and dollar caps.

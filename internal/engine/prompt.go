@@ -44,10 +44,10 @@ const projectFolder = "project"
 // the session's workspace, and its section names the file. The session adds its turn budget after the answer, when
 // it knows the turns it is given (withTurnBudget).
 func promptFor(r *run.Run, n schema.Node, rv *schema.Reviewer, extra map[string]string) (_ string, err error) {
-	who, role, realm, file, skillNames, output := n.ID, n.Role, n.Realm, n.Prompt, n.Skills, n.Output
+	who, realm, file, skillNames, output := n.ID, n.Realm, n.Prompt, n.Skills, n.Output
 	if rv != nil {
 		// A reviewer's prompt comes from the graph pack.
-		who, role, realm, file, skillNames, output = n.SessionKey(*rv), rv.Role, "", rv.Prompt, rv.Skills, rv.Output
+		who, realm, file, skillNames, output = n.SessionKey(*rv), "", rv.Prompt, rv.Skills, rv.Output
 	}
 	inputs := sessionInputs(n, rv)
 	b, err := r.ReadPrompt(realm, file) // its hash is kept in run.json, for the record (ruling R55)
@@ -131,7 +131,7 @@ func promptFor(r *run.Run, n schema.Node, rv *schema.Reviewer, extra map[string]
 		}
 		text = strings.TrimRight(text+"\n\n## Your screen\n\n"+body, "\n")
 	}
-	viaSubmit := submits(r, role)
+	viaSubmit := submits(r, stepOf(n, rv, extra))
 	if rv != nil {
 		// The review request holds the answer's instructions, and the rules of a finding.
 		request, err := jormungandr.ReviewRequest(rv.ID, nil, nil, viaSubmit)

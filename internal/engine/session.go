@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ouroboric-dev/gungnir"
@@ -19,6 +20,7 @@ import (
 // script: a node's id, or the session key of a loop's reviewer.
 type sessionSpec struct {
 	key    string
+	step   string // the step of the graph that the session belongs to (stepOf), which says who runs it and where
 	role   string
 	repo   string
 	text   string          // the whole prompt
@@ -55,6 +57,22 @@ type sessionSpec struct {
 	started func() error
 }
 
+// stepOf is the name of the step of the graph that a session belongs to (run.Step): the session of node n, or of its
+// reviewer rv, with the extra values extra. A task's copy of a node has the task before the node's id (plan.Expand), and
+// the session of a screen has the screen after it (sessionKey).
+func stepOf(n schema.Node, rv *schema.Reviewer, extra map[string]string) string {
+	if n.Task != "" {
+		n.ID = strings.TrimPrefix(n.ID, n.Task+"-")
+	}
+	if screen := extra[extraScreen]; screen != "" {
+		n.ID = strings.TrimSuffix(n.ID, "-"+screen)
+	}
+	if rv != nil {
+		return n.SessionKey(*rv)
+	}
+	return n.ID
+}
+
 // startSession counts a new session under key and saves it before the session runs, so a session
 // that is interrupted still counts. A retry after a transient failure is a session of its own.
 func startSession(r *run.Run, key string) (int, error) {
@@ -72,7 +90,10 @@ func startSession(r *run.Run, key string) (int, error) {
 // back its output is a *turnLimit, an agent failure that is not logged here: it returns the session's result,
 // whose output holds its notes, and its event, and sessionWithOutput logs it.
 func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, gungnir.Event, error) {
-	role := r.Setup.Choice(sp.role)
+	st, ok := r.Setup.Step(sp.step)
+	if !ok { // an error of Odin's own
+		return gungnir.Result{}, gungnir.Event{}, fmt.Errorf("the session %s is of the step %q, which the graph lacks", sp.key, sp.step)
+	}
 	var fatal error // an error of Odin's own, or a cap found at the try, which must never read as a failure of the agent
 	var done gungnir.Event
 	capped := 0         // the turn cap of a try that reached it without handing back its output
@@ -127,7 +148,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		if err != nil {
 			return stop(err)
 		}
-		ev := gungnir.Event{Node: sp.key, Attempt: attempt, Role: sp.role, Adapter: role.Agent, Model: role.Model}
+		ev := gungnir.Event{Node: sp.key, Attempt: attempt, Role: sp.role, Adapter: st.Choice.Agent, Model: st.Choice.Model}
 		begin := ev
 		begin.Name, begin.Note = gungnir.EventNodeStarted, sp.note
 		if err := r.Log(begin); err != nil {
@@ -149,7 +170,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			return stop(sandboxStart(err))
 		}
 		task := gungnir.Task{Role: sp.role, Node: sp.key, Attempt: attempt, Prompt: withTurnBudget(sp.text, sp.maxTurns, turns), Workdir: workdir,
-			Model: r.Setup.SentModel(sp.role), ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
+			Model: st.SentModel(), ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
 			TranscriptDir: filepath.Join(r.Dir, "transcripts"), Output: string(sp.output), Images: sp.images, Sandbox: runner}
 		var gs run.GatewaySession
 		var gerr error
@@ -175,7 +196,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		var atCap bool
 		ended := sayAtInterrupt(ctx, r)
 		released(ctx, func() { // a parallel fanout's other sessions go on
-			res, runErr = r.Setup.Agents[sp.role].Run(actx, task)
+			res, runErr = r.Setup.Agents[sp.step].Run(actx, task)
 			atCap = atItsCap(tctx, res, runErr)
 			if gs != nil {
 				report = gs.Finish(context.WithoutCancel(ctx))
@@ -205,7 +226,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		case errors.As(runErr, &se):
 			spent = se.Usage
 		}
-		if err := r.Spend(sp.key, billed(r.Setup.Paid(sp.role), spent)); err != nil {
+		if err := r.Spend(sp.key, billed(r.Setup.Paid(st), spent)); err != nil {
 			// The journal can't record the spend, so the run stops at budget-cap (review I4). The leaf goes
 			// back to its checkpoint first, as for a retry, so a resume or an approval doesn't refuse it as
 			// changed while the run waited.

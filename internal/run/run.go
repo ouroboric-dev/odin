@@ -111,7 +111,7 @@ type Setup struct {
 	BriefSHA256  string
 	Mode         gungnir.Mode
 	Steps        []Step                   // the steps of the graph, each with its agent, its model and its place (planSteps)
-	Agents       map[string]gungnir.Agent // role: adapter, for every role the graph uses
+	Agents       map[string]gungnir.Agent // step: its adapter, which starts the step's sessions
 	skills       []keptSkill              // each skill the graph names, as a session gets it
 	Skills       skills.Record            // every skill the graph names, with the set's hash
 	Sandbox      *SandboxSetup            // nil: no sandbox section, so leaf commands run on the host
@@ -242,8 +242,8 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	if err := placeSteps(s.Config, s.ConfigPath, s.graphName(), o.Serve, s.Steps); err != nil && !o.noSessions {
 		return nil, refusalBeforeSessions{err}
 	}
-	if s.Agents, err = agentsOf(s.Steps); err != nil && !o.noSessions {
-		return nil, err
+	for _, st := range s.Steps {
+		s.Agents[st.Name] = st.adapter
 	}
 	if err := s.findProject(ctx, o.Project); err != nil {
 		return nil, err
@@ -393,14 +393,8 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 	return nil
 }
 
-// EndpointOf is the endpoint that serves the sessions of role, or "" for a role that asks no model.
-func (s *Setup) EndpointOf(role string) string { return s.stepOf(role).Endpoint }
-
-// Paid says whether the sessions of role cost money by use, so that the dollar caps count them.
-func (s *Setup) Paid(role string) bool { return s.Config.Endpoints[s.EndpointOf(role)].Paid }
-
-// Roles are the roles that the graph of the run uses, sorted.
-func (s *Setup) Roles() []string { return slices.Sorted(maps.Keys(s.Agents)) }
+// Paid says whether the sessions of st cost money by use, so that the dollar caps count them.
+func (s *Setup) Paid(st Step) bool { return s.Config.Endpoints[st.Endpoint].Paid }
 
 // Endpoints are the endpoints that serve the run, sorted.
 func (s *Setup) Endpoints() []string {
@@ -754,40 +748,13 @@ func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 	return nil
 }
 
-// agentsOf is the adapter of each role: that of its steps. The sessions still find their adapter by the role
-// (model-endpoints-T013 gives each step its own), so a role whose steps do not agree on the model or on the place is
-// refused here, before one of them runs with the other's.
-func agentsOf(steps []Step) (map[string]gungnir.Agent, error) {
-	of, first := map[string]gungnir.Agent{}, map[string]Step{}
-	for _, st := range steps {
-		was, ok := first[st.Role]
-		if !ok {
-			of[st.Role], first[st.Role] = st.adapter, st
-			continue
-		}
-		if was.Choice != st.Choice || was.Endpoint != st.Endpoint {
-			return of, fmt.Errorf("this build of ygg runs a role with one model at one endpoint: the role %s is %s in the step %s, and %s in the step %s",
-				st.Role, was.text(), was.Name, st.text(), st.Name)
-		}
+// Step is the step of the run's graph with that name.
+func (s *Setup) Step(name string) (Step, bool) {
+	i := slices.IndexFunc(s.Steps, func(st Step) bool { return st.Name == name })
+	if i < 0 {
+		return Step{}, false
 	}
-	return of, nil
-}
-
-// stepOf is the first step of role, whose steps agree on the choice and the place (agentsOf).
-func (s *Setup) stepOf(role string) Step {
-	if i := slices.IndexFunc(s.Steps, func(st Step) bool { return st.Role == role }); i >= 0 {
-		return s.Steps[i]
-	}
-	return Step{}
-}
-
-// Choice is the agent and the model of role.
-func (s *Setup) Choice(role string) schema.Choice { return s.stepOf(role).Choice }
-
-// SentModel is the name by which the endpoint of role knows its model.
-func (s *Setup) SentModel(role string) string {
-	st := s.stepOf(role)
-	return cmp.Or(st.Place.Model, st.Choice.Model)
+	return s.Steps[i], true
 }
 
 // checkGraphPin checks the graph the run was given against the project's graph pin, by name or by path,
@@ -1705,7 +1672,7 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		Realms: realmRecords(setup), GraphNamed: &setup.graphNamed, LocalLibraries: setup.localDirs, Set: setup.set, GraphSHA256: setup.GraphSHA256, ProcessSHA256: setup.procSHA256, Fingerprint: setup.fingerprint,
 		Factory:    version.Factory(),
 		ConfigPath: setup.ConfigPath, ConfigSHA256: setup.ConfigSHA256,
-		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: roles(setup), Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
+		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: rolesOf(setup.Steps), Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
 		Root: setup.Root, ProjectPath: setup.ProjectPath, Leaves: map[string]LeafRecord{},
 		Attempts: map[string]int{}, Reasons: map[string]string{}, Rulings: map[string]string{}, ReasonsGiven: map[string]int{}, RulingsGiven: map[string]int{}, Summaries: map[string]string{},
 		Waived: map[string]bool{}, GuardWaived: map[string]bool{}, GuardShown: map[string]string{}, Judged: map[string]string{}, Warned: map[string]bool{}, Loops: map[string]*LoopRecord{}, Expanded: map[string]bool{}, NewLeaves: map[string]bool{}, Returns: map[string]int{}, Refusals: map[string]string{}, Outputs: map[string]OutputRef{}, Created: now, Updated: now,
@@ -1749,12 +1716,18 @@ func realmRecords(setup *Setup) map[string]RealmRecord {
 	return out
 }
 
-func roles(setup *Setup) map[string]RoleRecord {
-	roles := map[string]RoleRecord{}
-	for name := range setup.Agents {
-		c := setup.Choice(name)
-		roles[name] = RoleRecord{Agent: c.Agent, Model: c.Model}
+// rolesOf is the agent and the model of each role. A role whose steps have not the same ones is left out: State.Steps has
+// them.
+func rolesOf(steps []Step) map[string]RoleRecord {
+	roles, differ := map[string]RoleRecord{}, map[string]bool{}
+	for _, st := range steps {
+		rec := RoleRecord{Agent: st.Choice.Agent, Model: st.Choice.Model}
+		if was, ok := roles[st.Role]; ok && was != rec {
+			differ[st.Role] = true
+		}
+		roles[st.Role] = rec
 	}
+	maps.DeleteFunc(roles, func(role string, _ RoleRecord) bool { return differ[role] })
 	return roles
 }
 
@@ -2079,7 +2052,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 			s.EarlierConfigs = append(s.EarlierConfigs, u) // a report hides the values of each
 		}
 		s.ConfigSHA256, s.ConfigPath = setup.ConfigSHA256, setup.ConfigPath
-		s.Roles = roles(setup)
+		s.Roles = rolesOf(setup.Steps)
 		r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventConfigChanged, ConfigHash: setup.ConfigSHA256})
 	}
 	if mode != s.Mode {

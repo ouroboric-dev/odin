@@ -143,7 +143,7 @@ func TestTwoInvalidOutputsFailTheNode(t *testing.T) {
 	}
 	// The channel's own error is an agent failure, which the engine fails the node with.
 	r = start(t, "key-points", "", outputNode, answers(false, `output: '{"summary": ""}'`, `output: '{"summary": ""}'`))
-	sp := sessionSpec{key: "a", role: "planner", repo: "repos/app", text: "Do the work.", output: schema.ContractImplement}
+	sp := sessionSpec{key: "a", step: "a", role: "planner", repo: "repos/app", text: "Do the work.", output: schema.ContractImplement}
 	var af *jormungandr.AgentFailure
 	if _, _, _, err := sessionWithOutput[schema.Implement](bg, r, sp); !errors.As(err, &af) {
 		t.Errorf("sessionWithOutput() = %v; want a *jormungandr.AgentFailure", err)
@@ -377,7 +377,7 @@ func TestACappedSessionWhoseRepairFailsFailsTheNode(t *testing.T) {
 			t.Errorf("%s: run.json keeps an output that never came", name)
 		}
 		r = startWith(t, setup{nodes: cappedNode, script: script})
-		sp := sessionSpec{key: "a", role: "planner", repo: "repos/app", text: "Do the work.", output: schema.ContractImplement, maxTurns: 20}
+		sp := sessionSpec{key: "a", step: "a", role: "planner", repo: "repos/app", text: "Do the work.", output: schema.ContractImplement, maxTurns: 20}
 		var af *jormungandr.AgentFailure
 		if _, _, _, err := sessionWithOutput[schema.Implement](bg, r, sp); !errors.As(err, &af) {
 			t.Errorf("%s: sessionWithOutput() = %v; want a *jormungandr.AgentFailure", name, err)

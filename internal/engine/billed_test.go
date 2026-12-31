@@ -18,7 +18,7 @@ func TestOnlyASessionAtAPaidEndpointIsBilled(t *testing.T) {
 			t.Errorf("billed(%t) = %+v; want BilledUSD %v and the rest as it was", paid, got, want)
 		}
 	}
-	// Whether an endpoint is paid is the config's to say, for the endpoint that serves the role.
+	// Whether an endpoint is paid is the config's to say, for the endpoint that serves the step.
 	for _, paid := range []bool{true, false} {
 		s := &run.Setup{Config: &schema.Factory{
 			Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {Paid: paid}, "mine": {Paid: true}},
@@ -26,8 +26,8 @@ func TestOnlyASessionAtAPaidEndpointIsBilled(t *testing.T) {
 			{Name: "plan", Role: "planner", Choice: schema.Choice{Agent: "claude-code", Model: "sonnet"}, Endpoint: schema.EndpointClaude},
 			{Name: "build", Role: "spare", Choice: schema.Choice{Agent: "scripted", Model: "none"}},
 		}}
-		if s.Paid("planner") != paid || s.Paid("spare") {
-			t.Errorf("claude paid: %t: Paid(planner) = %t, Paid(spare) = %t", paid, s.Paid("planner"), s.Paid("spare"))
+		if s.Paid(s.Steps[0]) != paid || s.Paid(s.Steps[1]) {
+			t.Errorf("claude paid: %t: Paid(plan) = %t, Paid(build) = %t", paid, s.Paid(s.Steps[0]), s.Paid(s.Steps[1]))
 		}
 	}
 }
@@ -42,11 +42,11 @@ func TestASessionIsGivenTheEndpointsNameOfTheModel(t *testing.T) {
 		r.Setup.Steps[i].Choice.Model, r.Setup.Steps[i].Place.Model = "glimmer", "glimmer-q8"
 	}
 	var given string
-	r.Setup.Agents["planner"] = wrapped{r.Setup.Agents["planner"], func(c context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
+	setAgent(r, "planner", wrapped{agentOf(r, "planner"), func(c context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
 		given = task.Model
 		return a.Run(c, task)
-	}}
-	if _, _, err := session(context.Background(), r, sessionSpec{key: "a", role: "planner", repo: "repos/app", text: "Do the work."}); err != nil {
+	}})
+	if _, _, err := session(context.Background(), r, sessionSpec{key: "a", step: "a", role: "planner", repo: "repos/app", text: "Do the work."}); err != nil {
 		t.Fatal(err)
 	}
 	if given != "glimmer-q8" {

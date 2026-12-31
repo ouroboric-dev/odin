@@ -22,9 +22,9 @@ import (
 // Gateway is the run's gateway as the sessions know it (change credential-gateway-claude-code, R18). A run with none,
 // which is a run with no role that needs one, judges its sessions by the adapters alone.
 type Gateway interface {
-	// Begin starts one try of the session key, which role plays. It returns nil and no error for a role that needs no
+	// Begin starts one try of the session key, which is of step. It returns nil and no error for a step that needs no
 	// gateway.
-	Begin(ctx context.Context, key, role string) (GatewaySession, error)
+	Begin(ctx context.Context, key, step string) (GatewaySession, error)
 	// Rejected is closed when the provider has rejected the token.
 	Rejected() <-chan struct{}
 	// GivenUp is closed when the gateway cannot be started again: its live sessions then end.
@@ -34,16 +34,16 @@ type Gateway interface {
 // GatewaySession is one try of a session at the gateway.
 type GatewaySession = gateway.Try
 
-// gatewayModels is the names of the models that the sessions of role may ask the gateway for, as its endpoint knows them,
-// and none for a role that needs no gateway. At claude an alias stands for its full names, by the lists of the gateway.
-func (s *Setup) gatewayModels(role string) ([]string, error) {
-	switch s.EndpointOf(role) {
+// gatewayModels is the names of the models that the sessions of st may ask the gateway for, as its endpoint knows them,
+// and none for a step that needs no gateway. At claude an alias stands for its full names, by the lists of the gateway.
+func gatewayModels(st Step) ([]string, error) {
+	switch st.Endpoint {
 	case "":
 		return nil, nil
 	case schema.EndpointClaude:
-		return gleipnir.Models(s.Choice(role).Model)
+		return gleipnir.Models(st.Choice.Model)
 	}
-	return []string{s.SentModel(role)}, nil
+	return []string{st.SentModel()}, nil
 }
 
 // checkGateway makes the refusals of R18, for a run that goes on to start sessions: before the credential's command
@@ -216,14 +216,18 @@ func (e *GatewayStartError) Error() string {
 }
 func (e *GatewayStartError) Unwrap() error { return e.Err }
 
-// sessions is the gateway of a run as the engine asks it, by role.
+// sessions is the gateway of a run as the engine asks it, by step.
 type sessions struct {
 	gateway.Running
 	setup *Setup
 }
 
-func (g *sessions) Begin(ctx context.Context, _, role string) (GatewaySession, error) {
-	names, err := g.setup.gatewayModels(role)
+func (g *sessions) Begin(ctx context.Context, _, step string) (GatewaySession, error) {
+	st, ok := g.setup.Step(step)
+	if !ok { // an error of Odin's own
+		return nil, fmt.Errorf("the graph lacks the step %q", step)
+	}
+	names, err := gatewayModels(st)
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
@@ -231,7 +235,7 @@ func (g *sessions) Begin(ctx context.Context, _, role string) (GatewaySession, e
 	if err != nil {
 		return nil, err
 	}
-	return pathed{try, g.setup.path(role)}, nil
+	return pathed{try, g.setup.path(st)}, nil
 }
 
 // pathed is a try whose session is told the endpoint's path too.
@@ -246,10 +250,10 @@ func (p pathed) Gateway() *gungnir.SessionGateway {
 	return &gw
 }
 
-// path is the path of the endpoint of role, such as /api/v1 at openrouter: the gateway passes on the path of a request
+// path is the path of the endpoint of st, such as /api/v1 at openrouter: the gateway passes on the path of a request
 // as it comes, and a program adds only what its protocol says.
-func (s *Setup) path(role string) string {
-	u, err := url.Parse(s.Config.Endpoints[s.EndpointOf(role)].URL)
+func (s *Setup) path(st Step) string {
+	u, err := url.Parse(s.Config.Endpoints[st.Endpoint].URL)
 	if err != nil { // the config was refused with such an address
 		return ""
 	}

@@ -35,7 +35,7 @@ func (l limitAgent) Run(ctx context.Context, t gungnir.Task) (gungnir.Result, er
 
 func limited(r *run.Run, stop map[string]int, asError bool) *[]gungnir.Task {
 	tasks := &[]gungnir.Task{}
-	r.Setup.Agents["planner"] = limitAgent{Agent: r.Setup.Agents["planner"], stop: stop, asError: asError, tasks: tasks}
+	setAgent(r, "planner", limitAgent{Agent: agentOf(r, "planner"), stop: stop, asError: asError, tasks: tasks})
 	return tasks
 }
 

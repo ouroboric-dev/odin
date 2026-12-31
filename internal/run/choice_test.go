@@ -223,29 +223,26 @@ func TestReplaceReachesAnIncludedGraph(t *testing.T) {
 	}
 }
 
+// sandboxedStore is a store with the realm toy, which has a sandbox.
+func sandboxedStore(t *testing.T) string {
+	t.Helper()
+	store, _ := realmStore(t, map[string]string{"toy": "0.3.0"})
+	pack := string(mustRead(t, filepath.Join(toySandbox(t), "pack.yaml")))
+	putFile(t, store, "toy/pack.yaml", string(mustRead(t, filepath.Join(store, "toy", "pack.yaml")))+pack[strings.Index(pack, "sandbox:\n"):])
+	return store
+}
+
 // A run of a graph that chooses its agents keeps the choice in its own copy of the graph, and a resume reads it there.
 func TestARunKeepsTheChoiceOfItsGraph(t *testing.T) {
 	t.Parallel()
 	flow, parts := replaceLibraries(t)
-	store, _ := realmStore(t, map[string]string{"toy": "0.3.0"})
-	pack := string(mustRead(t, filepath.Join(toySandbox(t), "pack.yaml")))
-	putFile(t, store, "toy/pack.yaml", string(mustRead(t, filepath.Join(store, "toy", "pack.yaml")))+pack[strings.Index(pack, "sandbox:\n"):])
+	store := sandboxedStore(t)
 	hooks := Hooks{Gateways: &gatewayfake.Engines{},
 		NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return &sandboxfake.Sandbox{}, nil }}
 	start := func(replace string) (*Run, Options, error) {
 		o := Options{Project: libraryProject(t), Config: replaceConfig(t, flow, parts, "realms:\n  dir: "+store+"\n"+replace), Graph: "flow/toy", Credentials: madeUpCredentials(t), Hooks: hooks}
 		r, err := Start(ctx, o)
 		return r, o, err
-	}
-
-	// Until each session finds its adapter by its step, a role with two models is refused, and never run with one of them.
-	if _, _, err := start(""); err == nil || !strings.Contains(err.Error(), "the role planner is claude-code with opus, effort high at claude in the step design, and claude-code with claude-sonnet-5 at claude in the step review--look") {
-		t.Fatalf("Start() of a role with two models = %v", err)
-	}
-
-	// The same is said before the project is copied.
-	if err := CheckGraph(Options{Config: replaceConfig(t, flow, parts, ""), Graph: "flow/toy", Hooks: hooks}, nil); err == nil || !strings.Contains(err.Error(), "runs a role with one model") {
-		t.Errorf("CheckGraph() of a role with two models = %v", err)
 	}
 
 	r, o, err := start("replace:\n  flow/toy:\n    planner: { agent: claude-code, model: sonnet }\n")
@@ -266,6 +263,48 @@ func TestARunKeepsTheChoiceOfItsGraph(t *testing.T) {
 	defer r.Close()
 	if got := stepNamed(t, r.Setup.Steps, "review--look"); got.Choice.Model != "sonnet" || got.Graph != "parts/review" {
 		t.Errorf("the resume has the step %+v", got)
+	}
+}
+
+// Two steps with one role run with two models at two places: each has its own adapter, and its sessions are let through for
+// its own model at its own endpoint.
+func TestTwoStepsOfOneRoleAtTwoPlaces(t *testing.T) {
+	t.Parallel()
+	flow, parts := replaceLibraries(t)
+	graph := string(mustRead(t, filepath.Join(parts, "graphs/review/graph.yaml")))
+	putFile(t, parts, "graphs/review/graph.yaml", strings.Replace(graph, "agent: claude-code, model: claude-sonnet-5", "agent: opencode, model: glimmer", 1))
+	lgit(t, parts, "commit", "-q", "-a", "-m", "another model")
+	store := sandboxedStore(t)
+	cfg := replaceConfig(t, flow, parts, "realms:\n  dir: "+store+"\n")
+	text := strings.Replace(string(mustRead(t, cfg)), "endpoints:\n  claude: {}\n", "endpoints:\n  claude: {}\n"+
+		"  home: { url: 'http://127.0.0.1:18080/v1', api: openai, paid: false, models: { glimmer: { context: 65536, output: 4096 } } }\n", 1)
+	if err := os.WriteFile(cfg, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	engines := &gatewayfake.Engines{}
+	r, err := Start(ctx, Options{Project: libraryProject(t), Config: cfg, Graph: "flow/toy", Credentials: holderOf(t, cfg, "CLAUDE_CODE_OAUTH_TOKEN=made-up"),
+		Serve: &schema.Serve{Default: []string{"claude"}, Steps: map[string]string{"review--look": "home"}},
+		Hooks: Hooks{Gateways: engines, NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return &sandboxfake.Sandbox{}, nil }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if a, b := r.Setup.Agents["design"].Name(), r.Setup.Agents["review--look"].Name(); a != "claude-code" || b != "opencode" {
+		t.Errorf("the adapters of the two steps are %s and %s", a, b)
+	}
+	if _, ok := r.State.Roles["planner"]; ok {
+		t.Errorf("run.json has one agent and model for a role with two: %+v", r.State.Roles)
+	}
+	if _, err := r.Runner(ctx, "repos/app"); err != nil {
+		t.Fatal(err)
+	}
+	for step, want := range map[string]string{"design": "claude-opus-5-5", "review--look": "glimmer"} {
+		if _, err := r.Gateway.Begin(ctx, step, step); err != nil {
+			t.Fatal(err)
+		}
+		if got := engines.Sessions[len(engines.Sessions)-1]; !slices.Equal(got, []string{want}) {
+			t.Errorf("a session of %s may ask for %q, want %s", step, got, want)
+		}
 	}
 }
 
