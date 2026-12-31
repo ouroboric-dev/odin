@@ -198,7 +198,7 @@ func TestTheLoopSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(t.TempDir(), "factory.yaml")
-	if err := os.WriteFile(cfg, []byte(servedNow(t, string(b))), 0o644); err != nil {
+	if err := os.WriteFile(cfg, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: cfg, Graph: smoke, Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)})
@@ -206,7 +206,7 @@ func TestTheLoopSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := s.Graph.Nodes[0]
-	if n.Kind != "loop" || s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "claude-code" ||
+	if n.Kind != "loop" || s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" ||
 		len(n.Reviewers) != 1 || n.Attempts != 2 {
 		t.Errorf("node %+v, agents %v", n, s.Agents)
 	}

@@ -149,7 +149,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			return stop(sandboxStart(err))
 		}
 		task := gungnir.Task{Role: sp.role, Node: sp.key, Attempt: attempt, Prompt: withTurnBudget(sp.text, sp.maxTurns, turns), Workdir: workdir,
-			Model: role.Model, ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
+			Model: r.Setup.SentModel(sp.role), ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
 			TranscriptDir: filepath.Join(r.Dir, "transcripts"), Output: string(sp.output), Images: sp.images, Sandbox: runner}
 		var gs run.GatewaySession
 		var gerr error

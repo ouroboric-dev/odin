@@ -121,28 +121,6 @@ func TestAScriptedRoleTakesItsScriptFromOptions(t *testing.T) {
 	}
 }
 
-func TestPlaceOf(t *testing.T) {
-	t.Parallel()
-	with := &schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {}, schema.EndpointOpenRouter: {}}}
-	for _, c := range []struct {
-		agent string
-		f     *schema.Factory
-		want  agent.Place
-		err   string // "" when the role is served, or needs no endpoint
-	}{
-		{"claude-code", with, atClaude, ""},
-		{"scripted", &schema.Factory{}, agent.Place{}, ""},
-		{"claude-code", &schema.Factory{}, agent.Place{}, "claude-code is served at the endpoint claude, which the config does not have; add to it:\nendpoints:\n  claude: {}"},
-		{"opencode", with, agent.Place{}, "this build of ygg has no endpoint for opencode: use claude-code"},
-		{"pi", with, agent.Place{}, "this build of ygg has no endpoint for pi: use claude-code"},
-	} {
-		got, err := PlaceOf(schema.Choice{Agent: c.agent, Model: "sonnet", Reasoning: "low"}, c.f) // claude lists no efforts, so none is sent
-		if !reflect.DeepEqual(got, c.want) || (err == nil) != (c.err == "") || err != nil && err.Error() != c.err {
-			t.Errorf("PlaceOf(%s) = %+v, %v, want %+v, %q", c.agent, got, err, c.want, c.err)
-		}
-	}
-}
-
 // recording is a sandbox runner that keeps what the commands it is asked to run are given, and runs nothing.
 type recording struct{ given []string }
 

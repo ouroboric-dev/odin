@@ -1,12 +1,14 @@
 package run
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
 )
@@ -22,17 +24,41 @@ type Step struct {
 	// Replaced says that replace of the config chose. Was is then what it took the place of, nil for nothing.
 	Replaced bool
 	Was      *schema.Choice
+	// Endpoint is the operator's name of the endpoint that serves the step, and Place what the adapter is told of it
+	// (place). Both are empty for an agent that asks no model.
+	Endpoint string
+	Place    agent.Place
+	adapter  gungnir.Agent // made for the choice and the place (planSteps)
 }
 
-// settings is what the adapter of the step's sessions gets from the config's entry for the role: its limits, whoever
-// chose, and its options only when the entry chose, since they belong to the entry's agent.
+// settings is what the adapter of the step's sessions gets from the config: the inactivity of the endpoint, else that of
+// the entry for the role, whoever chose; and the options of the entry only when the entry chose, since they belong to the entry's agent.
 func (st Step) settings(f *schema.Factory) agent.Settings {
 	entry := f.Roles[st.Role]
-	s := agent.Settings{Inactivity: entry.Inactivity}
+	s := agent.Settings{Inactivity: cmp.Or(f.Endpoints[st.Endpoint].Inactivity, entry.Inactivity)}
 	if st.byEntry() {
 		s.Options = entry.Options
 	}
 	return s
+}
+
+// text is the step's choice and place as a person reads them.
+func (st Step) text() string {
+	if st.Endpoint == "" {
+		return choiceText(st.Choice)
+	}
+	return choiceText(st.Choice) + " at " + st.Endpoint
+}
+
+// change says what to change for another model at the step: where its choice stands.
+func (st Step) change(cfgPath, graph string) string {
+	switch {
+	case st.Replaced:
+		return fmt.Sprintf("change replace.%s.%s.model in %s", graph, st.Role, cfgPath)
+	case st.Graph != "":
+		return fmt.Sprintf("the graph %s chose it: put another choice under replace.%s.%s in %s", st.Graph, graph, st.Role, cfgPath)
+	}
+	return fmt.Sprintf("change roles.%s.model in %s", st.Role, cfgPath)
 }
 
 // byEntry says that the config's entry for the role chose.

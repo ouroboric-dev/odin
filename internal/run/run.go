@@ -25,7 +25,6 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
-	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/backlog"
 	"github.com/ouroboric-dev/odin/internal/budget"
 	"github.com/ouroboric-dev/odin/internal/credentials"
@@ -67,6 +66,7 @@ type Options struct {
 	ID             string       // a new run: its id, which names the folder of a copy that is there already; "" makes one
 	Hooks          Hooks        // tests only
 
+	Serve     *schema.Serve     // a new run: --serve, which endpoints serve its steps (ReadServe); nil takes the config's serve
 	Set       []string          // a library graph: --set <name>=<value>, as given
 	Libraries map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
 	// Credentials gives the sessions their credentials, and is the caller's to close; nil is a holder of the run's
@@ -110,7 +110,7 @@ type Setup struct {
 	BriefText    string
 	BriefSHA256  string
 	Mode         gungnir.Mode
-	Steps        []Step                   // the steps of the graph, each with its agent and its model (choose)
+	Steps        []Step                   // the steps of the graph, each with its agent, its model and its place (planSteps)
 	Agents       map[string]gungnir.Agent // role: adapter, for every role the graph uses
 	skills       []keptSkill              // each skill the graph names, as a session gets it
 	Skills       skills.Record            // every skill the graph names, with the set's hash
@@ -238,10 +238,11 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	if s.Steps, err = choose(s.Config, s.ConfigPath, s.graphName(), s.Graph); err != nil {
 		return nil, err
 	}
-	if err := checkPlaces(s.Config, s.ConfigPath, s.Steps); err != nil {
-		return nil, err
+	// A run that is opened to run no session needs no place, such as a done one whose endpoint has gone since.
+	if err := placeSteps(s.Config, s.ConfigPath, s.graphName(), o.Serve, s.Steps); err != nil && !o.noSessions {
+		return nil, refusalBeforeSessions{err}
 	}
-	if err := s.makeAgents(); err != nil {
+	if err := s.setAgents(); err != nil && !o.noSessions {
 		return nil, err
 	}
 	if err := s.findProject(ctx, o.Project); err != nil {
@@ -393,7 +394,7 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 }
 
 // EndpointOf is the endpoint that serves the sessions of role, or "" for a role that asks no model.
-func (s *Setup) EndpointOf(role string) string { return agents.EndpointOf(s.Choice(role).Agent) }
+func (s *Setup) EndpointOf(role string) string { return s.stepOf(role).Endpoint }
 
 // Paid says whether the sessions of role cost money by use, so that the dollar caps count them.
 func (s *Setup) Paid(role string) bool { return s.Config.Endpoints[s.EndpointOf(role)].Paid }
@@ -405,22 +406,20 @@ func (s *Setup) Roles() []string { return slices.Sorted(maps.Keys(s.Agents)) }
 func (s *Setup) Endpoints() []string {
 	used := map[string]bool{}
 	for _, st := range s.Steps {
-		if at := agents.EndpointOf(st.Choice.Agent); at != "" {
-			used[at] = true
+		if st.Endpoint != "" {
+			used[st.Endpoint] = true
 		}
 	}
 	return slices.Sorted(maps.Keys(used))
 }
 
-// EndpointsOf are the endpoints of f that serve the entries of roles, sorted, where no graph is at hand to choose.
-func EndpointsOf(f *schema.Factory, roles []string) []string {
-	used := map[string]bool{}
-	for _, role := range roles {
-		if at := agents.EndpointOf(f.Roles[role].Agent); at != "" {
-			used[at] = true
-		}
+// EndpointsWith are the endpoints that would serve the steps of the run with the config f, sorted.
+func (s *Setup) EndpointsWith(f *schema.Factory, cfgPath string) ([]string, error) {
+	steps, err := planSteps(f, cfgPath, s.graphName(), nil, s.Graph)
+	if err != nil {
+		return nil, err
 	}
-	return slices.Sorted(maps.Keys(used))
+	return (&Setup{Steps: steps}).Endpoints(), nil
 }
 
 // TrackerOf is the tracker entry of f whose token a run of the project with key needs: the first that matches, as
@@ -461,7 +460,7 @@ func ReadyCredentials(ctx context.Context, project, id string, goesOn bool, opts
 	return setup, nil
 }
 
-// refusalBeforeSessions is the refusal of Prepare's checks of the gateway and of the credentials, which
+// refusalBeforeSessions is the refusal of Prepare's checks of the places, the gateway and the credentials, which
 // CheckCredentials tells from every other: a command makes them before it does anything for the run.
 type refusalBeforeSessions struct{ error }
 
@@ -755,39 +754,38 @@ func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 	return nil
 }
 
-// makeAgents makes the adapter of each role, for the choice of its steps and the place that serves it. The sessions
-// still find their adapter by the role (model-endpoints-T013 gives each step its own), so a role whose steps do not
-// agree is refused here, before one of them runs with the other's model.
-func (s *Setup) makeAgents() error {
-	first := map[string]Step{}
+// setAgents gives each role the adapter of its steps. The sessions still find their adapter by the role
+// (model-endpoints-T013 gives each step its own), so a role whose steps do not agree on the model or on the place is
+// refused here, before one of them runs with the other's.
+func (s *Setup) setAgents() error {
 	for _, st := range s.Steps {
-		if was, ok := first[st.Role]; ok {
-			if was.Choice != st.Choice {
-				return fmt.Errorf("this build of ygg runs a role with one model: the role %s is %s in the step %s, and %s in the step %s",
-					st.Role, choiceText(was.Choice), was.Name, choiceText(st.Choice), st.Name)
-			}
+		if _, ok := s.Agents[st.Role]; !ok {
+			s.Agents[st.Role] = st.adapter
 			continue
 		}
-		first[st.Role] = st
-		place, err := agents.PlaceOf(st.Choice, s.Config)
-		if err != nil {
-			return fmt.Errorf("role %s: %w", st.Role, err)
+		if was := s.stepOf(st.Role); was.Choice != st.Choice || was.Endpoint != st.Endpoint {
+			return fmt.Errorf("this build of ygg runs a role with one model at one endpoint: the role %s is %s in the step %s, and %s in the step %s",
+				st.Role, was.text(), was.Name, st.text(), st.Name)
 		}
-		a, err := agents.New(st.Choice.Agent, st.settings(s.Config), place, agents.Options{Privacy: s.Config.Privacy, ConfigDir: filepath.Dir(s.ConfigPath)})
-		if err != nil {
-			return fmt.Errorf("role %s: %w", st.Role, err)
-		}
-		s.Agents[st.Role] = a
 	}
 	return nil
 }
 
-// Choice is the agent and the model of role, whose steps agree on them (makeAgents).
-func (s *Setup) Choice(role string) schema.Choice {
+// stepOf is the first step of role, whose steps agree on the choice and the place (setAgents).
+func (s *Setup) stepOf(role string) Step {
 	if i := slices.IndexFunc(s.Steps, func(st Step) bool { return st.Role == role }); i >= 0 {
-		return s.Steps[i].Choice
+		return s.Steps[i]
 	}
-	return schema.Choice{}
+	return Step{}
+}
+
+// Choice is the agent and the model of role.
+func (s *Setup) Choice(role string) schema.Choice { return s.stepOf(role).Choice }
+
+// SentModel is the name by which the endpoint of role knows its model.
+func (s *Setup) SentModel(role string) string {
+	st := s.stepOf(role)
+	return cmp.Or(st.Place.Model, st.Choice.Model)
 }
 
 // checkGraphPin checks the graph the run was given against the project's graph pin, by name or by path,
@@ -1912,7 +1910,7 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 	return r, nil
 }
 
-// CheckCredentials makes the checks of the gateway and of the credentials of Open, or of OpenForRetry when goesOn, and
+// CheckCredentials makes the checks of the places, the gateway and the credentials of Open, or of OpenForRetry when goesOn, and
 // writes nothing: for a command that does something for the run before it opens it. It returns their refusal alone; whatever
 // else refuses the run, Open says.
 func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts ...OpenOption) error {

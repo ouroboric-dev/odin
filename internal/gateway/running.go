@@ -7,6 +7,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 )
 
@@ -37,6 +38,8 @@ type Running interface {
 // Engines is what a run asks of the container engine for its gateway. A run's own is Podman; tests replace it, as
 // they replace the sandbox.
 type Engines interface {
+	// Serves says whether a gateway can serve an endpoint of the kind (agent.KindOf).
+	Serves(kind string) bool
 	// HasImage says whether engine holds the gateway's image.
 	HasImage(ctx context.Context, engine string, cfg sandbox.Config) (bool, error)
 	// Open opens the gateway of a run on engine, as the function Open does; dir is where its calls may write, and
@@ -46,6 +49,9 @@ type Engines interface {
 
 // Podman is the engine that factory.yaml names, reached as the run's sandbox driver reaches it.
 type Podman struct{}
+
+// Serves implements Engines: the gateway of today serves claude alone (model-endpoints-T031 adds the others).
+func (Podman) Serves(kind string) bool { return kind == schema.EndpointClaude }
 
 // HasImage implements Engines.
 func (Podman) HasImage(ctx context.Context, engine string, cfg sandbox.Config) (bool, error) {

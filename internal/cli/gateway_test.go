@@ -147,7 +147,7 @@ func TestDoctorAndTheGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	rmWrite(t, config, strings.Replace(string(text), "model: sonnet }", "model: haiku }", 1))
-	wants(t, "with a refused model", doctor(), "ERROR gateway: the role builder: ", "haiku", "sonnet", "opus", "claude-opus-5-5", "claude-sonnet-5-5")
+	wants(t, "with a refused model", doctor(), "ERROR role builder: claude-code with haiku.", "haiku", "sonnet", "opus", "claude-opus-5-5", "claude-sonnet-5-5")
 }
 
 // serial: sets YGG_HOME and PATH.

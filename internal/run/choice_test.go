@@ -132,7 +132,7 @@ version: 1.0.0
 schema: 3
 serves: [toy]
 roles:
-  planner: { agent: claude-code, model: haiku }
+  planner: { agent: claude-code, model: claude-sonnet-5 }
 nodes:
   - { id: look, kind: agent, role: planner, prompt: prompts/look.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }
 `)
@@ -175,7 +175,7 @@ func TestReplaceReachesAnIncludedGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a, b := stepNamed(t, steps, "design").Choice, stepNamed(t, steps, "review--look").Choice; a.Model != "opus" || b.Model != "haiku" {
+	if a, b := stepNamed(t, steps, "design").Choice, stepNamed(t, steps, "review--look").Choice; a.Model != "opus" || b.Model != "claude-sonnet-5" {
 		t.Fatalf("with no replace: design has %+v and the included look %+v; each graph's own choice holds for its steps", a, b)
 	}
 
@@ -197,7 +197,7 @@ func TestReplaceReachesAnIncludedGraph(t *testing.T) {
 	for _, want := range []string{
 		"The role planner is claude-code with sonnet, by replace.flow/toy in " + cfg + ".",
 		"It was claude-code with opus, effort high (the graph flow/toy) in the steps design, spec, plan;",
-		"claude-code with haiku (the graph parts/review) in the step review--look.",
+		"claude-code with claude-sonnet-5 (the graph parts/review) in the step review--look.",
 	} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("the run says:\n%s\nwant in it:\n%s", notes, want)
@@ -237,7 +237,7 @@ func TestARunKeepsTheChoiceOfItsGraph(t *testing.T) {
 	}
 
 	// Until each session finds its adapter by its step, a role with two models is refused, and never run with one of them.
-	if _, _, err := start(""); err == nil || !strings.Contains(err.Error(), "the role planner is claude-code with opus, effort high in the step design, and claude-code with haiku in the step review--look") {
+	if _, _, err := start(""); err == nil || !strings.Contains(err.Error(), "the role planner is claude-code with opus, effort high at claude in the step design, and claude-code with claude-sonnet-5 at claude in the step review--look") {
 		t.Fatalf("Start() of a role with two models = %v", err)
 	}
 

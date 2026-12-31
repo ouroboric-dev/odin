@@ -842,7 +842,7 @@ func TestTheGatewaysRefusalsHoldWhenARunIsTakenUp(t *testing.T) {
 		want   []string
 	}{
 		"no image": {engineWithoutImages, "sonnet", []string{"the gateway's image", "ygg sandbox build"}},
-		"haiku":    {engineWithImages, "haiku", []string{"role planner", "haiku", "change roles.planner.model in ", "then run the command again; a newer model needs a newer ygg"}},
+		"haiku":    {engineWithImages, "haiku", []string{"design: claude-code with haiku", "change roles.planner.model in ", "a newer model needs a newer ygg"}},
 	} {
 		for _, command := range [][]string{{"resume"}, {"approve", "design-gate"}, {"reject", "design-gate", "--reason", "made-up"}, {"retry", "no-such-task"}} {
 			for _, source := range []string{"a command", "none"} {

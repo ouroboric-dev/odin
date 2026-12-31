@@ -426,6 +426,9 @@ func absolutePaths(f *flags) {
 			*path = absolute(*path)
 		}
 	}
+	if run.ServeFile(f.serve) { // names of endpoints stay as they are
+		f.serve = absolute(f.serve)
+	}
 	for name, dir := range f.libraries {
 		f.libraries[name] = absolute(dir)
 	}

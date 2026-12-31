@@ -17,7 +17,6 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
-	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
@@ -172,8 +171,8 @@ func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 // alone.
 func (c *command) checkProject(f *flags, project string, read configReader, report func(level, what, msg string), rootOnly bool) {
 	var factory *schema.Factory
+	path := f.config
 	if !rootOnly || f.set["config"] {
-		path := f.config
 		if !f.set["config"] {
 			if found, err := foundConfig(false, f.config); err == nil {
 				path = found // the work folder's, as ygg run takes it; a refusal here leaves f.config, and checkConfig says why
@@ -182,7 +181,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 		factory = checkConfig(path, read, report)
 	}
 	if factory != nil {
-		checkPlaces(factory, report)
+		checkPlaces(path, factory, report)
 		c.checkCredentials(factory, report)
 	}
 	root := f.root
@@ -487,9 +486,9 @@ func (c *command) checkCredentials(f *schema.Factory, report func(level, what, m
 }
 
 // checkPlaces reports each role that no endpoint of the config serves: no run could use it.
-func checkPlaces(f *schema.Factory, report func(level, what, msg string)) {
+func checkPlaces(configPath string, f *schema.Factory, report func(level, what, msg string)) {
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		if _, err := agents.PlaceOf(choiceOf(f.Roles[name]), f); err != nil {
+		if err := run.CheckServed(f, configPath, name); err != nil {
 			report("ERROR", "role "+name, err.Error())
 		}
 	}
@@ -500,25 +499,35 @@ func choiceOf(r schema.Role) schema.Choice {
 	return schema.Choice{Agent: r.Agent, Model: r.Model, Reasoning: r.Reasoning}
 }
 
-// endpointsOf is the endpoints of f that serve its roles, sorted.
-func endpointsOf(f *schema.Factory) []string {
-	return slices.DeleteFunc(run.EndpointsOf(f, slices.Collect(maps.Keys(f.Roles))), func(name string) bool {
-		_, ok := f.Endpoints[name]
-		return !ok // checkPlaces reports its roles
+// readsNoImages says that no endpoint which could serve a choice gives it a model that reads images, or that its agent,
+// which asks no model, reads none. checkPlaces reports a choice that no endpoint serves.
+func readsNoImages(f *schema.Factory, role string) bool {
+	c := choiceOf(f.Roles[role])
+	at := run.Servers(f, c)
+	if len(at) == 0 {
+		return run.CheckServed(f, "", role) == nil && !engine.ReadsImages(c.Agent, agent.Place{})
+	}
+	return !slices.ContainsFunc(at, func(name string) bool {
+		return engine.ReadsImages(c.Agent, agent.Place{Kind: agent.KindOf(name), Images: f.Endpoints[name].Models[c.Model].Images})
 	})
+}
+
+// endpointsOf is the endpoints of f that could serve one of its roles, sorted. Which one does is each run's to say.
+func endpointsOf(f *schema.Factory) []string {
+	used := map[string]bool{}
+	for _, r := range f.Roles {
+		for _, name := range run.Servers(f, choiceOf(r)) {
+			used[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(used))
 }
 
 // checkGatewayImage says whether the engine has the gateway's image, when a role needs a gateway.
 func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *schema.Factory, report func(level, what, msg string)) {
 	needed := false
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		if agents.EndpointOf(f.Roles[name].Agent) == "" {
-			continue
-		}
-		needed = true
-		if _, err := gleipnir.Models(f.Roles[name].Model); err != nil {
-			report("ERROR", "gateway", fmt.Sprintf("the role %s: %v", name, err))
-		}
+		needed = needed || len(run.Servers(f, choiceOf(f.Roles[name]))) > 0
 	}
 	if !needed {
 		return
@@ -752,8 +761,7 @@ func checkGraphPrompts(f *schema.Factory, pack *realm.Realm, report func(level, 
 	// A role that declares screens needs an adapter that reads images: a run with a user interface is refused without one.
 	for _, role := range engine.ScreenRoles(g) {
 		cfg := f.Roles[role]
-		place, err := agents.PlaceOf(choiceOf(cfg), f) // checkPlaces reports a role with no place
-		if cfg.Agent != "" && err == nil && !engine.ReadsImages(cfg.Agent, place) {
+		if cfg.Agent != "" && readsNoImages(f, role) {
 			report("WARN", "graphs", fmt.Sprintf("%s: the role %s (model %s) declares the input screens, and its adapter %s reads no images, so a run with a user interface is refused; "+
 				"give the role a model that reads images", pack.Name, role, cfg.Model, cfg.Agent))
 		}

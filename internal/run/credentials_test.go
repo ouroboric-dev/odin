@@ -163,6 +163,53 @@ func TestStartAsksForTheCredentialsItsRolesNeed(t *testing.T) {
 	})
 }
 
+// serverOf is an endpoint name of the operator's own that serves the model made-up, with the lines of its credential.
+func serverOf(name, credential string) string {
+	return "  " + name + ":\n    url: https://models.example/v1\n    paid: false\n" + credential + "    models: { made-up: { context: 32768, output: 4096 } }\n"
+}
+
+// Each session's agent is served at the step's endpoint, and the run asks for the credential of that endpoint alone.
+func TestARunAsksForTheCredentialOfEachEndpoint(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"opencode", "pi"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newProject(t)
+			asked, spare := filepath.Join(t.TempDir(), "asked"), filepath.Join(t.TempDir(), "spare")
+			cfg := l.config(t, scriptedRole(t), "{ agent: "+name+", model: made-up }", "endpoints:\n"+
+				serverOf("mine", "    credential: "+secretTool(t, asked, "echo made-up-answer")+"\n")+serverOf("other", "    credential: "+secretTool(t, spare, "echo made-up-answer")+"\n"))
+			r, err := Start(ctx, Options{Project: l.dir, Config: cfg, Graph: toySandbox(t), Hooks: l.hooks, Credentials: holderOf(t, cfg), Serve: &schema.Serve{Default: []string{"mine"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			if a, b := ran(t, asked), ran(t, spare); a != 1 || b != 0 {
+				t.Errorf("the command of mine ran %d times and that of other %d; want 1 and none", a, b)
+			}
+		})
+	}
+}
+
+// A role whose variable is not set refuses the start before another role's command runs.
+func TestNoCommandRunsForAStartThatAVariableRefuses(t *testing.T) {
+	t.Parallel()
+	l := newProject(t)
+	runs := filepath.Join(t.TempDir(), "runs")
+	cfg := l.config(t, "{ agent: opencode, model: made-up }", claudeRole, claudeFrom(secretTool(t, runs, "echo made-up-answer"))+
+		serverOf("mine", "    credential: { env: MINE_TOKEN }\n"))
+	r, err := Start(ctx, Options{Project: l.dir, Config: cfg, Graph: toySandbox(t), Hooks: l.hooks, Credentials: holderOf(t, cfg)})
+	if err == nil {
+		r.Close()
+	}
+	if !errors.Is(err, credentials.ErrNotSet) || !strings.HasPrefix(err.Error(), "endpoints.mine.credential: ") {
+		t.Errorf("Start() = %v, want the refusal of mine", err)
+	}
+	if n := ran(t, runs); n != 0 {
+		t.Errorf("claude's command ran %d times", n)
+	}
+	noRunFolder(t, l.dir)
+}
+
 func TestAScriptedRunAsksForNone(t *testing.T) {
 	t.Parallel()
 	l := newProject(t)
