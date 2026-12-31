@@ -137,7 +137,7 @@ func OutputEnv(ctx context.Context, dir string, extra []string, args ...string) 
 
 // output runs git with safe, then pre, then args. An error names args only: pre is Odin's own settings.
 func output(ctx context.Context, dir string, pre, extra []string, args ...string) ([]byte, error) {
-	return finish(command(ctx, dir, pre, extra, args), args)
+	return finish(ctx, command(ctx, dir, pre, extra, args), args)
 }
 
 // RunAlone is Run in a session of its own, for a command that starts others and can go on for long, such as a clone: when
@@ -153,7 +153,7 @@ func RunAloneEnv(ctx context.Context, dir string, extra []string, args ...string
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
-	out, err := finish(cmd, args)
+	out, err := finish(ctx, cmd, args)
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -175,12 +175,21 @@ func failed(args []string, dir string, err error, said string) error {
 	return fmt.Errorf("git %s (in %s): %w", strings.Join(args, " "), dir, err)
 }
 
-func finish(cmd *exec.Cmd, args []string) ([]byte, error) {
+// stopped is err, or the end of ctx when that is what killed the program: "signal: killed" tells nobody who stopped it.
+func stopped(ctx context.Context, err error) error {
+	var exit *exec.ExitError
+	if ctx.Err() != nil && errors.As(err, &exit) && !exit.Exited() {
+		return ctx.Err()
+	}
+	return err
+}
+
+func finish(ctx context.Context, cmd *exec.Cmd, args []string) ([]byte, error) {
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	// ErrWaitDelay is a git that ended well, while a program that it started holds its output open (RunAlone).
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return nil, failed(args, cmd.Dir, err, errOut.String())
+		return nil, failed(args, cmd.Dir, stopped(ctx, err), errOut.String())
 	}
 	return out.Bytes(), nil
 }
@@ -285,7 +294,7 @@ func (r Repo) pipe(ctx context.Context, pre []string, stdin io.Reader, read func
 	case readErr != nil:
 		return readErr
 	case waitErr != nil:
-		return failed(args, r.WorkTree, waitErr, errOut.String())
+		return failed(args, r.WorkTree, stopped(ctx, waitErr), errOut.String())
 	}
 	return nil
 }
