@@ -11,7 +11,7 @@ import (
 // credential and none of the command's arguments, one of which may name a secret.
 type Source struct {
 	Key     string // where it stands in the config: endpoints.<name>.credential, or trackers.<project>.token
-	Program string // the command's program, or ""
+	Program string // the command's program, as shownProgram gives it, or ""
 	EnvVar  string // the variable, when Program is "", as Shown gives it
 	Set     bool   // with EnvVar: whether the holder's environment holds it
 }
@@ -23,7 +23,7 @@ func (h *Holder) Sources(f *schema.Factory, endpoints []string) []Source {
 	add := func(key string, command []string, variable string) {
 		switch {
 		case len(command) > 0:
-			sources = append(sources, Source{Key: key, Program: command[0]})
+			sources = append(sources, Source{Key: key, Program: shownProgram(command[0])})
 		case variable != "":
 			_, err := h.variable(variable) // an empty variable is not set, as for Get
 			sources = append(sources, Source{Key: key, EnvVar: Shown(variable, err == nil), Set: err == nil})

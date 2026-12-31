@@ -3,6 +3,7 @@ package credentials
 import (
 	"bytes"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"unicode"
@@ -39,13 +40,22 @@ func Shown(name string, set bool) string {
 	if set || !strings.ContainsFunc(name, unicode.IsLower) {
 		return name
 	}
-	return "a variable whose name is not shown"
+	return "a variable whose name is not shown (it has lower case letters, so it may be a pasted token)"
 }
 
-// secretForm completes the refusal of a name that SecretName does not take.
-func secretForm() string {
+// shownProgram completes "the command" in a message: with its program, or, when there is no such program, without it. The
+// credential itself may have been pasted where its command belongs.
+func shownProgram(program string) string {
+	if _, err := exec.LookPath(program); err != nil {
+		return "whose program cannot run (its name is not shown, since it may be a pasted token)"
+	}
+	return program
+}
+
+// noSecretName completes the refusal of a name that SecretName does not take, after the key where it stands.
+func noSecretName() string {
 	last := len(secretWords) - 1
-	return "such a name holds " + strings.Join(secretWords[:last], ", ") + " or " + secretWords[last] + ", or ends in " + secretSuffix
+	return "does not look like the name of a secret, and is not shown, since it may be a pasted token: such a name holds " + strings.Join(secretWords[:last], ", ") + " or " + secretWords[last] + ", or ends in " + secretSuffix
 }
 
 // UnsetTokenEnvs takes the variables that the factory config in data names with token_env, or as the env of a

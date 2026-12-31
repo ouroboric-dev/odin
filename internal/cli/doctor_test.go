@@ -188,7 +188,7 @@ func TestDoctorOfAVariableThatIsNotSet(t *testing.T) {
 	base := read(t, servedConfig(t, filepath.Join(t.TempDir(), "asked")))
 	for name, want := range map[string]string{
 		"HOME_SERVER_TOKEN": "WARN  endpoints.home.credential: HOME_SERVER_TOKEN is not set",
-		pasted:              "WARN  endpoints.home.credential: a variable whose name is not shown is not set",
+		pasted:              "WARN  endpoints.home.credential: a variable whose name is not shown (it has lower case letters, so it may be a pasted token) is not set",
 	} {
 		i := strings.Index(base, "credential: { command: ")
 		config := writeFile(t, "factory.yaml", base[:i]+"credential: { env: "+name+" }"+base[i+strings.Index(base[i:], "'] }")+len("'] }"):])

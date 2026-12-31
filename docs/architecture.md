@@ -1558,9 +1558,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - A `token_env`, and an endpoint's `credential.env`, must look like the name of a secret, since `ygg` takes it out of its own environment: its name holds
   `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`, or ends in `_PAT`, in any letter case (the rule by which a
   report takes a variable for a secret). Any other, such as `PATH`, `HOME` or `XDG_STATE_HOME`, is never taken out,
-  and the config is refused: `<file>: trackers: project "<name>": token_env <NAME> does not look like the name of a
-  secret: such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL, or ends in _PAT`. The refusal of an endpoint's
-  variable does not repeat it, since a person may have put the credential itself there.
+  and the config is refused: `<file>: trackers: project "<name>": token_env does not look like the name of a
+  secret, and is not shown, since it may be a pasted token: such a name holds TOKEN, KEY, SECRET, PASSWORD or
+  CREDENTIAL, or ends in _PAT`. No message shows a value that may be the credential itself, pasted where its variable or
+  its command belongs: a variable that is not set and has lower case letters, or the program of a command when there is
+  no such program. The message names the key of the config and says why the value is missing.
 - No session and no adapter gets a credential: the run's gateway holds the one of `claude`. A `ygg` that the
   dashboard or the graph editor starts gets the environment the server was started with, so that it works when
   the source is the environment. The adapter of the tracker is handed its token as `YGG_TRACKER_TOKEN`.

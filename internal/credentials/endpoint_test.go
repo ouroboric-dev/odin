@@ -77,14 +77,14 @@ func TestTheCommandOfAnEndpointSeesNoOtherCredential(t *testing.T) {
 func TestTheSourcesOfTheEndpointsGiven(t *testing.T) {
 	t.Parallel()
 	f := known()
-	f.Endpoints[schema.EndpointClaude] = from([]string{"op", "made-up-item"})
+	f.Endpoints[schema.EndpointClaude] = from([]string{"sh", "made-up-item"})
 	f.Endpoints["mine"] = schema.Endpoint{Credential: &schema.CredentialSource{Env: "MINE_KEY"}}
 	f.Endpoints["open"] = schema.Endpoint{}
 	h := New(f, environ("MINE_KEY=made-up"), nil, true)
 	defer h.Close()
 	got := h.Sources(f, []string{"claude", "mine", "open", "openrouter"})
 	want := []Source{
-		{Key: "endpoints.claude.credential", Program: "op"},
+		{Key: "endpoints.claude.credential", Program: "sh"},
 		{Key: "endpoints.mine.credential", EnvVar: "MINE_KEY", Set: true},
 		{Key: "endpoints.openrouter.credential", EnvVar: "OPENROUTER_API_KEY"},
 	}
