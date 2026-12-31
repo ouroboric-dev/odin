@@ -370,8 +370,8 @@ func TestDoctorWarnsOfAScreenReviewerThatReadsNoImages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			roles := "roles:\n  blind: { agent: scripted, model: none, options: { script: " + filepath.Join(t.TempDir(), "s.yaml") + " } }\n" +
-				"  seer: { agent: scripted, model: opus, options: { script: " + filepath.Join(t.TempDir(), "s.yaml") + " } }\n"
+			roles := "roles:\n  blind: { agent: scripted, model: none, options: { script: " + filepath.Join(toyRealm(t), "script.yaml") + " } }\n" +
+				"  seer: { agent: scripted, model: opus, options: { script: " + filepath.Join(toyRealm(t), "script.yaml") + " } }\n"
 			if tc.name == limitsAlone {
 				roles = "roles:\n  blind: { inactivity: 2m }\n"
 			}
@@ -382,12 +382,12 @@ func TestDoctorWarnsOfAScreenReviewerThatReadsNoImages(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
-			for _, w := range []string{"WARN  graphs: software: the role blind (model "} {
+			for _, w := range []string{": it may get pictures, and its agent reads none"} {
 				if strings.Contains(out, w) == (tc.name == limitsAlone) {
 					t.Errorf("doctor's output lacks %q, or has it for an entry that names no agent:\n%s", w, out)
 				}
 			}
-			for _, w := range []string{"role seer"} {
+			for _, w := range []string{"plain: it may get"} {
 				if strings.Contains(out, w) {
 					t.Errorf("doctor warns of %q, whose adapter reads images:\n%s", w, out)
 				}

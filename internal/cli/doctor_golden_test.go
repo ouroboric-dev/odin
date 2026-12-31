@@ -43,7 +43,7 @@ func TestDoctorOutputIsUnchanged(t *testing.T) {
 		switch {
 		case strings.HasPrefix(l, "ERROR engine: "):
 			kept = append(kept, "ERROR engine: {ENGINE}")
-		case strings.HasPrefix(l, "ERROR ") || strings.HasPrefix(l, "WARN  ") || strings.HasPrefix(l, "OK    ") || l == "":
+		case strings.HasPrefix(l, "SKIP  endpoints.") || strings.HasPrefix(l, "ERROR ") || strings.HasPrefix(l, "WARN  ") || strings.HasPrefix(l, "OK    ") || l == "":
 			kept = append(kept, l)
 		}
 	}

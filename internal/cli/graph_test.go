@@ -346,7 +346,7 @@ func TestTheStoreListsWhatDoctorChecks(t *testing.T) {
 
 	good := map[string]bool{}
 	problems := map[string]string{}
-	checkGraphs(f, func(level, what, msg string) {
+	checkGraphs("factory.yaml", f, func(level, what, msg string) {
 		switch {
 		case level == "OK":
 			for _, p := range strings.Split(msg[strings.LastIndex(msg, "(")+1:len(msg)-1], ", ") {
