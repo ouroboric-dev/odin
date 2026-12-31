@@ -151,7 +151,11 @@ func RemoveLeft(runtime, run string) error {
 // change.
 func checkRuntime(dir string) error {
 	if !filepath.IsAbs(dir) {
-		return errors.New("XDG_RUNTIME_DIR does not name the user's runtime folder")
+		what := "is no absolute path"
+		if dir == "" {
+			what = "is not set"
+		}
+		return errors.New("XDG_RUNTIME_DIR " + what + ": set it to a private folder of yours, such as /run/user/<user id>")
 	}
 	dir = filepath.Clean(dir) // with a slash at its end a link would be followed
 	if strings.ContainsFunc(dir, func(r rune) bool { return r == ',' || r == '"' || unicode.IsControl(r) }) {
@@ -176,13 +180,18 @@ func checkRuntime(dir string) error {
 			return errors.New("a folder above that of XDG_RUNTIME_DIR is a link: set XDG_RUNTIME_DIR to the path without links")
 		}
 		sys, ok := st.Sys().(*syscall.Stat_t)
-		// Where all may write, as in /tmp, the sticky bit keeps each from the folders of others.
-		if !ok || sys.Uid != 0 && int64(sys.Uid) != int64(os.Geteuid()) || st.Mode().Perm()&0o022 != 0 && st.Mode()&os.ModeSticky == 0 {
+		if !ok || othersCanChange(sys.Uid, os.Geteuid(), st.Mode()) {
 			return errors.New("a folder above that of XDG_RUNTIME_DIR can be changed by another user: set XDG_RUNTIME_DIR to a " +
 				"folder below those that only root and this user can write in, such as /run/user/<user id>")
 		}
 	}
 	return nil
+}
+
+// othersCanChange says whether one who is neither user nor root can put another folder in the place of one that is in a
+// folder with this owner and mode. Where all may write, as in /tmp, the sticky bit keeps each from the folders of others.
+func othersCanChange(owner uint32, user int, mode os.FileMode) bool {
+	return owner != 0 && int64(owner) != int64(user) || mode.Perm()&0o022 != 0 && mode&os.ModeSticky == 0
 }
 
 // listen makes the socket in dir, which this process then holds. What it returns with an error is to be closed.
