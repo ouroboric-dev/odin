@@ -1871,7 +1871,10 @@ the provider.
   - The folder is `ygg-relay-<run>-<8 random hex digits>` below `XDG_RUNTIME_DIR`, one for each endpoint, with mode
     0700. `socket` in it has mode 0666, since the container's user is not `ygg`'s, and gets its name once it has its
     mode. The socket is what is mounted, never the folder. A runtime folder that is not set, is a link, is another
-    user's or can be written in by others is refused, and so is a path above 107 bytes, before anything is made.
+    user's or can be written in by others is refused, and so is a path above 107 bytes, before anything is made. So is
+    what the gateway would refuse later: a link above that folder, one above that another user can change (the sticky
+    bit, as in `/tmp`, is enough), and a comma, a quote or a control character in the path. The message names
+    `XDG_RUNTIME_DIR` and what to change.
   - When one side ends, both are closed, also when it only sends no more. What the server sent before arrives first: when
     it ended while the session was still sending, `ygg` reads and drops the rest for at most a second, since a client
     whose write fails can lose an answer such as a 401. While a server reads nothing, `ygg` looks once a second whether
