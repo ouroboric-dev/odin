@@ -198,7 +198,7 @@ func TestResumeNeedsOnlyTheCopy(t *testing.T) {
 
 	// The config, the graphs, the realms and their skills changed since. A person's branch keeps the delivery from its end.
 	config, store := outside[0], outside[1]
-	put(t, config, "credentials:\n  claude:\n    command: ["+secret+"]\nsandbox:\n  engine: unix:///run/ygg-test.sock\n"+read(t, config))
+	put(t, config, "endpoints:\n  claude:\n    credential:\n      command: ["+secret+"]\nsandbox:\n  engine: unix:///run/ygg-test.sock\n"+read(t, config))
 	if err := filepath.WalkDir(store, func(path string, e os.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return err

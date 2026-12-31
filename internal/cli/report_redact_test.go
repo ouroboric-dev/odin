@@ -238,7 +238,7 @@ func TestRedactHidesACredentialFromACommand(t *testing.T) {
 		claude, claudeRuns := printer(t, fromClaude, "")
 		router, _ := printer(t, fromRouter, "")
 		tracker, trackerRuns := printer(t, fromTracker, "")
-		prepend(t, config, "credentials:\n  claude:\n    command: "+claude+"\n  openrouter:\n    command: "+router+
+		prepend(t, config, "endpoints:\n  claude:\n    credential:\n      command: "+claude+"\n  openrouter:\n    credential:\n      command: "+router+
 			"\ntrackers:\n  - { project: a/b, kind: command, command: none, scope: a/b, token: { command: "+tracker+" } }\n"+
 			"  - { project: a/c, kind: command, command: none, scope: a/c, token_env: GH_TOKEN }\n")
 		output := plant(t, dir, id, inJSON+" "+planted)
@@ -263,8 +263,8 @@ func TestRedactHidesACredentialFromACommand(t *testing.T) {
 		}
 		claude, _ := printer(t, fromClaude, "")
 		tracker, _ := printer(t, fromTracker, "")
-		prepend(t, config, "credentials:\n  claude:\n    command: "+claude+"\n")
-		prepend(t, given, "credentials:\n  claude:\n    command: "+tracker+"\n")
+		prepend(t, config, "endpoints:\n  claude:\n    credential:\n      command: "+claude+"\n")
+		prepend(t, given, "endpoints:\n  claude:\n    credential:\n      command: "+tracker+"\n")
 		output := plant(t, dir, id, fromClaude+" "+fromTracker)
 		code, out, errOut := redactedReport(t, id, "--project", dir, "--output", output, "--config", given)
 		wantHidden(t, code, out, errOut, fromClaude, fromTracker)
@@ -274,11 +274,11 @@ func TestRedactHidesACredentialFromACommand(t *testing.T) {
 		t.Parallel()
 		dir, config, id := walked(t)
 		claude, _ := printer(t, fromClaude, "exit 1")
-		prepend(t, config, "credentials:\n  claude:\n    command: "+claude+"\n")
+		prepend(t, config, "endpoints:\n  claude:\n    credential:\n      command: "+claude+"\n")
 		output := plant(t, dir, id, fromClaude)
 		for _, more := range [][]string{nil, {"--config", config}} {
 			code, out, errOut := redactedReport(t, append([]string{id, "--project", dir, "--output", output}, more...)...)
-			if code != ExitRefused || out != "" || !strings.Contains(errOut, "credentials.claude: the command sh failed: exit status 1") {
+			if code != ExitRefused || out != "" || !strings.Contains(errOut, "endpoints.claude.credential: the command sh failed: exit status 1") {
 				t.Errorf("exit %d, out %q, err %q; want 2, no output and the holder's message", code, out, errOut)
 			}
 			if strings.Contains(errOut, fromClaude) {
@@ -380,7 +380,7 @@ func TestReportRedactAfterAPendingUpdateHidesTheOtherConfig(t *testing.T) {
 				more = "exit 1"
 			}
 			claude, claudeRuns := printer(t, fromClaude, more)
-			other := "credentials:\n  claude:\n    command: " + claude + "\n" +
+			other := "endpoints:\n  claude:\n    credential:\n      command: " + claude + "\n" +
 				strings.Replace(read(t, recorded), "token_env: MY_TOKEN\n", "token_env: OTHER_TOKEN\n", 1)
 			if err := os.WriteFile(given, []byte(other), 0o600); err != nil {
 				t.Fatal(err)
@@ -396,7 +396,7 @@ func TestReportRedactAfterAPendingUpdateHidesTheOtherConfig(t *testing.T) {
 				t.Errorf("the recorded config's command saw %q, want no variable of --config", got)
 			}
 			if fails {
-				if code != ExitRefused || out != "" || !strings.Contains(errOut, "credentials.claude: the command sh failed") {
+				if code != ExitRefused || out != "" || !strings.Contains(errOut, "endpoints.claude.credential: the command sh failed") {
 					t.Errorf("exit %d, out %q, err %q; want 2, no output and the holder's message", code, out, errOut)
 				}
 				return

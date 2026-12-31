@@ -830,7 +830,7 @@ func TestNothingHoldsTheToken(t *testing.T) {
 		o := w.options()
 		o.Token = func(context.Context) (string, error) { return token, nil }
 		_, err := Open(t.Context(), o)
-		if err == nil || !strings.Contains(err.Error(), "credentials.claude") || strings.Contains(err.Error(), token) ||
+		if err == nil || !strings.Contains(err.Error(), "endpoints.claude") || strings.Contains(err.Error(), token) ||
 			strings.Contains(err.Error(), strconv.Itoa(len(token))) {
 			t.Errorf("%s: %v", what, err)
 		}

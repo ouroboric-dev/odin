@@ -144,7 +144,7 @@ func TestTheGatewayIsOpenedForTheSessionsAtOnce(t *testing.T) {
 func refusedBeforeTheToken(t *testing.T, implementer, extra string, change func(*Options, *gatewayfake.Engines), want ...string) {
 	t.Helper()
 	mark := filepath.Join(t.TempDir(), "asked")
-	o, box, engines := gatewayRun(t, implementer, "credentials:\n  claude: { command: [sh, -c, 'echo asked >"+mark+"; echo made-up-token-0123456789'] }\n"+extra)
+	o, box, engines := gatewayRun(t, implementer, claudeFrom("{ command: [sh, -c, 'echo asked >"+mark+"; echo made-up-token-0123456789'] }")+extra)
 	o.Credentials = nil
 	if change != nil {
 		change(&o, engines)
@@ -190,7 +190,7 @@ func TestTheRefusalsComeFirst(t *testing.T) {
 	t.Run("the core limit is 0 when the command runs", func(t *testing.T) {
 		t.Parallel()
 		limit := filepath.Join(t.TempDir(), "limit")
-		o, _, engines := gatewayRun(t, claudeRole, "credentials:\n  claude: { command: [sh, -c, 'ulimit -c >"+limit+"; echo made-up-token-0123456789'] }\n")
+		o, _, engines := gatewayRun(t, claudeRole, claudeFrom("{ command: [sh, -c, 'ulimit -c >"+limit+"; echo made-up-token-0123456789'] }"))
 		o.Credentials = nil
 		r, err := Start(ctx, o)
 		if err != nil {
@@ -266,13 +266,13 @@ func TestTheTokensErrorQuotesNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var stderr bytes.Buffer
-			h := credentials.New(&schema.Factory{Credentials: map[string]schema.CredentialSource{schema.CredentialClaude: {Command: command}}}, nil, &stderr, false)
+			h := credentials.New(&schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {Credential: &schema.CredentialSource{Command: command}}}}, nil, &stderr, false)
 			t.Cleanup(h.Close)
 			token, err := (&Setup{credentials: h}).gatewayToken(context.Background())
 			if err == nil || token != "" {
 				t.Fatalf("a token and no error: %q, %v", token, err)
 			}
-			if strings.Contains(err.Error(), planted) || !strings.Contains(err.Error(), schema.CredentialClaude) {
+			if strings.Contains(err.Error(), planted) || !strings.Contains(err.Error(), schema.EndpointClaude) {
 				t.Errorf("the error: %v", err)
 			}
 		})

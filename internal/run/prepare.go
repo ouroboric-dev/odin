@@ -14,7 +14,6 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/havamal"
-	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/services"
 )
@@ -27,10 +26,6 @@ import (
 type SandboxSetup struct {
 	Engine string
 	Config sandbox.Config
-	Hosts  []string // the model APIs of the roles the graph uses: every sandbox of the run opens them, and a scratch session opens nothing else
-	// Models is the shared model server, when a role the graph uses runs a local model: a leaf's and a scratch
-	// session's sandbox join its network. A snapshot's, the grader's and ygg project deps bump's never do (local-models spec §3.9).
-	Models *gungnir.ModelServer
 }
 
 // prepareSandbox sets up the sandbox of a run, and refuses a graph that would run outside it. With initAhead, a
@@ -48,18 +43,7 @@ func (s *Setup) prepareSandbox(initAhead bool) error {
 	for _, m := range s.Config.Sandbox.Mounts {
 		cfg.Mounts = append(cfg.Mounts, sandbox.PathMap{Host: m.Host, Engine: m.Engine})
 	}
-	var hosts []string
-	for _, n := range s.Graph.All() {
-		for _, role := range nodeRoles(n) {
-			hosts = append(hosts, agents.Hosts(s.Config.Roles[role].Agent, s.Config.Roles[role].Model)...)
-		}
-	}
-	hosts = sortedUnique(hosts)
-	s.Sandbox = &SandboxSetup{Engine: s.Config.Sandbox.Engine, Config: cfg, Hosts: hosts}
-	if s.LocalModel != "" {
-		srv := s.Models.Server
-		s.Sandbox.Models = &gungnir.ModelServer{Network: srv.Network, Name: srv.Name, Port: srv.Port}
-	}
+	s.Sandbox = &SandboxSetup{Engine: s.Config.Sandbox.Engine, Config: cfg}
 	// A leaf of another realm starts on that realm's stack, so every leaf of the run must have one
 	// before anything starts, not when its sandbox comes up.
 	for _, p := range s.Leaves() {
@@ -67,47 +51,6 @@ func (s *Setup) prepareSandbox(initAhead bool) error {
 		if _, _, _, err := s.SandboxFor(p); err != nil && !(initAhead && errors.As(err, &unmet)) {
 			return err
 		}
-	}
-	return nil
-}
-
-// prepareLocal finds the one local model the roles the graph uses name, and refuses two, or one the model list
-// lacks (local-models spec §3.9, §5.2): the allow file names one model, and the server holds one loaded for the
-// run (design §5.5). A role the graph does not use counts for nothing. A resume runs it again, so a model gone
-// from the list since the run started refuses the resume.
-func (s *Setup) prepareLocal() error {
-	byModel := map[string][]string{} // a model: the roles that name it, in the graph's order
-	for _, n := range s.Graph.All() {
-		for _, role := range nodeRoles(n) {
-			name, ok := schema.LocalModel(s.Config.Roles[role].Model)
-			if !ok || slices.Contains(byModel[name], role) {
-				continue
-			}
-			if s.Config.Models == nil {
-				return fmt.Errorf("role %s names local/%s, and %s names no model list (models: file:)", role, name, s.ConfigPath)
-			}
-			if s.Models == nil { // read for the first local role only: a config with no local role needs no list
-				var err error
-				if s.Models, err = agents.LoadModels(s.Config.Models); err != nil {
-					return err
-				}
-			}
-			if _, ok := s.Models.Models[name]; !ok {
-				return fmt.Errorf("role %s names local/%s, which the model list %s does not hold", role, name, s.Config.Models.File)
-			}
-			byModel[name] = append(byModel[name], role)
-		}
-	}
-	names := slices.Sorted(maps.Keys(byModel))
-	if len(names) > 1 {
-		parts := make([]string, len(names))
-		for i, name := range names {
-			parts[i] = fmt.Sprintf("local/%s (%s)", name, strings.Join(byModel[name], ", "))
-		}
-		return fmt.Errorf("the graph's local roles name %d models, %s; a run uses one local model, so give those roles the same one", len(names), strings.Join(parts, " and "))
-	}
-	if len(names) == 1 {
-		s.LocalModel = names[0]
 	}
 	return nil
 }
@@ -121,7 +64,7 @@ func sortedUnique(in []string) []string {
 // SandboxFor says what the sandbox of the leaf at repo starts: the stack layer and the registries of the
 // realm that provides the leaf, and the services services.For gives the leaf: the runtime realm's provider of
 // each need of that realm and of the realm of each leaf it consumes (spec §6.1, §9.2, §9.4, change
-// realm-leaf-naming). The model APIs of the run's roles are open in every sandbox.
+// realm-leaf-naming). No host of a model is among them: a session reaches it through the run's gateway.
 func (s *Setup) SandboxFor(repo string) (stack string, egress []string, svcs []gungnir.Service, err error) {
 	r, err := s.RealmOf(repo)
 	if err != nil {
@@ -133,7 +76,7 @@ func (s *Setup) SandboxFor(repo string) (stack string, egress []string, svcs []g
 	if svcs, err = s.servicesOf([]string{repo}); err != nil {
 		return "", nil, nil, err
 	}
-	return r.Stack, sortedUnique(slices.Concat(r.Pack.Sandbox.Egress, s.Sandbox.Hosts)), svcs, nil
+	return r.Stack, sortedUnique(r.Pack.Sandbox.Egress), svcs, nil
 }
 
 // projectLeaves are the leaves the sandbox of a snapshot holds: those the run works in and those that the
@@ -628,20 +571,4 @@ func recordSkills(libs skills.Libraries, g *schema.Graph) (skills.Record, error)
 		return skills.Record{}, fmt.Errorf("the graph names a skill the library lacks: %w", err)
 	}
 	return rec, nil
-}
-
-// nodeRoles returns the roles a node's sessions run as: an agent node's, or a loop's implementer and
-// its reviewers.
-func nodeRoles(n schema.Node) []string {
-	switch n.Kind {
-	case schema.KindAgent:
-		return []string{n.Role}
-	case schema.KindLoop:
-		out := []string{n.Role}
-		for _, rv := range n.Reviewers {
-			out = append(out, rv.Role)
-		}
-		return out
-	}
-	return nil
 }

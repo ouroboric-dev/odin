@@ -61,11 +61,6 @@ var others = map[string]map[string][]string{
 			": the pack holds no graph, so --graph ",
 		},
 	},
-	"internal/cli/models.go": {
-		"tells what a process said": {
-			"the model network %s is not internal (podman network inspect says %q): it must have no route out; run scripts/ygg-models.sh start",
-		},
-	},
 	"internal/cli/models_life.go": {
 		"names the command that a person gave": {
 			"ygg models %s: needs a model name\n%s",

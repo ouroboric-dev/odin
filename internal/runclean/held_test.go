@@ -169,7 +169,7 @@ func TestRealProbeEngineRefusesACredentialCommandInsideARepository(t *testing.T)
 	repo := t.TempDir()
 	config := filepath.Join(repo, "factory.yaml")
 	write(t, filepath.Join(repo, ".git"), "gitdir: elsewhere\n")
-	write(t, config, "credentials:\n  claude:\n    command: [op]\n"+
+	write(t, config, "endpoints:\n  claude:\n    credential:\n      command: [op]\n"+
 		"roles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n"+
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"+
 		"sandbox:\n  engine: unix:///run/es.sock\n")

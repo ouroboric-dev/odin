@@ -282,11 +282,11 @@ func TestItGivesTheRunBack(t *testing.T) {
 			lines := strings.Split(read(t, w.config), "\n")
 			for i, line := range lines {
 				if strings.HasPrefix(strings.TrimSpace(line), "planner:") {
-					lines[i] = "  planner: { agent: opencode, model: made-up/model }"
+					lines[i] = "  planner: { agent: claude-code, model: sonnet }"
 				}
 			}
 			body := strings.Join(lines, "\n")
-			put(t, w.config, "sandbox:\n  engine: unix:///nonexistent/podman.sock\n"+strings.ReplaceAll(body, "turns: ", "usd: 1, turns: "))
+			put(t, w.config, "sandbox:\n  engine: unix:///nonexistent/podman.sock\n"+claudeEndpoint+body)
 			return w.answer(t, "approve")
 		},
 		"a source that fails at an answer": func(t *testing.T, w waitingRun) []string {
@@ -427,14 +427,14 @@ func TestASecondWaiterSaysSo(t *testing.T) {
 	t.Parallel()
 	w := startWaiting(t, "")
 	said, never := &buffer{}, newSource(t)
-	f := &schema.Factory{Credentials: map[string]schema.CredentialSource{schema.CredentialClaude: {Command: []string{never.path}}}}
+	f := &schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {Credential: &schema.CredentialSource{Command: []string{never.path}}}}}
 	c := &command{ctx: context.Background(), out: said, err: said, waits: &waits{poll: 5 * time.Millisecond},
 		left:   &leftStop{id: w.id, place: runcopy.Place{Dir: w.dir, Project: w.dir}, wait: time.Hour},
 		holder: credentials.New(f, []string{"PATH=" + os.Getenv("PATH")}, io.Discard, false)}
 	defer c.closeCredentials()
 	c.stay(0)
 	// The command that stays runs no credential's command from then on.
-	if _, err := c.holder.Get(context.Background(), schema.CredentialClaude); !errors.Is(err, credentials.ErrSealed) || never.runs(t) != 0 {
+	if _, err := c.holder.Get(context.Background(), schema.EndpointClaude); !errors.Is(err, credentials.ErrSealed) || never.runs(t) != 0 {
 		t.Errorf("Get() = %v, %d run(s), want ErrSealed", err, never.runs(t))
 	}
 	if !strings.Contains(said.String(), "another process began to wait for run "+w.id) {

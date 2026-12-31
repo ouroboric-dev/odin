@@ -177,13 +177,13 @@ func TestDoctorHostFindsMissingSubuidAndCgroups(t *testing.T) {
 }
 
 // serial: sets the environment.
-func TestDoctorHostChecksTheGPUSpecOnlyWithModels(t *testing.T) {
+func TestDoctorHostChecksTheGPUSpecOnlyWithAModelList(t *testing.T) {
 	h := newHostFixture(t, "true")
-	cfg := filepath.Join(filepath.Dir(h.config), "models.yaml")
-	if err := os.WriteFile(cfg, []byte("sandbox:\n  engine: unix://"+h.sock+"\nmodels:\n  file: "+filepath.Join(h.work, "models.yaml")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if _, out := h.host(t, "--config", h.config); strings.Contains(out, "gpu spec") {
+		t.Fatalf("with no model list the GPU's spec is looked at:\n%s", out)
 	}
-	code, out := h.host(t, "--config", cfg)
+	put(t, filepath.Join(os.Getenv("YGG_HOME"), "models.yaml"), "models: {}\n")
+	code, out := h.host(t, "--config", h.config)
 	if code != ExitFailed || !strings.Contains(out, "ERROR host gpu spec: ") || !strings.Contains(out, "fix: ygg models setup\n") {
 		t.Fatalf("no spec: exit %d:\n%s", code, out)
 	}
@@ -193,7 +193,7 @@ func TestDoctorHostChecksTheGPUSpecOnlyWithModels(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.cmd.host.cdi[0], "nvidia.yaml"), []byte("cdiVersion: 0.5.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out = h.host(t, "--config", cfg)
+	code, out = h.host(t, "--config", h.config)
 	if code != ExitDone || !strings.Contains(out, "OK    host gpu spec: ") {
 		t.Errorf("with a spec: exit %d:\n%s", code, out)
 	}

@@ -167,9 +167,9 @@ func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 	return nil
 }
 
-// checkProject is the project section: the config, the tree, the realms, graphs, budget, prices, grader, models
-// config and sandbox, then the runs, those in copies too, the ledger and the unfinished bumps. With rootOnly it checks the tree at
-// --root alone.
+// checkProject is the project section: the config, the tree, the roles, realms, graphs, budget, grader and sandbox,
+// then the runs, those in copies too, the ledger and the unfinished bumps. With rootOnly it checks the tree at --root
+// alone.
 func (c *command) checkProject(f *flags, project string, read configReader, report func(level, what, msg string), rootOnly bool) {
 	var factory *schema.Factory
 	if !rootOnly || f.set["config"] {
@@ -182,8 +182,8 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 		factory = checkConfig(path, read, report)
 	}
 	if factory != nil {
+		checkPlaces(factory, report)
 		c.checkCredentials(factory, report)
-		checkSessionCredentials(factory, report)
 	}
 	root := f.root
 	if root == "" {
@@ -208,9 +208,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 		checkRealms(factory, report)
 		checkGraphs(factory, report)
 		checkBudget(factory, report)
-		checkPrices(factory, f.config, report)
 		checkGrader(factory, report)
-		c.checkModels(factory, report)
 		settled = c.checkSandbox(project, all, f.config, factory, report)
 	}
 	named := "" // the project of a printed command (run.State.CommandProject), which evidence leaves out
@@ -469,14 +467,14 @@ func checkBudget(f *schema.Factory, report func(level, what, msg string)) {
 	report("OK", "budget", describeCaps(f, gungnir.Usage{}, day)+" (journal "+j.Dir+")")
 }
 
-// checkCredentials names the source of each credential that a role or a tracker of f needs, and warns of one that is
-// to come from a variable that is not set. It runs no credential's command.
+// checkCredentials names the source of the credential of each endpoint that serves a role of f, and of each tracker,
+// and warns of one that is to come from a variable that is not set. It runs no credential's command.
 func (c *command) checkCredentials(f *schema.Factory, report func(level, what, msg string)) {
 	if c.holder == nil {
 		c.holder = c.newHolder(f)
 	}
-	for _, s := range c.holder.Sources(f) {
-		what := "credentials." + s.Name
+	for _, s := range c.holder.Sources(f, endpointsOf(f)) {
+		what := s.Key
 		if s.Program != "" {
 			report("OK", what, "from the command "+s.Program)
 			continue
@@ -488,29 +486,34 @@ func (c *command) checkCredentials(f *schema.Factory, report func(level, what, m
 	}
 }
 
-// checkSessionCredentials names each role whose session is given a credential, where its agent can read it: every role
-// that needs one and reaches it through no gateway.
-func checkSessionCredentials(f *schema.Factory, report func(level, what, msg string)) {
+// checkPlaces reports each role that no endpoint of the config serves: no run could use it.
+func checkPlaces(f *schema.Factory, report func(level, what, msg string)) {
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		role := f.Roles[name]
-		credential := credentials.For(role)
-		// An adapter that refuses the role's model needs a gateway all the same: checkGatewayImage says why it refuses.
-		if need, err := adapters.All.Gateway(role); credential == "" || need != nil || err != nil {
-			continue
+		if _, err := agents.PlaceOf(f.Roles[name], f); err != nil {
+			report("ERROR", "role "+name, err.Error())
 		}
-		report("WARN", "credentials."+credential, fmt.Sprintf("the session of the role %s is given this credential, and its agent can read it", name))
 	}
+}
+
+// endpointsOf is the endpoints of f that serve its roles, sorted.
+func endpointsOf(f *schema.Factory) []string {
+	return slices.DeleteFunc(run.EndpointsOf(f, slices.Collect(maps.Keys(f.Roles))), func(name string) bool {
+		_, ok := f.Endpoints[name]
+		return !ok // checkPlaces reports its roles
+	})
 }
 
 // checkGatewayImage says whether the engine has the gateway's image, when a role needs a gateway.
 func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *schema.Factory, report func(level, what, msg string)) {
 	needed := false
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		need, err := adapters.All.Gateway(f.Roles[name])
-		if err != nil {
+		if agents.EndpointOf(f.Roles[name]) == "" {
+			continue
+		}
+		needed = true
+		if _, err := gleipnir.Models(f.Roles[name].Model); err != nil {
 			report("ERROR", "gateway", fmt.Sprintf("the role %s: %v", name, err))
 		}
-		needed = needed || need != nil
 	}
 	if !needed {
 		return
@@ -530,14 +533,11 @@ func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *sch
 	}
 }
 
-// adapterWarnings asks the adapter of each role, in the roles' sorted order, for its warnings (agent.Spec.Doctor): each
-// is "<what>: <message>", with {role} where the role's name goes. It returns each with its role's name put in. An
-// adapter reads a variable from environ, the "NAME=value" lines ygg was started with.
-func adapterWarnings(reg agent.Registry, f *schema.Factory, configPath string, environ []string) (whats, msgs []string) {
-	// A list that cannot be read stays nil here: checkModels reports why, once.
-	models, _ := agents.LoadModels(f.Models)
-	env := agents.EnvFor(agents.Options{Privacy: f.Privacy, Models: models}, agents.ConfigDir(configPath))
-	env.Getenv = func(name string) string {
+// checkAdapters reports what the adapter of each role warns of on this machine (agent.Spec.Doctor), each text once: each
+// is "<what>: <message>". An adapter reads a variable from the environment that ygg was started with.
+func (c *command) checkAdapters(reg agent.Registry, f *schema.Factory, configPath string, report func(level, what, msg string)) {
+	environ := c.env()
+	env := agent.Env{Privacy: f.Privacy, ConfigDir: filepath.Dir(configPath), Getenv: func(name string) string {
 		var value string // the last one wins, as in a process environment
 		for _, kv := range environ {
 			if k, v, _ := strings.Cut(kv, "="); k == name {
@@ -545,46 +545,23 @@ func adapterWarnings(reg agent.Registry, f *schema.Factory, configPath string, e
 			}
 		}
 		return value
-	}
+	}}
+	var seen []string
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		r := f.Roles[name]
-		spec, ok := reg.Find(r.Agent)
+		spec, ok := reg.Find(f.Roles[name].Agent)
 		if !ok || spec.Doctor == nil {
 			continue
 		}
-		for _, w := range spec.Doctor(r, env) {
+		for _, w := range spec.Doctor(env) {
+			if slices.Contains(seen, w) {
+				continue
+			}
+			seen = append(seen, w)
 			what, msg, found := strings.Cut(w, ": ")
 			if !found {
 				what, msg = "adapter", w
 			}
-			whats = append(whats, what)
-			msgs = append(msgs, strings.ReplaceAll(msg, "{role}", name))
-		}
-	}
-	return whats, msgs
-}
-
-// checkPrices reports what the adapters warn of before the sandbox is checked: every warning that is not about the
-// environment. The OpenCode adapter warns of a role on a Claude model through OpenRouter that has no price: OpenRouter
-// reports a cost of 0 for those models, so the session adds no dollars to per_run.usd or per_day.usd, and gleipnir
-// refuses it after the tokens are spent. A warning, not an error: the factory may not use the role.
-func checkPrices(f *schema.Factory, configPath string, report func(level, what, msg string)) {
-	whats, msgs := adapterWarnings(adapters.All, f, configPath, nil) // the environment's warnings are checkEnv's
-	for i, what := range whats {
-		if what != "env" {
-			report("WARN", what, msgs[i])
-		}
-	}
-}
-
-// checkEnv reports the adapters' warnings about this shell's environment, each text once.
-func (c *command) checkEnv(f *schema.Factory, configPath string, report func(level, what, msg string)) {
-	whats, msgs := adapterWarnings(adapters.All, f, configPath, c.env())
-	var seen []string
-	for i, what := range whats {
-		if what == "env" && !slices.Contains(seen, msgs[i]) {
-			seen = append(seen, msgs[i])
-			report("WARN", what, msgs[i])
+			report("WARN", what, msg)
 		}
 	}
 }
@@ -594,7 +571,7 @@ func (c *command) checkEnv(f *schema.Factory, configPath string, report func(lev
 // and no container a killed ygg left is still running. It names what it finds and changes nothing: ygg run clean
 // stops it.
 func (c *command) checkSandbox(project string, runs []runcopy.Run, configPath string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
-	c.checkEnv(f, configPath, report)
+	c.checkAdapters(adapters.All, f, configPath, report)
 	if f.Sandbox == nil {
 		report("WARN", "sandbox", "no sandbox section: leaf commands run on the host, and checkpoints aren't scanned for secrets (only scripted roles can run)")
 		return true // no container of a bump can hold a product
@@ -769,9 +746,11 @@ func checkGraphPrompts(f *schema.Factory, pack *realm.Realm, report func(level, 
 	}
 	// A role that declares screens needs an adapter that reads images: a run with a user interface is refused without one.
 	for _, role := range engine.ScreenRoles(g) {
-		if cfg, ok := f.Roles[role]; ok && !engine.ReadsImages(cfg) {
+		cfg, ok := f.Roles[role]
+		place, err := agents.PlaceOf(cfg, f) // checkPlaces reports a role with no place
+		if ok && err == nil && !engine.ReadsImages(cfg.Agent, place) {
 			report("WARN", "graphs", fmt.Sprintf("%s: the role %s (model %s) declares the input screens, and its adapter %s reads no images, so a run with a user interface is refused; "+
-				"give the role a model that reads images (an opencode role says so with images: true)", pack.Name, role, cfg.Model, cfg.Agent))
+				"give the role a model that reads images", pack.Name, role, cfg.Model, cfg.Agent))
 		}
 	}
 	// A store that cannot be read, a realm that does not load, and a config with no realms section are reported by

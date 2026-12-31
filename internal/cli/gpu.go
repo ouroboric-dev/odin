@@ -174,23 +174,28 @@ func (c *command) checkGPU(configPath string, read configReader, report func(lev
 	return ""
 }
 
-// sectionConfig is what the gpu and models sections share: the work folder, the sandbox engine and the bytes of
-// the config at configPath (the work folder's factory.yaml when empty). why is set when the section cannot run.
-func sectionConfig(configPath string, read configReader) (work, engine string, data []byte, why string) {
+// sectionConfig is what the gpu and models sections share: the work folder, the sandbox engine that the config at
+// configPath names (the work folder's factory.yaml when empty) and the path of the default model list. why is set when
+// the section cannot run.
+func sectionConfig(configPath string, read configReader) (work, engine, list, why string) {
 	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
 	if err != nil {
-		return "", "", nil, err.Error()
+		return "", "", "", err.Error()
 	}
 	if configPath == "" {
 		configPath = filepath.Join(work, "factory.yaml")
 	}
 	var hc hostConfig
-	_, data, _ = read(configPath) // a config with a fault gives its bytes all the same
-	if data == nil || yaml.Unmarshal(data, &hc) != nil || hc.Models == nil {
-		return "", "", nil, "no models are configured"
+	list, err = defaultModelList()
+	if err != nil || missing(list) {
+		return "", "", "", "no models are configured"
+	}
+	_, data, _ := read(configPath) // a config with a fault gives its bytes all the same
+	if data == nil || yaml.Unmarshal(data, &hc) != nil {
+		return "", "", "", "no config names an engine"
 	}
 	if hc.Sandbox.Engine == "" {
-		return "", "", nil, "no sandbox engine is configured"
+		return "", "", "", "no sandbox engine is configured"
 	}
-	return work, hc.Sandbox.Engine, data, ""
+	return work, hc.Sandbox.Engine, list, ""
 }

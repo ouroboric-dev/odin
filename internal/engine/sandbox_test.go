@@ -206,10 +206,10 @@ func TestACommandThatRunsTooLongIsStoppedInTheSandbox(t *testing.T) {
 	}
 }
 
-func TestAnAgentSessionGetsTheSandboxItsSkillsAndReportsItsProvider(t *testing.T) {
+func TestAnAgentSessionGetsTheSandboxAndItsSkillsAndReportsItsVersion(t *testing.T) {
 	t.Parallel()
 	script := "steps:\n  a:\n    - actions:\n        - run: { argv: [touch, from-the-agent.txt] }\n        - write: { path: build.txt, content: \"done\\n\" }\n" +
-		"      result: { status: ok, summary: built, provider: anthropic, cli_version: 2.1.284, usage: { in: 10, out: 5, turns: 1, cost_usd: 0.01 }, output: '{\"summary\": \"done\"}' }\n"
+		"      result: { status: ok, summary: built, cli_version: 2.1.284, usage: { in: 10, out: 5, turns: 1, cost_usd: 0.01 }, output: '{\"summary\": \"done\"}' }\n"
 	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, skills: [plain-language], input: [rejection], output: ygg.implement/v1 }\n"
 	r, fake := startSandboxedWith(t, nodes, script, run.Hooks{Libs: skillfake.Libraries(t, "plain-language", "Use short words.")})
 	out, err := Advance(context.Background(), r)
@@ -227,7 +227,7 @@ func TestAnAgentSessionGetsTheSandboxItsSkillsAndReportsItsProvider(t *testing.T
 		t.Errorf("the prompt = %s; want the node's prompt and its skill", tr)
 	}
 	text := ledgerText(t, r)
-	for _, want := range []string{`"gen_ai.provider.name":"anthropic"`, `"ygg.agent.cli_version":"2.1.284"`, `"event":"sandbox_up"`, `"event":"sandbox_down"`} {
+	for _, want := range []string{`"ygg.agent.cli_version":"2.1.284"`, `"event":"sandbox_up"`, `"event":"sandbox_down"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the ledger lacks %s", want)
 		}

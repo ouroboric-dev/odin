@@ -331,7 +331,7 @@ func storeConfig(t *testing.T) *schema.Factory {
 	dir := copyStore(t)
 	return &schema.Factory{
 		Roles: map[string]schema.Role{
-			"reviewer": {Agent: "opencode", Model: "openrouter/qwen"},
+			"reviewer": {Agent: "opencode", Model: "qwen"},
 			"planner":  {Agent: "claude", Model: "opus"},
 			"builder":  {Agent: "scripted", Model: "none"},
 		},
@@ -382,7 +382,7 @@ func TestStoreRolesAndRealms(t *testing.T) {
 	wantRoles := []schema.GraphStoreRole{
 		{Name: "builder", Agent: "scripted", Model: "none"},
 		{Name: "planner", Agent: "claude", Model: "opus"},
-		{Name: "reviewer", Agent: "opencode", Model: "openrouter/qwen"},
+		{Name: "reviewer", Agent: "opencode", Model: "qwen"},
 	}
 	if len(s.Roles) != len(wantRoles) {
 		t.Fatalf("roles = %+v, want %+v", s.Roles, wantRoles)
@@ -488,8 +488,8 @@ func TestStoreHoldsTheWordsAndTheRoles(t *testing.T) {
 	cfg := storeConfig(t)
 	cfg.Roles = map[string]schema.Role{
 		"plain": {Agent: "claude", Model: "opus"},
-		"full":  {Agent: "opencode", Model: "openrouter/qwen", Reasoning: "medium", Images: true, Inactivity: "10m"},
-		"some":  {Agent: "opencode", Model: "openrouter/qwen", Reasoning: "off"},
+		"full":  {Agent: "opencode", Model: "qwen", Reasoning: "medium", Inactivity: "10m"},
+		"some":  {Agent: "opencode", Model: "qwen", Reasoning: "off"},
 	}
 	s, err := Store(cfg)
 	if err != nil {
@@ -497,9 +497,9 @@ func TestStoreHoldsTheWordsAndTheRoles(t *testing.T) {
 	}
 	valid(t, schema.ContractGraphStore, s)
 	want := []schema.GraphStoreRole{
-		{Name: "full", Agent: "opencode", Model: "openrouter/qwen", Reasoning: "medium", Images: true, Inactivity: "10m"},
+		{Name: "full", Agent: "opencode", Model: "qwen", Reasoning: "medium", Inactivity: "10m"},
 		{Name: "plain", Agent: "claude", Model: "opus"},
-		{Name: "some", Agent: "opencode", Model: "openrouter/qwen", Reasoning: "off"},
+		{Name: "some", Agent: "opencode", Model: "qwen", Reasoning: "off"},
 	}
 	if !reflect.DeepEqual(s.Roles, want) {
 		t.Errorf("roles = %+v, want %+v", s.Roles, want)

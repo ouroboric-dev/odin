@@ -51,6 +51,25 @@ func TestLoadRefusesATokenEnvThatDoesNotLookLikeASecret(t *testing.T) {
 	}
 }
 
+// The variable of an endpoint's credential is held to the same form. The name is not shown: a person may have put the
+// credential itself there.
+func TestLoadRefusesAnEndpointsVariableThatDoesNotLookLikeASecret(t *testing.T) {
+	t.Parallel()
+	body := func(name string) string {
+		return "endpoints:\n  claude:\n    credential: { env: " + name + " }\n" + validRest
+	}
+	path := configOf(t, body("made_up_value"))
+	_, _, err := credentials.Load(path, adapters.All)
+	want := path + ": endpoints.claude.credential.env does not look like the name of a secret: " +
+		"such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL, or ends in _PAT"
+	if err == nil || err.Error() != want {
+		t.Errorf("Load() = %v, want %q", err, want)
+	}
+	if _, _, err := credentials.Load(configOf(t, body("TEAM_CLAUDE_TOKEN")), adapters.All); err != nil {
+		t.Errorf("Load() with a secret's name = %v", err)
+	}
+}
+
 // What is taken out comes from the config's bytes, so a config that does not load, whose bytes a command may still use,
 // takes its names out too; and a name that does not look like a secret's is taken out nowhere.
 //
@@ -64,6 +83,8 @@ func TestTheTokenNamesOfAConfigsBytesAreTakenOut(t *testing.T) {
 		body string
 		want []string
 	}{
+		"an endpoint's variable":     {"nonsense: 1\nendpoints:\n  mine: { credential: { env: MINE_KEY } }\n" + validRest, []string{"MINE_KEY"}},
+		"an endpoint's, by an alias": {"nonsense: 1\nx: &c { env: MINE_KEY }\nendpoints:\n  mine: { credential: *c }\n", []string{"MINE_KEY"}},
 		"no roles":                   {"trackers:\n" + names, []string{"FIRST_TOKEN"}},
 		"a key ygg does not know":    {"nonsense: 1\ntrackers:\n" + names + validRest, []string{"FIRST_TOKEN"}},
 		"trackers in the wrong form": {"trackers: { a: { token_env: MAP_TOKEN } }\n", []string{"MAP_TOKEN"}},

@@ -15,9 +15,16 @@
 #     with an interrupt; grader.timeout is the most the grading container may run.
 mode: unattended
 privacy: strict
+endpoints:
+  claude: {}
+  openrouter:
+    models:
+      # Example values: take the sizes, the efforts and the price (dollars per million tokens) from the model's page.
+      qwen3.8-27b:
+        { as: qwen/qwen3.8-27b, context: 131072, output: 32768, efforts: [low, medium, high], price: { input: 0.10, output: 0.40 } }
 roles:
   implementer: { agent: claude-code, model: sonnet }
-  reviewer: { agent: opencode, model: openrouter/qwen/qwen3.8-27b }
+  reviewer: { agent: opencode, model: qwen3.8-27b }
 budget:
   per_run: { tokens: 400000, turns: 100, usd: 3 }
   per_day: { tokens: 1000000, turns: 200, usd: 6 }

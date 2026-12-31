@@ -35,7 +35,7 @@ func doctorWith(t *testing.T, environ []string, args ...string) string {
 func credentialLines(out string) []string {
 	var lines []string
 	for _, l := range strings.Split(out, "\n") {
-		if strings.Contains(l, " credentials.") {
+		if strings.Contains(l, ".credential: ") || strings.Contains(l, ".token: ") {
 			lines = append(lines, l)
 		}
 	}
@@ -43,9 +43,8 @@ func credentialLines(out string) []string {
 }
 
 const (
-	claudeAndOpenRouter = "  reviewer: { agent: claude-code, model: opus }\n" +
-		"  triager: { agent: opencode, model: openrouter/openai/gpt-5 }\n"
-	weakest = "), the weakest source"
+	claudeReviewer = "  reviewer: { agent: claude-code, model: opus }\n"
+	weakest        = "), the weakest source"
 	// paid is what roles that need a credential need of a config: a sandbox (its engine is at no socket here) and
 	// dollar caps.
 	paid = "sandbox:\n  engine: unix:///run/ygg-no-engine.sock\n" +
@@ -62,25 +61,21 @@ func TestDoctorNamesEachSource(t *testing.T) {
 	claude, _ := marking(t)
 	token, _ := marking(t)
 	dir, config := project(t, "script.yaml", paid)
-	top := "credentials:\n  claude:\n    command: [" + claude + ", --ref, made-up-reference]\n" +
+	top := "endpoints:\n  claude:\n    credential:\n      command: [" + claude + ", --ref, made-up-reference]\n" +
 		"trackers:\n" +
 		"  - { project: acme/shop, kind: command, command: adapter, scope: a/b, token_env: SHOP_TOKEN }\n" +
 		"  - { project: acme/api, kind: command, command: adapter, scope: a/c, token: { command: [" + token + ", made-up-item] } }\n" +
 		"  - { project: acme/open, kind: command, command: adapter, scope: a/d }\n"
-	if err := os.WriteFile(config, []byte(rolesAnd(read(t, config), claudeAndOpenRouter, top)), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(rolesAnd(read(t, config), claudeReviewer, top)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	out := doctorWith(t, []string{"SHOP_TOKEN=made-up-value"}, "--project", dir, "--config", config)
 
 	want := []string{
-		"OK    credentials.claude: from the command " + claude,
-		"OK    credentials.openrouter: from the environment (OPENROUTER_API_KEY" + weakest,
-		"WARN  credentials.openrouter: OPENROUTER_API_KEY is not set",
-		"OK    credentials.trackers.acme/api: from the command " + token,
-		"OK    credentials.trackers.acme/shop: from the environment (SHOP_TOKEN" + weakest,
-		// Claude Code reaches its provider through the gateway: the other adapter's session is still given its key.
-		"WARN  credentials.openrouter: the session of the role triager is given this credential, and its agent can read it",
+		"OK    endpoints.claude.credential: from the command " + claude,
+		"OK    trackers.acme/api.token: from the command " + token,
+		"OK    trackers.acme/shop.token: from the environment (SHOP_TOKEN" + weakest,
 	}
 	if got := credentialLines(out); !slices.Equal(got, want) {
 		t.Errorf("lines\n%s\nwant\n%s\nin\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"), out)
@@ -92,11 +87,11 @@ func TestDoctorNamesEachSource(t *testing.T) {
 	}
 }
 
-// A role that needs no credential, a scripted one or one on a local model, brings no line.
+// An endpoint that serves no role brings no line.
 func TestDoctorNamesNoCredentialThatNoRoleNeeds(t *testing.T) {
 	t.Parallel()
 	claude, _ := marking(t)
-	dir, config := project(t, "script.yaml", "credentials:\n  claude:\n    command: ["+claude+"]\n")
+	dir, config := project(t, "script.yaml", "endpoints:\n  claude:\n    credential:\n      command: ["+claude+"]\n")
 	out := doctorWith(t, nil, "--project", dir, "--config", config)
 	if got := credentialLines(out); len(got) != 0 || !strings.Contains(out, "OK    config: ") {
 		t.Errorf("lines %q in\n%s", got, out)
@@ -109,17 +104,17 @@ func TestDoctorRunsNoCommand(t *testing.T) {
 	openrouter, openrouterMark := marking(t)
 	token, tokenMark := marking(t)
 	dir, config := project(t, "script.yaml", paid)
-	top := "credentials:\n  claude:\n    command: [" + claude + "]\n  openrouter:\n    command: [" + openrouter + "]\n" +
+	top := "endpoints:\n  claude:\n    credential:\n      command: [" + claude + "]\n  openrouter:\n    credential:\n      command: [" + openrouter + "]\n" +
 		"trackers:\n  - { project: acme/shop, kind: command, command: adapter, scope: a/b, token: { command: [" + token + "] } }\n"
-	if err := os.WriteFile(config, []byte(rolesAnd(read(t, config), claudeAndOpenRouter, top)), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(rolesAnd(read(t, config), claudeReviewer, top)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	out := doctorWith(t, nil, "--project", dir, "--config", config)
 
-	// And one for the role whose session is still given a credential.
-	if got := credentialLines(out); len(got) != 4 {
-		t.Errorf("want a line for each of the three commands and one for the given credential, got %q in\n%s", got, out)
+	// No role is served at openrouter, so its command is not named.
+	if got := credentialLines(out); len(got) != 2 {
+		t.Errorf("want a line for claude's command and the tracker's, got %q in\n%s", got, out)
 	}
 	for _, mark := range []string{claudeMark, openrouterMark, tokenMark} {
 		if _, err := os.Stat(mark); err == nil {
@@ -135,7 +130,7 @@ func TestDoctorRunsNoCommand(t *testing.T) {
 func TestDoctorFindsAVariableTheProgramTookOutOfItsEnvironment(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "made-up-value")
 	dir, config := project(t, "script.yaml", paid)
-	if err := os.WriteFile(config, []byte(rolesAnd(read(t, config), "  reviewer: { agent: claude-code, model: opus }\n", "")), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(rolesAnd(read(t, config), claudeReviewer, claudeEndpoint)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -147,7 +142,7 @@ func TestDoctorFindsAVariableTheProgramTookOutOfItsEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.doctor([]string{"--project", dir, "--config", config})
-	want := []string{"OK    credentials.claude: from the environment (CLAUDE_CODE_OAUTH_TOKEN" + weakest}
+	want := []string{"OK    endpoints.claude.credential: from the environment (CLAUDE_CODE_OAUTH_TOKEN" + weakest}
 	if got := credentialLines(out.String()); !slices.Equal(got, want) {
 		t.Errorf("lines %q, want %q in\n%s", got, want, out.String())
 	}
@@ -159,7 +154,7 @@ func TestDoctorFindsAVariableTheProgramTookOutOfItsEnvironment(t *testing.T) {
 func TestDoctorsAdaptersReadTheCommandsEnvironment(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	dir, config := project(t, "script.yaml", paid)
-	if err := os.WriteFile(config, []byte(rolesAnd(read(t, config), "  reviewer: { agent: claude-code, model: opus }\n", "")), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(rolesAnd(read(t, config), claudeReviewer, claudeEndpoint)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out := doctorWith(t, []string{"ANTHROPIC_API_KEY=made-up-value"}, "--project", dir, "--config", config)

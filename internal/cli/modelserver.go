@@ -14,7 +14,6 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/shell"
-	"go.yaml.in/yaml/v3"
 )
 
 // modelEntry is one model of the server's GET /models answer.
@@ -98,28 +97,19 @@ func loadedModel(entries []modelEntry) string {
 	return "none"
 }
 
-// checkModelServer is the models section of ygg doctor. It returns why the section cannot run (the config has no
-// models: entry or no sandbox engine), or "" when it ran. It starts, stops and loads nothing.
+// checkModelServer is the models section of ygg doctor. It returns why the section cannot run (there is no
+// model list at the default place, or no sandbox engine), or "" when it ran. It starts, stops and loads nothing.
 func (c *command) checkModelServer(configPath string, read configReader, report func(level, what, msg string)) (why string) {
-	work, engine, data, why := sectionConfig(configPath, read)
+	work, engine, listPath, why := sectionConfig(configPath, read)
 	if why != "" {
 		return why
 	}
-	var cfg struct {
-		Models *schema.Models `yaml:"models"`
-		Roles  map[string]struct {
-			Model string `yaml:"model"`
-		} `yaml:"roles"`
-	}
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return "no models are configured"
-	}
-	listData, err := os.ReadFile(cfg.Models.File) //nolint:gosec // the model list the config names
+	listData, err := os.ReadFile(listPath) //nolint:gosec // the operator's own model list
 	if err != nil {
 		report("ERROR", "models", err.Error())
 		return ""
 	}
-	list, err := schema.ParseModels(cfg.Models.File, listData)
+	list, err := schema.ParseModels(listPath, listData)
 	if err != nil {
 		report("ERROR", "models", err.Error())
 		return ""
@@ -148,23 +138,13 @@ func (c *command) checkModelServer(configPath string, read configReader, report 
 	}
 	loaded := loadedModel(entries)
 	if loaded == "none" {
-		var local []string
-		for _, r := range cfg.Roles {
-			if name, ok := schema.LocalModel(r.Model); ok {
-				local = append(local, name)
-			}
-		}
 		var names []string
 		for name := range list.Models {
 			names = append(names, name)
 		}
-		slices.Sort(local)
 		slices.Sort(names)
 		pick := ""
-		switch {
-		case len(local) > 0:
-			pick = local[0]
-		case len(names) > 0:
+		if len(names) > 0 {
 			pick = names[0]
 		}
 		report("ERROR", "models", "running on "+url+", loaded: none")

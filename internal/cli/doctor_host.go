@@ -53,8 +53,8 @@ func orDefault(v, def string) string {
 }
 
 // checkHost checks what the host must give the factory before a project does: a rootless engine, the devcontainer
-// CLI ygg init installed, a git that is new enough, subordinate ids, delegated cgroup controllers and, when the config
-// names models, a CDI spec for the GPU; then the copies in the work folder. It needs no project, never starts or stops
+// CLI ygg init installed, a git that is new enough, subordinate ids, delegated cgroup controllers and, when there is a
+// model list at its default place, a CDI spec for the GPU; then the copies in the work folder. It needs no project, never starts or stops
 // the engine, and writes nothing but what engineenv.Env makes. After each ERROR or WARN line it reports a line of level
 // "fix" that says what to do.
 func (c *command) checkHost(configFlag string, configGiven bool, read configReader, report func(level, what, msg string)) {
@@ -64,7 +64,6 @@ func (c *command) checkHost(configFlag string, configGiven bool, read configRead
 	}
 	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
 	var engine string
-	var hasModels bool
 	if err != nil {
 		fail("ERROR", "host engine", err.Error(), "ygg init")
 		fail("ERROR", "host devcontainer", "not checked: there is no work folder", "ygg init")
@@ -74,7 +73,7 @@ func (c *command) checkHost(configFlag string, configGiven bool, read configRead
 			path = filepath.Join(work, "factory.yaml")
 		}
 		var hc hostConfig
-		engine, hasModels, err = hc.read(path, read)
+		engine, err = hc.read(path, read)
 		if err != nil {
 			fail("ERROR", "host engine", err.Error(), "ygg init")
 		}
@@ -98,7 +97,7 @@ func (c *command) checkHost(configFlag string, configGiven bool, read configRead
 	c.checkHostGit(fail, report)
 	c.checkHostSubuid(fail, report)
 	c.checkHostCgroups(fail, report)
-	if hasModels {
+	if list, err := defaultModelList(); err == nil && !missing(list) {
 		c.checkHostGPUSpec(fail, report)
 	}
 }
@@ -108,22 +107,21 @@ type hostConfig struct {
 	Sandbox struct {
 		Engine string `yaml:"engine"`
 	} `yaml:"sandbox"`
-	Models any `yaml:"models"`
 }
 
-// read is the sandbox engine that the config at path names, and whether it has a models: entry.
-func (hc *hostConfig) read(path string, read configReader) (engine string, models bool, err error) {
+// read is the sandbox engine that the config at path names.
+func (hc *hostConfig) read(path string, read configReader) (engine string, err error) {
 	_, data, err := read(path) // a config with a fault gives its bytes all the same
 	if data == nil {
-		return "", false, err
+		return "", err
 	}
 	if err := yaml.Unmarshal(data, hc); err != nil {
-		return "", false, fmt.Errorf("%s: %w", path, err)
+		return "", fmt.Errorf("%s: %w", path, err)
 	}
 	if hc.Sandbox.Engine == "" {
-		return "", false, fmt.Errorf("%s names no sandbox.engine", path)
+		return "", fmt.Errorf("%s names no sandbox.engine", path)
 	}
-	return hc.Sandbox.Engine, hc.Models != nil, nil
+	return hc.Sandbox.Engine, nil
 }
 
 func (c *command) checkHostEngine(engine string, env []string, fail func(level, what, msg, fix string), report func(level, what, msg string)) {

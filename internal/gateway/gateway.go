@@ -204,7 +204,7 @@ func Open(ctx context.Context, o Options) (*Gateway, error) {
 	}
 	// The gateway's own rule (R9), checked before anything is started. The message gives neither value nor length.
 	if len(token) < 20 || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return nil, errors.New("credentials.claude is not a token: it needs at least 20 printable ASCII characters and no space")
+		return nil, errors.New("endpoints.claude: its credential is not a token: it needs at least 20 printable ASCII characters and no space")
 	}
 	addresses, err := resolve(ctx, o.lookup)
 	if err != nil {

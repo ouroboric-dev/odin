@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -140,51 +141,23 @@ func TestDoctorOpensTodaysJournalFileForAppending(t *testing.T) {
 	}
 }
 
-// B-107: OpenRouter reports cost 0 for Claude models, so an unpriced role on one would add nothing to the
-// dollar caps. Doctor says so before a run, instead of the session failing after it spent tokens.
-func TestDoctorWarnsOfAClaudeRoleOnOpenRouterWithoutAPrice(t *testing.T) {
+// Doctor reads an adapter's warnings with the environment that a run gives the adapter: the privacy and the folder of
+// the config. It asks once for each role, and says each warning once.
+func TestDoctorSaysEachAdaptersWarningOnce(t *testing.T) {
 	t.Parallel()
-	f := &schema.Factory{Roles: map[string]schema.Role{
-		"reviewer":    {Agent: "opencode", Model: "openrouter/anthropic/claude-sonnet-5.5"},
-		"implementer": {Agent: "opencode", Model: "openrouter/anthropic/claude-haiku-5.5", Price: &schema.Price{Input: 1, Output: 5}},
-		"planner":     {Agent: "opencode", Model: "openrouter/qwen/qwen3.8-27b"},
-		"fixer":       {Agent: "scripted", Model: "none"},
-	}}
-	var got []string
-	checkPrices(f, "", func(level, what, msg string) { got = append(got, level+" "+what+": "+msg) })
-	if len(got) != 1 || !strings.HasPrefix(got[0], "WARN price: role reviewer") || !strings.Contains(got[0], "price") {
-		t.Errorf("checkPrices: %q; want one warning, for the unpriced Claude role only", got)
-	}
-}
-
-// PI-T02: doctor gives an adapter's Doctor the same Env a run gives its New: the model list, when the config has one,
-// and the folder of the config file.
-func TestDoctorGivesAdaptersTheModelList(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	list := filepath.Join(dir, "models.yaml")
-	data, err := os.ReadFile("testdata/models/models.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(list, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	var got []agent.Env
-	reg := agent.Registry{{Name: "fake", Doctor: func(_ schema.Role, env agent.Env) []string {
+	reg := agent.Registry{{Name: "fake", Doctor: func(env agent.Env) []string {
 		got = append(got, env)
-		return nil
+		return []string{"env: " + env.Getenv("MADE_UP"), "no colon"}
 	}}}
-	roles := map[string]schema.Role{"implementer": {Agent: "fake", Model: "local/qwen"}}
-	config := filepath.Join(dir, "factory.yaml")
-
-	adapterWarnings(reg, &schema.Factory{Roles: roles, Models: &schema.Models{File: list}}, config, nil)
-	if len(got) != 1 || got[0].Models == nil || got[0].ConfigDir != dir {
-		t.Fatalf("with models: file: the Doctor got %+v; want a non-nil Models and ConfigDir %s", got, dir)
+	f := &schema.Factory{Privacy: "strict", Roles: map[string]schema.Role{"a": {Agent: "fake"}, "b": {Agent: "fake"}, "c": {}}}
+	c := &command{environ: func() []string { return []string{"MADE_UP=first", "MADE_UP=last"} }}
+	var said []string
+	c.checkAdapters(reg, f, "/made/up/factory.yaml", func(level, what, msg string) { said = append(said, level+" "+what+": "+msg) })
+	if want := []string{"WARN env: last", "WARN adapter: no colon"}; !slices.Equal(said, want) {
+		t.Errorf("said %q, want %q", said, want)
 	}
-	got = nil
-	adapterWarnings(reg, &schema.Factory{Roles: roles}, config, nil)
-	if len(got) != 1 || got[0].Models != nil || got[0].ConfigDir != dir {
-		t.Fatalf("with no list: the Doctor got %+v; want a nil Models and ConfigDir %s", got, dir)
+	if len(got) != 2 || got[0].Privacy != "strict" || got[0].ConfigDir != "/made/up" {
+		t.Errorf("the adapter was given %+v", got)
 	}
 }

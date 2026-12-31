@@ -496,7 +496,7 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 	write(filepath.Join(realm, "pack.yaml"), "name: test\nversion: 0.1.0\ngraph: graph.yaml\nsandbox:\n  stack: "+stack+"\n", 0o644)
 	write(filepath.Join(realm, "graph.yaml"), "name: test\nversion: 1.0.0\nschema: 2\nnodes:\n  - { id: a, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.implement/v1 }\n", 0o644)
 	write(filepath.Join(realm, "p.md"), "Do the made-up task. [session odin]\n", 0o644)
-	config := write(filepath.Join(dir, "cfg", "factory.yaml"), "mode: unattended\nroles:\n  planner: { agent: claude-code, model: sonnet }\n"+
+	config := write(filepath.Join(dir, "cfg", "factory.yaml"), "mode: unattended\nendpoints:\n  claude: {}\nroles:\n  planner: { agent: claude-code, model: sonnet }\n"+
 		"budget:\n  journal: "+filepath.Join(dir, "spend")+"\n  per_run: { tokens: 1000000, turns: 100 }\n  per_day: { tokens: 2000000, turns: 200 }\n"+
 		"sandbox:\n  engine: "+socket+"\n  mounts: [ { host: "+tree+", engine: "+tree+" } ]\n", 0o644)
 	project := treetest.Project(t)

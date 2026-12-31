@@ -198,7 +198,7 @@ func TestTheReasoningOfARefusedConfigIsLeftOut(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	config := filepath.Join(repo, "factory.yaml")
-	body := "credentials:\n  claude:\n    command: [op]\n" +
+	body := "endpoints:\n  claude:\n    credential:\n      command: [op]\n" +
 		"roles:\n  planner: { agent: scripted, model: none, options: { script: s.yaml }, reasoning: low }\n" +
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	for path, text := range map[string]string{filepath.Join(repo, ".git"): "gitdir: elsewhere\n", config: body} {

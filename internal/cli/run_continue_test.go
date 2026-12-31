@@ -322,8 +322,8 @@ func usesConfigs(t *testing.T, first func(dir string) string) (dir, id, one, two
 	one, two = first(dir), filepath.Join(t.TempDir(), "two.yaml")
 	early, _ := printer(t, fromTracker, "")
 	late, _ := printer(t, fromClaude, "")
-	put(t, one, "credentials:\n  claude:\n    command: "+early+"\n"+good)
-	put(t, two, "credentials:\n  claude:\n    command: "+late+"\n"+good)
+	put(t, one, "endpoints:\n  claude:\n    credential:\n      command: "+early+"\n"+good)
+	put(t, two, "endpoints:\n  claude:\n    credential:\n      command: "+late+"\n"+good)
 	if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", one, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -393,7 +393,7 @@ func TestAReportHidesTheValuesOfAnEarlierConfig(t *testing.T) {
 		put(t, tool(one), "exit 1\n")
 		code, out, errOut := report(t, dir, id, output)
 		if code != ExitDone || strings.Contains(out, fromClaude) || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, warning) ||
-			!strings.Contains(errOut, earlier+one) || !strings.Contains(errOut, "credentials.claude: the command sh failed") {
+			!strings.Contains(errOut, earlier+one) || !strings.Contains(errOut, "endpoints.claude.credential: the command sh failed") {
 			t.Errorf("exit %d, want %d and one warning that names the earlier config:\n%s%s", code, ExitDone, out, errOut)
 		}
 		put(t, tool(two), "exit 1\n")
