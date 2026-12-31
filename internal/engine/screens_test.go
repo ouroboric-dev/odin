@@ -14,6 +14,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -412,7 +413,7 @@ func TestReadsImagesTable(t *testing.T) {
 		{"scripted", agent.Place{}, false},
 		{"an unknown agent", at(agent.OwnEndpoint, true), false},
 	} {
-		if got := ReadsImages(tc.agent, tc.place); got != tc.want {
+		if got := agents.ReadsImages(tc.agent, tc.place); got != tc.want {
 			t.Errorf("ReadsImages(%s, %+v) = %v, want %v", tc.agent, tc.place, got, tc.want)
 		}
 	}

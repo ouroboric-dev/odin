@@ -242,7 +242,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	if err := placeSteps(s.Config, s.ConfigPath, s.graphName(), o.Serve, s.Steps); err != nil && !o.noSessions {
 		return nil, refusalBeforeSessions{err}
 	}
-	if err := s.setAgents(); err != nil && !o.noSessions {
+	if s.Agents, err = agentsOf(s.Steps); err != nil && !o.noSessions {
 		return nil, err
 	}
 	if err := s.findProject(ctx, o.Project); err != nil {
@@ -754,24 +754,26 @@ func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 	return nil
 }
 
-// setAgents gives each role the adapter of its steps. The sessions still find their adapter by the role
+// agentsOf is the adapter of each role: that of its steps. The sessions still find their adapter by the role
 // (model-endpoints-T013 gives each step its own), so a role whose steps do not agree on the model or on the place is
 // refused here, before one of them runs with the other's.
-func (s *Setup) setAgents() error {
-	for _, st := range s.Steps {
-		if _, ok := s.Agents[st.Role]; !ok {
-			s.Agents[st.Role] = st.adapter
+func agentsOf(steps []Step) (map[string]gungnir.Agent, error) {
+	of, first := map[string]gungnir.Agent{}, map[string]Step{}
+	for _, st := range steps {
+		was, ok := first[st.Role]
+		if !ok {
+			of[st.Role], first[st.Role] = st.adapter, st
 			continue
 		}
-		if was := s.stepOf(st.Role); was.Choice != st.Choice || was.Endpoint != st.Endpoint {
-			return fmt.Errorf("this build of ygg runs a role with one model at one endpoint: the role %s is %s in the step %s, and %s in the step %s",
+		if was.Choice != st.Choice || was.Endpoint != st.Endpoint {
+			return of, fmt.Errorf("this build of ygg runs a role with one model at one endpoint: the role %s is %s in the step %s, and %s in the step %s",
 				st.Role, was.text(), was.Name, st.text(), st.Name)
 		}
 	}
-	return nil
+	return of, nil
 }
 
-// stepOf is the first step of role, whose steps agree on the choice and the place (setAgents).
+// stepOf is the first step of role, whose steps agree on the choice and the place (agentsOf).
 func (s *Setup) stepOf(role string) Step {
 	if i := slices.IndexFunc(s.Steps, func(st Step) bool { return st.Role == role }); i >= 0 {
 		return s.Steps[i]

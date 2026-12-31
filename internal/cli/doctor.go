@@ -17,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
@@ -505,10 +506,10 @@ func readsNoImages(f *schema.Factory, role string) bool {
 	c := choiceOf(f.Roles[role])
 	at := run.Servers(f, c)
 	if len(at) == 0 {
-		return run.CheckServed(f, "", role) == nil && !engine.ReadsImages(c.Agent, agent.Place{})
+		return run.CheckServed(f, "", role) == nil && !agents.ReadsImages(c.Agent, agent.Place{})
 	}
 	return !slices.ContainsFunc(at, func(name string) bool {
-		return engine.ReadsImages(c.Agent, agent.Place{Kind: agent.KindOf(name), Images: f.Endpoints[name].Models[c.Model].Images})
+		return agents.ReadsImages(c.Agent, agent.Place{Kind: agent.KindOf(name), Images: f.Endpoints[name].Models[c.Model].Images})
 	})
 }
 

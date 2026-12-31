@@ -49,7 +49,7 @@ const usage = `usage:
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
   ygg layers     check [--children] [--parent <owner>/<repository>]
   ygg layers     show
-  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait]
+  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait] [--dry-run [--json]]
   ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
   ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
   ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
@@ -208,7 +208,7 @@ type flags struct {
 	realms, rollout                                                                                                   []string          // sandbox build: every --realm given; deps bump: every --rollout given
 	all, host, gpu, models, json                                                                                      bool              // sandbox build: --all; deps bump: --host; metrics: --json
 	repairPath                                                                                                        bool              // metrics: --repair-path
-	replace, dryRun                                                                                                   bool              // starter: --replace, --dry-run
+	replace, dryRun                                                                                                   bool              // starter: --replace, --dry-run; run: --dry-run
 	score                                                                                                             int               // score: --score
 	well, wrong                                                                                                       string            // score: --well, --wrong
 	set                                                                                                               map[string]bool   // the flags given
@@ -332,6 +332,8 @@ func (c *command) runStart(args []string) int {
 		fs.BoolVar(&f.disposable, "disposable-clone", false, "the project is a clone made for this run: work in it, in place, make no copy and deliver nothing; the dashboard's delete may remove it with the run")
 		fs.StringVar(&f.from, "from", "", "the `commit` of the project that the run starts from: an id, a branch or a tag (default the head of the project's default branch)")
 		fs.StringVar(&f.serve, "serve", "", "which endpoints of the config serve the run: their `names` with commas between, where a step goes to the first that serves its model, or a run file (an argument with a / or ending in .yaml or .yml), which can name the endpoint of a step; it takes the place of the config's serve (default that, else the one endpoint that serves a model)")
+		fs.BoolVar(&f.dryRun, "dry-run", false, "print each step with its agent, its model and the endpoint that would serve it, and start nothing; the brief, the item, the realms and the credentials are not looked at")
+		fs.BoolVar(&f.json, "json", false, "with --dry-run: print the steps as JSON, with the other endpoints that could serve each and how many of its sessions may run side by side")
 		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
 			f.sets = append(f.sets, v)
 			return nil
@@ -361,6 +363,9 @@ func (c *command) runStart(args []string) int {
 	if f.graph == "" {
 		return c.refuse(errors.New("run needs --graph"))
 	}
+	if f.json && !f.dryRun {
+		return c.refuse(errors.New("--json goes with --dry-run alone: it prints the steps as data"))
+	}
 	if f.disposable && f.set["from"] {
 		return c.refuse(errors.New("give --from or --disposable-clone, not both: a run in a disposable clone starts from what is checked out there"))
 	}
@@ -389,7 +394,7 @@ func (c *command) runStart(args []string) int {
 	if c.second != nil {
 		absolutePaths(f) // the config and the project that were found
 	}
-	if c.waitsFor(f, "") {
+	if !f.dryRun && c.waitsFor(f, "") {
 		if code, done := c.toSecond(false); done {
 			return code
 		}
@@ -408,7 +413,7 @@ func (c *command) runStart(args []string) int {
 			return c.refuse(err)
 		}
 	}
-	if inPlace && c.learnt[f.config] != nil { // it loaded; run.Start refuses one that did not, in its own words
+	if inPlace && !f.dryRun && c.learnt[f.config] != nil { // it loaded; run.Start refuses one that did not, in its own words
 		shell.Tell(c.out, "project: %s\nconfig: %s\n", f.project, absolute(f.config))
 	}
 	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
@@ -417,6 +422,9 @@ func (c *command) runStart(args []string) int {
 		if o.Serve, err = run.ReadServe(f.serve, c.learnt[f.config]); err != nil {
 			return c.refuse(err)
 		}
+	}
+	if f.dryRun {
+		return c.dryRun(f, o, inPlace)
 	}
 	var tracker *itemTracker
 	refused := errors.New("the item is refused") // readItem has said why
@@ -436,7 +444,7 @@ func (c *command) runStart(args []string) int {
 	}
 	undo, root := func() {}, ""
 	if !inPlace {
-		b, err := c.beginCopy(o, f.from)
+		b, err := c.beginCopy(o, f.from, nil)
 		if err != nil {
 			return c.refuse(err)
 		}
@@ -491,7 +499,7 @@ func (c *command) runStart(args []string) int {
 	if f.place.InCopy() {
 		shell.Tell(c.out, "It works in a copy of the project: %s\n", f.place.Dir)
 	}
-	for _, n := range slices.Concat(r.Notes, engine.NoTaskBelow(r)) {
+	for _, n := range slices.Concat(r.Setup.Table().Lines(), r.Notes, engine.NoTaskBelow(r)) {
 		shell.Tell(c.out, "%s\n", n)
 	}
 	return c.advance(r)

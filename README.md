@@ -25,7 +25,7 @@ ygg project    guardrails [--project <dir>]
 ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
 ygg layers     check [--children] [--parent <owner>/<repository>]
 ygg layers     show
-ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait]
+ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait] [--dry-run [--json]]
 ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
 ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
 ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
@@ -62,6 +62,16 @@ ygg sandbox    build (--realm <name|dir>)... | --all [--config <factory.yaml>]
 Exit codes: 0 done, 1 a node failed, or a branch could not be delivered, 2 refused, 3 stopped at an approval point, 4 paused (the
 provider takes no more requests for now), 5 done with tasks given up (unattended). A run that gave up tasks and could not deliver a
 branch gives 1, and the list of the tasks is printed all the same.
+
+`ygg run --dry-run` prints who does each step of the graph, with which model and at which endpoint, and starts nothing. When
+several endpoints of the config serve a model, `--serve` says which one does: `--serve home,openrouter` takes the first that
+serves it, and `--serve ./run.yaml` reads a file, which can also name the endpoint of one step:
+
+```yaml
+default: [home, openrouter]
+steps:
+  review: openrouter
+```
 
 A run that you start in a terminal, or with `--wait`, leaves a process behind at each stop. It holds the run's
 credentials, so an answer does not ask for them again, also an answer from a command with no terminal. It waits 12 hours

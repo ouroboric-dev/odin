@@ -709,7 +709,12 @@ func TestDisposableCloneWorksInPlace(t *testing.T) {
 	dir, config := project(t, "script.yaml", atOnce)
 	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)
-	want := fmt.Sprintf("project: %s\nconfig: %s\nRun %s started in unattended mode.\nRun %s is done.\n", dir, config, id, id)
+	table := "The steps of toy (sizes in tokens, - where ygg knows none):\n" +
+		"  STEP    AGENT     MODEL  SERVED AT  CONTEXT  LONGEST ANSWER  EFFORT  BILLED BY USE\n"
+	for _, step := range []string{"design", "spec  ", "plan  ", "build "} {
+		table += "  " + step + "  scripted  none   -          -        -               -       no\n"
+	}
+	want := fmt.Sprintf("project: %s\nconfig: %s\nRun %s started in unattended mode.\n%sRun %s is done.\n", dir, config, id, table, id)
 	if code != ExitDone || out != want || errOut != "" {
 		t.Errorf("exit %d:\n%s%s\nwant\n%s", code, out, errOut, want)
 	}

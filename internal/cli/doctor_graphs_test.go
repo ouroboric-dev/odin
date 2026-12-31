@@ -325,7 +325,7 @@ func TestDoctorReportsAPromptThatNamesAnInputItsSessionDoesNotDeclare(t *testing
 
 // A role that declares the input screens and whose adapter reads no images is a warning of doctor: a run with a user
 // interface would be refused for it before the UI design. A role that does not declare them is not warned of
-// (engine.ReadsImages says which adapters read images, and has its own test). The role is found where the software
+// (agents.ReadsImages says which adapters read images, and has its own test). The role is found where the software
 // graph holds it too, in the body of the foreach: a reviewer of the body's loop, or the loop's own role.
 func TestDoctorWarnsOfAScreenReviewerThatReadsNoImages(t *testing.T) {
 	t.Parallel()
