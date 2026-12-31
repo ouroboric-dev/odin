@@ -2099,7 +2099,7 @@ needs and ignores the rest, so a run written by another build of ygg stays reada
 warning. A line from before endpoints does not say whether its session was paid or on a local model: `older.go` keeps the
 rule of that time, by the agent and the model, so an older ledger gives the same figures. A line of a session at an
 endpoint holds the common name of the model, the endpoint, its own name for the model and whether it is paid, and these
-decide. Its key in `by_role` and in the harness's counts ends with ` at <endpoint>`. `local_sessions` counts the sessions
+decide. Its key in `by_role` and in the harness's counts ends with `at <endpoint>`. `local_sessions` counts the sessions
 at an endpoint of the operator's own that is not paid. The small requests have no line, so their cost is a warning. The time between a `gate_pending` and its decision is an approval wait; the time from a failure, a pause or a
 killed process to the next `run_resumed` is stopped time; neither is the factory's. Grading after `run_finished` is
 grade time. A finding line says whether a check or a reviewer raised it (`ygg.finding.origin`), a dispute that could not
