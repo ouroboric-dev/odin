@@ -75,6 +75,7 @@ type Options struct {
 	writeWait, beginWait, leftWait, leftPoll      time.Duration
 	closing, retryWait, goneWait, ending          time.Duration
 	lookup                                        func(context.Context, string) ([]netip.Addr, error)
+	own                                           func() ([]netip.Addr, error)
 	podman                                        func(context.Context, ...string) (string, error)
 	start                                         func(context.Context, gleipnir.Engine, gleipnir.Spec) (*process, error)
 }
@@ -98,6 +99,9 @@ func (o Options) withDefaults() Options {
 		o.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		}
+	}
+	if o.own == nil {
+		o.own = ownAddresses
 	}
 	if o.podman == nil {
 		o.podman = runner(o.Engine)
@@ -206,7 +210,7 @@ func Open(ctx context.Context, o Options) (*Gateway, error) {
 	if len(token) < 20 || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return nil, errors.New("endpoints.claude: its credential is not a token: it needs at least 20 printable ASCII characters and no space")
 	}
-	addresses, err := resolve(ctx, o.lookup)
+	addresses, err := o.lookUp(ctx, provider, "")
 	if err != nil {
 		return nil, err
 	}
@@ -241,6 +245,14 @@ func (g *Gateway) run(ctx context.Context, token string) error {
 	if err := lookAt(ctx, g.o.podman, g.network); err != nil {
 		return err
 	}
+	// The addresses were judged before the network was made, and the engine can have given it a subnet that holds one.
+	addresses := make([]netip.Addr, len(g.addresses))
+	for i, a := range g.addresses {
+		addresses[i] = netip.MustParseAddr(a)
+	}
+	if err := g.o.judge(ctx, provider, addresses, g.network); err != nil {
+		return err
+	}
 	g.working.Add(1)
 	go g.feed()
 	gen, err := g.first(ctx, token)
@@ -250,24 +262,6 @@ func (g *Gateway) run(ctx context.Context, token string) error {
 	g.supervised = make(chan struct{})
 	go g.supervise(gen, token)
 	return nil
-}
-
-// resolve returns the provider's IPv4 addresses.
-func resolve(ctx context.Context, lookup func(context.Context, string) ([]netip.Addr, error)) ([]string, error) {
-	all, err := lookup(ctx, provider)
-	var out []string
-	for _, a := range all {
-		if a = a.Unmap(); a.Is4() {
-			out = append(out, a.String())
-		}
-	}
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("looking up %s: %w", provider, err)
-	case len(out) == 0:
-		return nil, fmt.Errorf("%s has no IPv4 address", provider)
-	}
-	return out, nil
 }
 
 // write writes one line to the gateway that runs, when there is one.
@@ -306,8 +300,8 @@ func (g *Gateway) broke(gen *generation, why error) {
 }
 
 // feed beats for the gateway, which ends without it, and looks up the provider's addresses again from time to time. A
-// look-up that fails keeps those of before. A gateway that starts gets no beat before its begins are written, since
-// g.in is held for its first lines.
+// look-up that fails or is refused keeps those of before. A gateway that starts gets no beat before its begins are
+// written, since g.in is held for its first lines.
 func (g *Gateway) feed() {
 	defer g.working.Done()
 	beat, refresh := time.NewTicker(g.o.beat), time.NewTicker(g.o.refresh)
@@ -318,10 +312,17 @@ func (g *Gateway) feed() {
 	g.working.Add(1)
 	go func() {
 		defer g.working.Done()
+		said := false // a refusal is shown once, until a look-up is good again
 		for {
 			select {
 			case <-refresh.C:
-				if a, err := resolve(g.ctx, g.o.lookup); err == nil {
+				a, err := g.o.lookUp(g.ctx, provider, g.network)
+				if errors.Is(err, errRefused) && !said && g.o.Say != nil {
+					said = true
+					g.o.Say("the gateway keeps the addresses of before: " + err.Error())
+				}
+				if err == nil {
+					said = false
 					select {
 					case found <- a:
 					case <-g.stop:
