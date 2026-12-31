@@ -153,9 +153,22 @@ func (s *Sandbox) Exec(ctx context.Context, env gungnir.Env, c gungnir.Cmd) (gun
 	for i, a := range c.Argv {
 		argv[i] = s.hostPath(a)
 	}
+	own, err := os.MkdirTemp("", "sandboxfake-")
+	if err != nil {
+		return gungnir.ExecResult{}, err
+	}
+	defer os.RemoveAll(own)
+	home, path, err := place(own)
+	if err != nil {
+		return gungnir.ExecResult{}, err
+	}
+	dir := filepath.Join(env.Workdir, c.Dir)
+	if argv[0], err = program(argv[0], dir, path); err != nil {
+		return gungnir.ExecResult{}, err
+	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir = filepath.Join(env.Workdir, c.Dir)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.TempDir(), "LANG=C.UTF-8"}
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + path, "HOME=" + home, "LANG=C.UTF-8"}
 	for k, v := range c.Env {
 		if k == checks.ResultEnv && resultFile != "" {
 			v = resultFile
@@ -164,7 +177,7 @@ func (s *Sandbox) Exec(ctx context.Context, env gungnir.Env, c gungnir.Cmd) (gun
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.Stdin, c.Stdout, c.Stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if resultFile != "" {
 		s.keepResult(env, resultFile)
 	}

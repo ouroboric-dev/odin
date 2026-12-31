@@ -4,6 +4,8 @@ import (
 	"os"
 	"syscall"
 	"testing"
+
+	"github.com/ouroboric-dev/odin/internal/programtest"
 )
 
 // TestMain makes the test process a child subreaper that never reaps orphans, as a container's
@@ -14,7 +16,7 @@ func TestMain(m *testing.M) {
 	if _, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0); e != 0 {
 		panic(e)
 	}
-	os.Exit(withStateFolder(m))
+	os.Exit(programtest.Main(func() int { return withStateFolder(m) }))
 }
 
 // withStateFolder points the operator's state folder, where the spend journal defaults to, at a

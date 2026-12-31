@@ -19,6 +19,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/endpoint"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/ledger"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 )
@@ -56,7 +57,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("YGG_E2E_MAIN") == "sandbox" {
 		os.Exit((&command{ctx: context.Background(), out: os.Stdout, err: os.Stderr, hooks: fakeSandbox(&sandboxfake.Sandbox{})}).runGroup(os.Args[2:]))
 	}
-	os.Exit(withStateFolder(m))
+	os.Exit(programtest.Main(func() int { return withStateFolder(m) }, "podman")) // doctor asks it, and finds no engine
 }
 
 // listInATest takes the place of endpoint.List: no test asks a server that is not its own. openrouter answers with a

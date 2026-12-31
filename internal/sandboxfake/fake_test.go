@@ -10,6 +10,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/checks"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 )
 
 // A typed check writes its result to the sandbox's own /tmp. The fake gives each sandbox a result of its own and
@@ -83,5 +84,53 @@ func TestAFakeThatNeedsTheLeafRefusesAFolderThatIsNotThere(t *testing.T) {
 	}
 	if _, err := fake.Up(ctx, missing); err != nil || len(fake.Ups) != 1 {
 		t.Errorf("Up() = %v, %d up; want the sandbox of a folder that is there", err, len(fake.Ups))
+	}
+}
+
+// A stand-in starts a program of the test and none of the machine's, whose user can have an agent of that name with an
+// account, and what it starts has a home of its own and nothing of the environment.
+func TestNoProgramOfTheMachineIsStarted(t *testing.T) {
+	folder := t.TempDir()
+	tests, bin, reached := filepath.Join(folder, "tests"), filepath.Join(folder, "machine"), filepath.Join(folder, "reached")
+	own := filepath.Join(tests, "own")
+	for _, dir := range []string{own, bin} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	programtest.Write(t, filepath.Join(bin, "opencode"), "#!/bin/sh\necho reached >"+reached+"\n")
+	programtest.Write(t, filepath.Join(own, "mine"), "#!/bin/sh\necho \"$HOME\"; env\n")
+	t.Setenv("TMPDIR", tests)
+	t.Setenv("PATH", own+":"+bin+":"+os.Getenv("PATH"))
+	t.Setenv("HOME", "/made/up/home")
+	t.Setenv("MADE_UP_KEY", "made-up-secret")
+	r := runner{&Sandbox{}, gungnir.Env{Workdir: folder}}
+	for _, argv := range [][]string{{"opencode"}, {filepath.Join(bin, "opencode")}, {"machine/opencode"}, {"podman", "ps"}, {"/usr/bin/made-up"}} {
+		if _, err := r.Run(context.Background(), gungnir.Cmd{Argv: argv}); err == nil || !strings.Contains(err.Error(), argv[0]+" is no program of the test") {
+			t.Errorf("%q: %v", argv, err)
+		}
+	}
+	if res, err := r.Run(context.Background(), gungnir.Cmd{Argv: []string{"sh", "-c", "opencode"}}); err != nil || res.ExitCode != 127 {
+		t.Errorf("in a shell: exit %d, %v", res.ExitCode, err)
+	}
+	if _, err := os.Stat(reached); err == nil {
+		t.Error("the machine's program was started")
+	}
+	for _, argv := range [][]string{{"mine"}, {filepath.Join(own, "mine")}, {"tests/own/mine"}, {"/bin/sh", "-c", "mine"}} {
+		var out strings.Builder
+		if res, err := r.Run(context.Background(), gungnir.Cmd{Argv: argv, Stdout: &out}); err != nil || res.ExitCode != 0 {
+			t.Errorf("%q: exit %d, %v", argv, res.ExitCode, err)
+		}
+		if home, _, _ := strings.Cut(out.String(), "\n"); !strings.HasPrefix(home, tests+"/") {
+			t.Errorf("%q has the home %q", argv, home)
+		}
+		for _, no := range []string{"/made/up/home", "made-up-secret", bin} {
+			if strings.Contains(out.String(), no) {
+				t.Errorf("%q is told %s", argv, no)
+			}
+		}
+	}
+	if left, err := os.ReadDir(tests); err != nil || len(left) != 1 {
+		t.Errorf("the folder of the tests has %v, %v", left, err)
 	}
 }
