@@ -191,7 +191,7 @@ func TestANameThatIsNoEntry(t *testing.T) {
 	}
 	got, left := Entries(false, list, func(name string) error {
 		if name == "picks/itself" {
-			return fmt.Errorf("%q is made up", name)
+			return errors.New("is made up")
 		}
 		return nil
 	})

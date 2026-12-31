@@ -2,6 +2,7 @@ package run
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -114,7 +115,7 @@ func TestWhereAStepIsServed(t *testing.T) {
 			"read: opencode with qwen. home serves it, and the choice of this run, rack and claude, does not name it"}, "done:"},
 		"a step that the graph lacks":      {&schema.Serve{Default: []string{"home"}, Steps: map[string]string{"Biuld": "home"}}, []Step{glimmer}, []string{`"Biuld"`, "flow/site", "build"}, ""},
 		"an entry for a scripted step":     {&schema.Serve{Default: []string{"home"}, Steps: map[string]string{"done": "home"}}, two, []string{"steps.done", "scripted", "asks no model"}, ""},
-		"a model that the router picks":    {&schema.Serve{Default: []string{"openrouter"}}, []Step{step("build", "pi", "router", "")}, []string{"build", "endpoints.openrouter.models.router.as", `"openrouter/auto"`}, ""},
+		"a model that the router picks":    {&schema.Serve{Default: []string{"openrouter"}}, []Step{step("build", "pi", "router", "")}, []string{"build", "endpoints.openrouter.models.router.as"}, ""},
 		"a name that searches the web":     {nil, []Step{step("build", "pi", "online", "")}, []string{"endpoints.openrouter.models.online.as", ":online"}, ""},
 		"settings that are kept elsewhere": {nil, []Step{step("build", "pi", "preset", "")}, []string{"endpoints.home.models.preset.as", "@preset/"}, ""},
 	} {
@@ -150,7 +151,7 @@ func TestANameThatLetsTheEndpointChooseIsRefused(t *testing.T) {
 	} {
 		for _, kind := range []string{agent.OwnEndpoint, schema.EndpointOpenRouter} {
 			err := CheckSentName(kind, as)
-			if want := slices.Contains(refused, kind); (err != nil) != want || want && !strings.Contains(err.Error(), as) {
+			if want := slices.Contains(refused, kind); (err != nil) != want || want && strings.Contains(err.Error(), strconv.Quote(as)) {
 				t.Errorf("%s at %s: %v, want a refusal: %v", as, kind, err, want)
 			}
 		}

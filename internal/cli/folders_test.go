@@ -36,7 +36,7 @@ func TestTheFoldersThatAnErrorCanName(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &command{ctx: t.Context(), environ: func() []string { return nil }}
-	folders := c.foldersOf(runDir)
+	folders := c.foldersOf(runDir, "")
 	for _, want := range []string{at("realms"), at("graphs"), at("flows/flow"), at("flows"), at("skills"), at("own/mine"), at("own"), recorded, filepath.Dir(s.ConfigPath)} {
 		if !slices.Contains(folders, want) {
 			t.Errorf("no %s in %q", want, folders)

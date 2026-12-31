@@ -2,6 +2,10 @@ package cli
 
 import (
 	"crypto/rand"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -18,10 +22,19 @@ func endpointLines(out string) []string {
 	return lines
 }
 
+// closedAt is a server that wants a credential for its list.
+func closedAt(t *testing.T) string {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	t.Cleanup(s.Close)
+	return s.URL + "/v1"
+}
+
 func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 	t.Parallel()
 	command, mark := marking(t)
 	home := listAt(t, `{"data": [{"id": "a", "meta": {"n_ctx": 4096}}, {"id": "b", "context_length": 8192}, {"id": "c", "context_length": 8192}, {"id": "d"}]}`)
+	closed := closedAt(t)
 	gone := listAt(t, "<html>")
 	elsewhere := listOn(t, "127.0.0.2", `{"data": [{"id": "a", "meta": {"n_ctx": 8192}}]}`)
 	model := func(name, more string) string { return name + ": { context: 8192, output: 1024" + more + " }" }
@@ -32,14 +45,14 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 		{"as it is", "home: { url: '" + home + "', paid: false, models: { " + strings.Replace(model("a", ""), "8192", "4096", 1) + " } }",
 			[]string{"OK    endpoints.home: its list has the models of its entry (1)"}},
 		{"no models yet", "home: { url: '" + home + "', paid: false }",
-			[]string{"OK    endpoints.home: it answers, and its entry has no models: ygg endpoint models home prints them"}},
+			[]string{"OK    endpoints.home: it answers, and its entry has no models: ygg endpoint models home --config CONFIG prints them"}},
 		{"the context", "home: { url: '" + home + "', paid: false, models: { " + strings.Join([]string{model("a", ""), model("b", ""), strings.Replace(model("c", ""), "8192", "9000", 1), model("d", ""), model("e", "")}, ", ") + " } }",
 			[]string{
 				"WARN  endpoints.home.models.a: its context is 8192, and the server runs with 4096: write that, or start the server with more",
 				"SKIP  endpoints.home.models.b: its context is not checked: the list does not say what the server runs with",
 				"WARN  endpoints.home.models.c: its context is 9000, and the list has 8192, for what the server runs with or for the most that the weights allow",
 				"SKIP  endpoints.home.models.d: its context is not checked: the list does not say what the server runs with",
-				"WARN  endpoints.home.models.e: the list of the endpoint does not have it, so nothing of it is checked: its as must be the name in the list, which ygg endpoint models home prints",
+				"WARN  endpoints.home.models.e: the list of the endpoint does not have it, so nothing of it is checked: its as must be the name in the list, which ygg endpoint models home --config CONFIG prints",
 				"OK    endpoints.home: its list has 4 of the 5 models of its entry",
 			}},
 		{"no list", "home: { url: '" + gone + "', paid: false, models: { " + model("a", "") + " } }",
@@ -51,6 +64,20 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 			}},
 		{"claude", "claude: {}",
 			[]string{"SKIP  endpoints.claude: its models are not checked: it gives its list only with a credential, and ygg sends none for a list"}},
+		{"one that wants a credential, and has none", "home: { url: '" + closed + "', paid: false }",
+			[]string{"WARN  endpoints.home: its models are not checked: it gives its list only with a credential, and ygg sends none for a list. Its entry names no credential, so it would most likely refuse the sessions of a run too"}},
+		{"one that wants a credential, and has one", "home: { url: '" + closed + "', paid: false, credential: { command: [" + command + "] } }",
+			[]string{"SKIP  endpoints.home: its models are not checked: it gives its list only with a credential, and ygg sends none for a list"}},
+		{"a credential for a paid server elsewhere", "far: { url: 'https://models.example/v1', paid: true, credential: { command: [" + command + "] } }",
+			[]string{"WARN  endpoints.far: its models are not checked: made up: a test asks no server but its own"}},
+		{"openrouter's prices", "openrouter: { models: { " +
+			model("w", ", as: made-up/model, price: { input: 1, output: 2, cache_write: 3 }") + ", " + model("z", ", as: openrouter/auto, price: { input: 1, output: 2 }") + ", " +
+			model("r", ", as: made-up/model, price: { input: 1.0000000001, output: 2 }") + " } }",
+			[]string{
+				"WARN  endpoints.openrouter.models.w: its price differs from the public list, so its cost and the caps would be wrong (dollars for a million tokens): cache_write is 3, and 1 in the list",
+				"SKIP  endpoints.openrouter.models.z: its price is not checked: the public list has none above 0",
+				"OK    endpoints.openrouter: its list has the models of its entry (3)",
+			}},
 		{"openrouter", "openrouter: { models: { " +
 			model("a", ", as: made-up/model, price: { input: 1, output: 2 }") + ", " + model("b", ", as: made-up/model, price: { input: 1, output: 1.5, cache_read: 0.1 }") + ", " +
 			model("c", ", as: made-up/thinker, efforts: [low, off], price: { input: 1, output: 2 }") + " } }",
@@ -75,7 +102,7 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 			dir, config := project(t, "script.yaml", paid)
 			put(t, config, "endpoints:\n  "+c.entry+"\n"+read(t, config))
 			out := doctorWith(t, nil, "--project", dir, "--config", config)
-			if got := endpointLines(out); !slices.Equal(got, c.want) {
+			if got := endpointLines(strings.ReplaceAll(out, "--config "+config, "--config CONFIG")); !slices.Equal(got, c.want) {
 				t.Errorf("lines\n%s\nwant\n%s\nin\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"), out)
 			}
 			if strings.Contains(out, "models.example") || strings.Contains(out, "rack.example") || strings.Contains(out, "127.0.0.2") {
@@ -146,6 +173,7 @@ func TestDoctorChecksWhatAGraphAndReplaceChoose(t *testing.T) {
 		source = "endpoints.home.credential: from the environment (HOME_TOKEN)"
 		named  = "default_graph: flows/site\n"
 		looked = "SKIP  graphs: of the graphs of libraries, doctor looks at flows/site, which the config names. To see who does the steps of another: ygg run --dry-run --graph '<library>/<graph>' --project "
+		refuse = "WARN  graphs: flows/site: a run of it is refused: the step web-eye: this build of ygg cannot reach the endpoint home for opencode yet"
 		blind  = "roles:\n  reviewer: { agent: opencode, model: blind }\n"
 		seer   = "roles:\n  reviewer: { agent: opencode, model: seer }\n"
 	)
@@ -153,7 +181,8 @@ func TestDoctorChecksWhatAGraphAndReplaceChoose(t *testing.T) {
 		name, graph, config string
 		want, not           []string
 	}{
-		{"the graph chooses one that reads none", blind, named, []string{unread, source, looked}, nil},
+		{"the graph chooses one that reads none", blind, named, []string{unread, source, looked, refuse}, nil},
+		{"named by its parameters alone", blind, "params: { flows/site: {} }\n", []string{unread, source, looked}, nil},
 		{"the graph chooses one that reads them", seer, named, []string{source, looked}, []string{unread}},
 		{"replace chooses another for the graph's", seer, "replace: { flows/site: { reviewer: { agent: opencode, model: blind } } }\n", []string{unread, source, looked}, nil},
 		{"replace chooses what nobody serves", "", "replace: { flows/site: { reviewer: { agent: opencode, model: nowhere } } }\n",
@@ -178,5 +207,105 @@ func TestDoctorChecksWhatAGraphAndReplaceChoose(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A graph that the project's own pin refuses is not found good (review of T016): a library graph where a graph pack is
+// pinned, and the packs of the store where libraries are. A run ends with 2 for both, with the same words.
+func TestDoctorKnowsThePinsOfTheProject(t *testing.T) {
+	t.Parallel()
+	const graphPin = "the project pins the graph software 1.0.0 "
+	const libraryPin = "the project pins the libraries flows 1234567890ab "
+	for _, c := range []struct {
+		name, pin, graph string
+		want, not        []string
+	}{
+		{"no pin", "", "flows/site", nil, []string{graphPin, libraryPin}},
+		{"a graph is pinned", "graph: software\ngraph_version: 1.0.0\n", "flows/site", []string{"WARN  graphs: flows/site: not looked at: " + graphPin}, []string{"doctor looks at flows/site"}},
+		{"libraries are pinned", "libraries: { flows: 1234567890abcdef1234567890abcdef12345678 }\n", "toy-graph", []string{"WARN  graphs: toy-graph: a run of it is refused: " + libraryPin}, nil},
+		{"another graph is pinned", "graph: other\ngraph_version: 1.0.0\n", "toy-graph", []string{"SKIP  graphs: toy-graph: a run of it is refused: the project is built with the graph other 1.0.0, not toy-graph "}, []string{"WARN  graphs: toy-graph: a run"}},
+		{"its graph is pinned at another version", "graph: toy-graph\ngraph_version: 9.9.9\n", "toy-graph", []string{"WARN  graphs: toy-graph: a run of it is refused: the project is built with the graph toy-graph 9.9.9, not toy-graph "}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir, config := project(t, "script.yaml", "")
+			store := t.TempDir()
+			if err := os.Mkdir(filepath.Join(store, "toy-graph"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			put(t, filepath.Join(store, "toy-graph", "pack.yaml"), "name: toy-graph\nversion: 0.1.0\ngraph: graph.yaml\n")
+			put(t, filepath.Join(store, "toy-graph", "graph.yaml"), "name: toy-graph\nversion: 0.1.0\nschema: 2\nnodes:\n  - { id: a, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.implement/v1 }\n")
+			put(t, filepath.Join(store, "toy-graph", "p.md"), "Build.\n")
+			put(t, config, "default_graph: flows/site\nlibraries: { flows: { dir: "+siteLibrary(t, "")+" } }\ngraphs: { dir: "+store+" }\n"+read(t, config))
+			file := filepath.Join(dir, "umbrella.yaml")
+			put(t, file, read(t, file)+c.pin)
+			if c.pin != "" {
+				gitIn(t, dir, "commit", "-qam", "pin")
+			}
+			out := doctorWith(t, nil, "--project", dir, "--config", config)
+			for _, want := range c.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("no %q in\n%s", want, out)
+				}
+			}
+			for _, not := range c.not {
+				if strings.Contains(out, not) {
+					t.Errorf("%q in\n%s", not, out)
+				}
+			}
+			if len(c.want) == 0 {
+				return
+			}
+			// The same words as the run's.
+			code, _, errOut := ygg(t, "run", "--dry-run", "--project", dir, "--config", config, "--graph", c.graph, "--disposable-clone")
+			_, why, _ := strings.Cut(c.want[0], ": the project ")
+			if code != ExitRefused || !strings.Contains(errOut, why) {
+				t.Errorf("the run: exit %d, %s; want 2 with %q", code, errOut, why)
+			}
+		})
+	}
+}
+
+// What only a role chooses is held to the rules of its place too, and a name whose library the config lacks is told.
+func TestDoctorChecksThePlaceOfARole(t *testing.T) {
+	t.Parallel()
+	const url = "http://127.0.0.1:1/v1"
+	for _, c := range []struct{ name, config, want string }{
+		{"a strict config and an endpoint that is not private", "privacy: strict\nendpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\n",
+			"ERROR role reviewer: opencode with blind: endpoints.home: privacy is strict, and the endpoint does not say private: true"},
+		{"a name that has the endpoint choose", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { as: 'acme-merger/hush:online', context: 8192, output: 1024 } } } }\n",
+			"ERROR role reviewer: opencode with blind: endpoints.home.models.blind.as: has :online"},
+		{"a second endpoint that can", "privacy: strict\nendpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } }, own: { url: '" + url + "', paid: false, private: true, models: { blind: { context: 8192, output: 1024 } } } }\n",
+			"ERROR role reviewer: this build of ygg cannot reach the endpoint "},
+		{"a library that the config lacks", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\ndefault_graph: flow/site\nlibraries: { flows: { dir: /none } }\n",
+			"WARN  graphs: flow/site: not looked at: the config has no library flow, only flows"},
+		{"with no libraries at all", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\nreplace: { flow/site: { reviewer: { agent: opencode, model: blind } } }\n",
+			"WARN  graphs: flow/site: not looked at: the config has no library flow\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir, config := project(t, "script.yaml", paid)
+			put(t, config, c.config+strings.Replace(read(t, config), "roles:\n", "roles:\n  reviewer: { agent: opencode, model: blind }\n", 1))
+			out := doctorWith(t, nil, "--project", dir, "--config", config)
+			if !strings.Contains(out, c.want) {
+				t.Errorf("no %q in\n%s", c.want, out)
+			}
+			if strings.Contains(out, "acme-merger") {
+				t.Errorf("the endpoint's own name of a model in\n%s", out)
+			}
+		})
+	}
+}
+
+// The command that doctor prints asks about the same project and the same config, also for --root alone.
+func TestDoctorPrintsTheProjectAndTheConfigItWasAskedAbout(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "")
+	put(t, config, "default_graph: flows/site\nlibraries: { flows: { dir: "+siteLibrary(t, "")+" } }\n"+read(t, config))
+	for _, flag := range []string{"--project", "--root"} {
+		out := doctorWith(t, nil, flag, dir, "--config", config)
+		if want := "ygg run --dry-run --graph '<library>/<graph>' --project " + dir + " --config " + config + "\n"; !strings.Contains(out, want) {
+			t.Errorf("%s: no %q in\n%s", flag, want, out)
+		}
 	}
 }

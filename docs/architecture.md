@@ -1671,11 +1671,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`internal/cli/doctor_endpoints.go`). It warns when a `context` is above what the server runs with, when the price of an OpenRouter model
   differs from the public list or its `efforts` have `off` while the model always reasons, when an endpoint of the operator's own on another machine has a credential and says `paid: false`, and when
   its `url` there is `http`. A `SKIP` line says what it could not check: all of `claude`, which gives no list without a credential, and a
-  context that the list does not name. An endpoint that does not answer is a warning, never an error.
+  context that the list does not name. A server that wants a credential, and whose entry names none, is a warning. An endpoint that does not answer is a warning, never an error.
 - What `ygg doctor` says of credentials, places, adapters and the gateway's image goes by the choices of `roles`, of `replace` and of the
   library graphs that the config names in `default_graph`, `params` or `replace`. Of those graphs and of the packs in `graphs.dir` it prints the
   remarks of the run's own table (`run.LookAt`), such as a step that may get pictures and whose model reads none, or why a
-  run would be refused. It says that it looks at no other graph of a library.
+  run would be refused. The pins of the project are asked first, by the functions of a run (`run.GraphOfLibrary`, `run.CheckPackPin`). It says that it looks at no
+  other graph of a library, and names a library that the config lacks. A choice that each of its endpoints would refuse (`run.CheckServed`) is an error, such as at one that is not private in a strict config.
+- An endpoint's own name for a model (`as`) is the operator's. No refusal, remark or line of doctor holds it, but the key of its entry: they
+  can end in a redacted report. The table of `ygg run --dry-run` shows it.
 
 ## A run that waits
 

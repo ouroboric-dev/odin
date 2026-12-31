@@ -526,3 +526,37 @@ func TestReportRedactShowsNoAddressOfAnEndpoint(t *testing.T) {
 		}
 	}
 }
+
+// Nor does it show the endpoint's own name of a model, whatever quotes it, or a folder that the config of --config names
+// and the run's own config does not (review of T016).
+func TestReportRedactShowsNoOwnNameOfAModel(t *testing.T) {
+	t.Parallel()
+	dir, _, id := walked(t)
+	_, config := project(t, "script.yaml", paid)
+	hidden := t.TempDir()
+	broken, tasks, suites := filepath.Join(hidden, "acme-library"), filepath.Join(hidden, "acme-tasks"), filepath.Join(hidden, "acme-suites")
+	for _, d := range []string{broken, tasks, suites} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := read(t, config)
+	for _, c := range []struct{ name, as, choice, want string }{
+		{"the refusal of a run", "acme-merger/hush:online", "agent: opencode, model: blind", "endpoints.home.models.blind.as: has :online"},
+		{"the refusal of the adapter", "acme-gpt-5", "agent: opencode, model: blind", "it would choose a reasoning effort for endpoints.home.models.blind.as by itself"},
+		{"a remark of the adapter", "acme-hush", "agent: pi, model: blind", "the name endpoints.home.models.blind.as shows no maker"},
+	} {
+		put(t, config, "default_graph: flows/site\nlibraries: { flows: { dir: "+siteLibrary(t, "roles:\n  reviewer: { "+c.choice+" }\n")+" }, gone: { dir: "+broken+" } }\nreplace: { gone/site: { planner: { agent: scripted, model: none } } }\n"+
+			"grader: { tasks_dir: "+tasks+", suite_dir: "+suites+", timeout: 1m, memory: none, cpus: 0 }\n"+
+			"endpoints: { home: { url: 'http://127.0.0.1:1/v1', paid: false, models: { blind: { as: '"+c.as+"', context: 8192, output: 1024 } } } }\n"+old)
+		code, out, errOut := redactedReport(t, id, "--project", dir, "--config", config)
+		if code != ExitDone || !strings.Contains(out, c.want) || !strings.Contains(out, "gone/site: not looked at: ") {
+			t.Errorf("%s: exit %d, no %q in\n%s%s", c.name, code, c.want, out, errOut)
+		}
+		for _, not := range []string{"acme", hidden, filepath.Dir(config)} {
+			if strings.Contains(out, not) {
+				t.Errorf("%s: %q in\n%s", c.name, not, out)
+			}
+		}
+	}
+}
