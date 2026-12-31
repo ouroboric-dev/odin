@@ -1,6 +1,8 @@
 OK    config: {TMP}/factory.yaml
-ERROR role planner: this build of ygg has no endpoint for opencode: use claude-code
+ERROR role planner: this build of ygg cannot reach the endpoint openrouter for opencode yet: use claude-code
 OK    endpoints.claude.credential: from the environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source
+OK    endpoints.openrouter.credential: from the environment (OPENROUTER_API_KEY), the weakest source
+WARN  endpoints.openrouter.credential: OPENROUTER_API_KEY is not set
 OK    tree: {PROJECT}: 1 nodes, 1 checked out
 WARN  realms: no realms section: a project can't pin a realm leaf
 WARN  graphs: no graphs section: --graph takes a path, and a project can't pin a graph

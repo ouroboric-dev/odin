@@ -43,8 +43,8 @@ func defaultWaits() *waits { return &waits{poll: 200 * time.Millisecond, notice:
 type leftStop struct {
 	id, named string // named is what --project names in a printed command, "" for none
 	place     runcopy.Place
-	roles     []string // the roles that the graph uses
-	item      bool     // the run is of an item of the tracker, whose token it may need
+	setup     *run.Setup // which endpoints serve its steps, by the config of an answer
+	item      bool       // the run is of an item of the tracker, whose token it may need
 	wait      time.Duration
 }
 
@@ -59,7 +59,7 @@ func (c *command) leave(r *run.Run) {
 }
 
 func (c *command) leaveAt(s *run.State, place runcopy.Place, setup *run.Setup) {
-	l := &leftStop{id: s.ID, named: s.CommandProject, place: place, roles: setup.Roles(), item: s.Item != "", wait: defaultWait}
+	l := &leftStop{id: s.ID, named: s.CommandProject, place: place, setup: setup, item: s.Item != "", wait: defaultWait}
 	if w := setup.Config.Wait; w != nil {
 		l.wait = time.Duration(*w)
 	}
@@ -221,7 +221,9 @@ func (c *command) answered(l *leftStop, a waiter.Answer) (code int, giveBack boo
 		if key != "" {
 			trackers = run.TrackerOf(cfg, key)
 		}
-		if !c.holder.CanGive(cfg, run.EndpointsOf(cfg, l.roles), trackers...) { // asked before the holder is asked for anything else
+		// A config with which the run has no place is refused by the sender, who has the terminal.
+		endpoints, err := l.setup.EndpointsWith(cfg, path)
+		if err != nil || !c.holder.CanGive(cfg, endpoints, trackers...) { // asked before the holder is asked for anything else
 			return 0, true
 		}
 		if c.settled == nil {

@@ -49,7 +49,7 @@ const usage = `usage:
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
   ygg layers     check [--children] [--parent <owner>/<repository>]
   ygg layers     show
-  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait]
+  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait]
   ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
   ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
   ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
@@ -200,19 +200,19 @@ type command struct {
 
 // flags holds every flag; each command reads the ones it defines.
 type flags struct {
-	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design, resources string
-	overrule                                                                                                   string            // reject: --overrule
-	seen                                                                                                       string            // approve, reject: --seen, the code of the stop that the answer is to
-	part                                                                                                       engine.PartAnswer // approve: --live and --merged
-	ledger                                                                                                     string            // metrics: --ledger
-	realms, rollout                                                                                            []string          // sandbox build: every --realm given; deps bump: every --rollout given
-	all, host, gpu, models, json                                                                               bool              // sandbox build: --all; deps bump: --host; metrics: --json
-	repairPath                                                                                                 bool              // metrics: --repair-path
-	replace, dryRun                                                                                            bool              // starter: --replace, --dry-run
-	score                                                                                                      int               // score: --score
-	well, wrong                                                                                                string            // score: --well, --wrong
-	set                                                                                                        map[string]bool   // the flags given
-	wait, noWait                                                                                               bool              // run: --wait and --no-wait
+	project, config, graph, serve, realm, brief, mode, note, reason, decisions, root, task, canary, design, resources string
+	overrule                                                                                                          string            // reject: --overrule
+	seen                                                                                                              string            // approve, reject: --seen, the code of the stop that the answer is to
+	part                                                                                                              engine.PartAnswer // approve: --live and --merged
+	ledger                                                                                                            string            // metrics: --ledger
+	realms, rollout                                                                                                   []string          // sandbox build: every --realm given; deps bump: every --rollout given
+	all, host, gpu, models, json                                                                                      bool              // sandbox build: --all; deps bump: --host; metrics: --json
+	repairPath                                                                                                        bool              // metrics: --repair-path
+	replace, dryRun                                                                                                   bool              // starter: --replace, --dry-run
+	score                                                                                                             int               // score: --score
+	well, wrong                                                                                                       string            // score: --well, --wrong
+	set                                                                                                               map[string]bool   // the flags given
+	wait, noWait                                                                                                      bool              // run: --wait and --no-wait
 
 	stages                                 []string          // backlog list: every --stage given
 	title, bodyFile, comment, state, stage string            // backlog add and update
@@ -331,6 +331,7 @@ func (c *command) runStart(args []string) int {
 		fs.StringVar(&f.workspace, "workspace", "", "the run dashboard's `workspace` of the run, one of ygg dashboard workspace list; default the config's workspace:")
 		fs.BoolVar(&f.disposable, "disposable-clone", false, "the project is a clone made for this run: work in it, in place, make no copy and deliver nothing; the dashboard's delete may remove it with the run")
 		fs.StringVar(&f.from, "from", "", "the `commit` of the project that the run starts from: an id, a branch or a tag (default the head of the project's default branch)")
+		fs.StringVar(&f.serve, "serve", "", "which endpoints of the config serve the run: their `names` with commas between, where a step goes to the first that serves its model, or a run file (an argument with a / or ending in .yaml or .yml), which can name the endpoint of a step; it takes the place of the config's serve (default that, else the one endpoint that serves a model)")
 		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
 			f.sets = append(f.sets, v)
 			return nil
@@ -412,6 +413,11 @@ func (c *command) runStart(args []string) int {
 	}
 	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
 		CommandProject: f.named(), Set: f.sets, Libraries: f.libraries, Credentials: holder, Hooks: c.hooks}
+	if f.set["serve"] && c.learnt[f.config] != nil { // run.Start refuses a config that did not load
+		if o.Serve, err = run.ReadServe(f.serve, c.learnt[f.config]); err != nil {
+			return c.refuse(err)
+		}
+	}
 	var tracker *itemTracker
 	refused := errors.New("the item is refused") // readItem has said why
 	if f.set["item"] {

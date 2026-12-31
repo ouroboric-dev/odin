@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
@@ -21,11 +23,36 @@ func TestOnlyASessionAtAPaidEndpointIsBilled(t *testing.T) {
 		s := &run.Setup{Config: &schema.Factory{
 			Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {Paid: paid}, "mine": {Paid: true}},
 		}, Steps: []run.Step{
-			{Name: "plan", Role: "planner", Choice: schema.Choice{Agent: "claude-code", Model: "sonnet"}},
+			{Name: "plan", Role: "planner", Choice: schema.Choice{Agent: "claude-code", Model: "sonnet"}, Endpoint: schema.EndpointClaude},
 			{Name: "build", Role: "spare", Choice: schema.Choice{Agent: "scripted", Model: "none"}},
 		}}
 		if s.Paid("planner") != paid || s.Paid("spare") {
 			t.Errorf("claude paid: %t: Paid(planner) = %t, Paid(spare) = %t", paid, s.Paid("planner"), s.Paid("spare"))
 		}
+	}
+}
+
+// The session asks for the model by the endpoint's own name, and the ledger holds the common one.
+//
+// serial: sets the state folder in the process environment.
+func TestASessionIsGivenTheEndpointsNameOfTheModel(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	r := startWith(t, setup{nodes: twoNodes, script: spendScript, budget: caps(100000, 100, 200000, 100)})
+	for i := range r.Setup.Steps {
+		r.Setup.Steps[i].Choice.Model, r.Setup.Steps[i].Place.Model = "glimmer", "glimmer-q8"
+	}
+	var given string
+	r.Setup.Agents["planner"] = wrapped{r.Setup.Agents["planner"], func(c context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
+		given = task.Model
+		return a.Run(c, task)
+	}}
+	if _, _, err := session(context.Background(), r, sessionSpec{key: "a", role: "planner", repo: "repos/app", text: "Do the work."}); err != nil {
+		t.Fatal(err)
+	}
+	if given != "glimmer-q8" {
+		t.Errorf("the session was given the model %q", given)
+	}
+	if text := ledgerText(t, r); !strings.Contains(text, `"gen_ai.request.model":"glimmer"`) || strings.Contains(text, "glimmer-q8") {
+		t.Errorf("the ledger:\n%s", text)
 	}
 }

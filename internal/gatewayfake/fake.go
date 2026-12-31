@@ -36,6 +36,9 @@ type Engines struct {
 
 var _ gateway.Engines = (*Engines)(nil)
 
+// Serves implements gateway.Engines: the stand-in serves every endpoint.
+func (*Engines) Serves(string) bool { return true }
+
 // HasImage implements gateway.Engines.
 func (e *Engines) HasImage(context.Context, string, sandbox.Config) (bool, error) {
 	e.mu.Lock()

@@ -348,7 +348,7 @@ func (s *Setup) writeProcessRecord(rec schema.Process) error {
 }
 
 // CheckGraph refuses for a new run what its graph and its config alone tell: a graph that is not there or does not
-// resolve, and a step with no agent and model (choose) or no endpoint. ygg run asks it before it copies the project; Prepare
+// resolve, and a step with no agent and model or no place (planSteps). ygg run asks it before it copies the project; Prepare
 // refuses the same later. u is the project file of the commit that the run starts from, which pins the libraries.
 func CheckGraph(o Options, u *schema.Umbrella) error {
 	cfg, _, lib, err := libraryRun(o)
@@ -391,11 +391,11 @@ func CheckGraph(o Options, u *schema.Umbrella) error {
 			return err
 		}
 	}
-	steps, err := choose(cfg, o.Config, name, graph)
+	steps, err := planSteps(cfg, o.Config, name, o.Serve, graph)
 	if err != nil {
 		return err
 	}
-	return checkPlaces(cfg, o.Config, steps)
+	return checkReached(o.Hooks.Gateways, steps)
 }
 
 func noGraph(pack *realm.Realm) error {
@@ -417,11 +417,11 @@ func startProcess(ctx context.Context, o Options, cfg *schema.Factory, cfgData [
 	if err != nil {
 		return nil, "", err
 	}
-	steps, err := choose(cfg, o.Config, o.Graph, rv.res.Flat) // Prepare asks it too, once the run has its folder
+	steps, err := planSteps(cfg, o.Config, o.Graph, o.Serve, rv.res.Flat) // Prepare asks it too, once the run has its folder
 	if err != nil {
 		return nil, "", err
 	}
-	if err := checkPlaces(cfg, o.Config, steps); err != nil {
+	if err := checkReached(o.Hooks.Gateways, steps); err != nil {
 		return nil, "", err
 	}
 	id, err := newDir(ctx, where.Project, o.ID)

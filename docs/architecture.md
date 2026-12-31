@@ -872,13 +872,29 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `ygg` does not know, or that needs a sandbox where the config has none. A run says each role that `replace` changed, with
   what it was, and which words of an entry in `roles` it does not use. Only the graph of a process pack is read with a
   choice at a step (`schema.ParseRunGraph`, `graphmap.Parse`); in a pack that a person writes, it stands under `roles`.
-  The sessions still find their adapter by the role, so a role whose steps have two models is refused.
-- Builds each role's adapter in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
-  role's agent and calls its `Make` with the role's settings, the place that serves it (`PlaceOf`), the factory's privacy
-  and the config folder, and names no adapter itself. An adapter is given no credential and no variable of `ygg`'s
-  environment. The place of Claude Code is the endpoint `claude`; a config without it is refused, with the lines to add,
-  and so is a step on `opencode` or `pi`, which no endpoint serves yet. Both refusals come before the run is recorded. `ReadsImages` comes from the same specs, and so do the warnings of `ygg doctor` (an
-  `ANTHROPIC_API_KEY` that a claude-code session never receives), which names each role that no endpoint serves; the loader of factory.yaml (`cli.loadFactory`) takes the registry too. A role's optional `inactivity` (a Go duration
+  The sessions still find their adapter by the role, so a role whose steps have two models or two
+  endpoints is refused.
+- Says where each step is served, in one function (`place`, `internal/run/place.go`), before a copy of the project, the
+  run's folder, a container or a credential's command. `ygg run --serve` takes names of endpoints with commas between, or
+  a run file: an argument that holds a `/` or ends in `.yaml` or `.yml` (`ReadServe`). A path is the caller's, also in the
+  process that waits (`absolutePaths`). It takes the place of the config's `serve` whole.
+  - The place of a step is its entry in the run file, else the first endpoint of `default` that serves its model in the
+    protocol of its agent (`Servers`). With neither, a model that one endpoint serves goes there, and one that several
+    serve is refused with their names. The steps without a place are all in one message, each with its model and what to add.
+  - The endpoint is settled before its facts are looked at. One that then cannot give what the step asks for, such as an
+    effort, refuses the run: the next one may be in the cloud.
+  - Refused too are an entry for a step that the graph lacks or that asks no model; an own endpoint without the operator's
+    word in a strict run; and a name in `as` that the gateway would refuse (`openrouter/…` at `openrouter`, and `:online`
+    or `@preset/` anywhere).
+  - The session's task has the endpoint's own name of the model, and the endpoint's path in `Task.Gateway.URL`. The ledger
+    and `run.json` have the common name.
+  - The gateway of today serves the endpoint `claude` alone (`gateway.Engines.Serves`), so a run with a step elsewhere is
+    refused at the same point.
+- Builds the adapter of each step in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
+  step's agent and calls its `Make` with the settings, the place that serves it, the factory's privacy
+  and the config folder, and names no adapter itself (`planSteps`). An adapter is given no credential and no variable of
+  `ygg`'s environment. `ReadsImages` comes from the same specs, and so do the warnings of `ygg doctor` (an
+  `ANTHROPIC_API_KEY` that a claude-code session never receives), which names each role that no endpoint serves; the loader of factory.yaml (`cli.loadFactory`) takes the registry too. The `inactivity` of the endpoint, else of the role (a Go duration
   from 30s to 1h; gungnir checks it when factory.yaml loads) is the time a session may print no event before the adapter
   ends it, for opencode and for claude-code. Unset keeps the adapter's default: 5 minutes for opencode, none for
   claude-code; a scripted role ignores it.
@@ -1542,8 +1558,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - `ygg run`, and each command that takes a run up again (`resume`, `retry`, `approve`, `reject`), refuses before it
   starts a session or records anything when a credential it needs fails: its command fails, or it has no source (the
   config names no command for it and its variable is not set). It asks for the credentials of the endpoints that
-  serve the roles of the run's graph (`Setup.Endpoints`), on a resume too, and, for a run of a tracker item only, for the token of the run's project, by its
-  `token.command` or its `token_env`. An endpoint that serves no role of the graph, and the
+  serve the steps of the run's graph (`Setup.Endpoints`), on a resume too, and, for a run of a tracker item only, for the token of the run's project, by its
+  `token.command` or its `token_env`. An endpoint that serves no step of the graph, and the
   tracker's token of a run with no item are not asked for, and neither does opening a run to run no session (an
   export, or a run that is done) ask for any. A resume takes the source that the config names then.
 - That check looks first at every variable, which costs nothing, and only then runs the commands, once each. The
@@ -1675,7 +1691,7 @@ process comes to stay.
 - **Credentials.** `Holder.Seal` and `Holder.Settle` leave no credential's command running or able to start, and
   `Holder.CanGive` says whether a config can be served without one.
 - **Staying.** A command stays after it left the run at a stop: it returned, so the run is closed and no lock of the run
-  or the project is held. It seals its holder, and keeps of the run only its id, its place, the roles its graph uses,
+  or the project is held. It seals its holder, and keeps of the run only its id, its place, its setup, from which it tells which endpoints serve its steps with the config of an answer,
   whose tracker's token it needs and the time. It waits `wait` of the config that the run used last, 12 hours when the
   config says nothing.
 - **Each answer** runs as a command of its own with the same holder and no config learned, so every config is read anew.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,13 +34,16 @@ type Gateway interface {
 // GatewaySession is one try of a session at the gateway.
 type GatewaySession = gateway.Try
 
-// gatewayModels is the full names of the models that the sessions of role may ask the gateway for, by the lists of the
-// gateway, and none for a role that needs no gateway.
+// gatewayModels is the names of the models that the sessions of role may ask the gateway for, as its endpoint knows them,
+// and none for a role that needs no gateway. At claude an alias stands for its full names, by the lists of the gateway.
 func (s *Setup) gatewayModels(role string) ([]string, error) {
-	if s.EndpointOf(role) == "" {
+	switch s.EndpointOf(role) {
+	case "":
 		return nil, nil
+	case schema.EndpointClaude:
+		return gleipnir.Models(s.Choice(role).Model)
 	}
-	return gleipnir.Models(s.Choice(role).Model)
+	return []string{s.SentModel(role)}, nil
 }
 
 // checkGateway makes the refusals of R18, for a run that goes on to start sessions: before the credential's command
@@ -48,16 +52,12 @@ func (s *Setup) gatewayModels(role string) ([]string, error) {
 // command of the credential inherits the limit. resumed says that the run goes on, with the realms and the graph that
 // it kept.
 func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
-	for _, role := range slices.Sorted(maps.Keys(s.Agents)) {
-		names, err := s.gatewayModels(role)
-		if err != nil {
-			return fmt.Errorf("role %s: %w; change roles.%s.model in %s, then run the command again; a newer model needs a newer ygg",
-				role, err, role, s.ConfigPath)
-		}
-		s.needsGateway = s.needsGateway || len(names) > 0
-	}
+	s.needsGateway = len(s.Endpoints()) > 0
 	if !s.needsGateway {
 		return nil
+	}
+	if err := checkReached(s.gateways, s.Steps); err != nil {
+		return err
 	}
 	if s.Sandbox == nil {
 		return errors.New("a role needs the gateway, and the config has no sandbox section")
@@ -227,5 +227,31 @@ func (g *sessions) Begin(ctx context.Context, _, role string) (GatewaySession, e
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
-	return g.Running.Begin(ctx, names)
+	try, err := g.Running.Begin(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	return pathed{try, g.setup.path(role)}, nil
+}
+
+// pathed is a try whose session is told the endpoint's path too.
+type pathed struct {
+	GatewaySession
+	path string
+}
+
+func (p pathed) Gateway() *gungnir.SessionGateway {
+	gw := *p.GatewaySession.Gateway()
+	gw.URL += p.path
+	return &gw
+}
+
+// path is the path of the endpoint of role, such as /api/v1 at openrouter: the gateway passes on the path of a request
+// as it comes, and a program adds only what its protocol says.
+func (s *Setup) path(role string) string {
+	u, err := url.Parse(s.Config.Endpoints[s.EndpointOf(role)].URL)
+	if err != nil { // the config was refused with such an address
+		return ""
+	}
+	return u.Path
 }

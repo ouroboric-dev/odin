@@ -3,12 +3,12 @@ package run
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gleipnir/skills"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/skillfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -178,35 +178,34 @@ func TestRunJSONRecordsTheSkillSetAndAResumeNeedsTheSameSkills(t *testing.T) {
 	}
 }
 
-// servedNow is the text of an example config with its reviewer on Claude Code. The examples have an OpenCode reviewer,
-// which no endpoint serves yet (TestARoleThatNoEndpointServesIsRefused); T011 of the change model-endpoints takes this away.
-func servedNow(t *testing.T, config string) string {
-	t.Helper()
-	out := regexp.MustCompile(`reviewer: \{ agent: opencode, model: [^ ]+ \}`).ReplaceAllString(config, "reviewer: "+claudeRole)
-	if out == config {
-		t.Fatal("the example has no OpenCode reviewer")
-	}
-	return out
-}
-
-// A role that no endpoint serves stops the run before it starts: the graph's check and Prepare both say which role and
-// why, and a role that the graph does not use stops nothing.
-func TestARoleThatNoEndpointServesIsRefused(t *testing.T) {
+// A step that no endpoint serves, or that no gateway of this ygg reaches yet, stops the run before it starts and before
+// any credential's command runs. A role that the graph does not use stops nothing.
+func TestAStepThatNoEndpointServesIsRefused(t *testing.T) {
 	t.Parallel()
 	const openCode = "{ agent: opencode, model: made-up }"
-	router := "endpoints:\n  claude: {}\n  mine:\n    url: https://models.example/v1\n    paid: false\n    models: { made-up: { context: 32768, output: 4096 } }\n"
-	for name, c := range map[string]struct{ implementer, endpoints, want string }{
-		"opencode": {openCode, router, "role implementer: this build of ygg has no endpoint for opencode: use claude-code"},
-		"no endpoint claude": {claudeRole, "endpoints:\n  mine:\n    url: https://models.example/v1\n    paid: false\n",
-			"role implementer: claude-code is served at the endpoint claude, which the config does not have; add to it:\nendpoints:\n  claude: {}"},
-		"a spare role": {claudeRole + "\n  spare: " + openCode, router, ""},
+	mine := "\n  mine:\n    url: https://models.example/v1\n    paid: false\n    models: { made-up: { context: 32768, output: 4096 } }\n"
+	for name, c := range map[string]struct {
+		implementer, endpoints string
+		engines                gateway.Engines
+		want                   string
+	}{
+		"opencode, and a gateway for it": {openCode, "endpoints:\n  claude: {}" + mine, &gatewayfake.Engines{}, ""},
+		"opencode, and none yet": {openCode, "endpoints:\n  claude: { credential: { command: [sh, -c, 'exit 1'] } }" + mine, gateway.Podman{},
+			"the step build: this build of ygg cannot reach the endpoint mine for opencode yet: use claude-code"},
+		"no endpoint claude": {claudeRole, "endpoints:" + mine, &gatewayfake.Engines{},
+			"build: claude-code with sonnet. Only the endpoint claude serves claude-code, and FILE does not have it: add claude: {} under endpoints"},
+		"a spare role": {claudeRole + "\n  spare: " + openCode, "endpoints:\n  claude: {}\n", &gatewayfake.Engines{}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			o := Options{Project: treetest.Project(t, "repos/app"), Config: sandboxConfig(t, c.implementer, c.endpoints), Graph: toySandbox(t),
-				Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)}
-			if _, err := Prepare(ctx, o); (err == nil) != (c.want == "") || err != nil && !strings.HasSuffix(err.Error(), c.want) {
-				t.Errorf("Prepare() = %v, want %q", err, c.want)
+			config := sandboxConfig(t, c.implementer, c.endpoints)
+			o := Options{Project: treetest.Project(t, "repos/app"), Config: config, Graph: toySandbox(t),
+				Hooks: Hooks{Gateways: c.engines}, Credentials: holderOf(t, config, "CLAUDE_CODE_OAUTH_TOKEN=made-up")}
+			_, prepared := Prepare(ctx, o)
+			for who, err := range map[string]error{"Prepare": prepared, "CheckGraph": CheckGraph(o, nil)} {
+				if (err == nil) != (c.want == "") || err != nil && !strings.HasSuffix(err.Error(), strings.ReplaceAll(c.want, "FILE", config)) {
+					t.Errorf("%s() = %v, want %q", who, err, c.want)
+				}
 			}
 		})
 	}
@@ -223,14 +222,14 @@ func TestTheSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(t.TempDir(), "factory.yaml")
-	if err := os.WriteFile(cfg, []byte(servedNow(t, string(b))), 0o644); err != nil {
+	if err := os.WriteFile(cfg, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: cfg, Graph: smoke, Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "claude-code" {
+	if s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" {
 		t.Errorf("agents %v", s.Agents)
 	}
 }

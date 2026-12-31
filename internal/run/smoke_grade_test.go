@@ -55,13 +55,13 @@ func TestTheGraderSmokeRealmPreparesWithRealAgentsAndRealCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config, tasks, suites := realExample(t, func(s string) string { return servedNow(t, s) })
+	config, tasks, suites := realExample(t, func(s string) string { return s })
 	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: config, Graph: smoke, Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	loop, last := s.Graph.Nodes[0], s.Graph.Nodes[len(s.Graph.Nodes)-1]
-	if loop.Kind != "loop" || last.Kind != "grade" || s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "claude-code" {
+	if loop.Kind != "loop" || last.Kind != "grade" || s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" {
 		t.Errorf("first node %+v, last node %+v, agents %v", loop, last, s.Agents)
 	}
 	// Every session has a turn cap and a time cap in the graph; the run has token, turn and dollar caps.

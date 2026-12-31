@@ -9,20 +9,19 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
-	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/realm"
 )
 
 // GraphChecks are the checks of Prepare that need the graph pack, factory.yaml and the skills library, and
 // nothing of a project (graph editor spec §3.4). pack is realm.Load's; cfgPath is for the messages.
 //
-// They are, in Prepare's order: that every step has an agent and a model (choose), and a place; for every node, that it
+// They are, in Prepare's order: that every step has an agent and a model (choose), and an endpoint that serves it; for every node, that it
 // names a repo when it works in one, and, for an agent, a loop and each reviewer, that the graph pack holds its prompt
 // file; a grade
 // node's need of the sandbox section; checkEarlierUI; checkPublish; checkPartsGate; checkScenarios; and that the libraries hold every skill the
 // graph names. A node of the realm "leaf" takes its prompt from the realm of the task's leaf, so no file is
 // looked for here: RealmChecks holds it to a realm. What Prepare checks beyond these needs a project or a run:
-// that the repo a node names is one of the project's, and the making of an agent for its step (agents.New),
+// that the repo a node names is one of the project's, which of several endpoints serves a step (place), and the making of an agent for its step (agents.New),
 // among others.
 func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *schema.Graph) error {
 	graphPath := filepath.Join(pack.Dir, pack.Pack.Graph)
@@ -30,7 +29,7 @@ func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *sche
 	if err != nil {
 		return err
 	}
-	if err := checkPlaces(cfg, cfgPath, steps); err != nil {
+	if err := checkServed(cfg, cfgPath, pack.Name, steps); err != nil {
 		return err
 	}
 	// sessions checks the sessions of n, an agent or a loop: its own, then its reviewers', each named by key.
@@ -171,21 +170,6 @@ func checkPartsGate(graphPath string, nodes []schema.Node) error {
 func checkPrompt(graphPath, node string, pack *realm.Realm, prompt string) error {
 	if _, err := os.Stat(filepath.Join(pack.Dir, prompt)); err != nil {
 		return fmt.Errorf("%s: node %s: %w", graphPath, node, err)
-	}
-	return nil
-}
-
-// checkPlaces checks that the config has the endpoint that serves each step, and that a strict run may use it.
-func checkPlaces(cfg *schema.Factory, cfgPath string, steps []Step) error {
-	for _, st := range steps {
-		if _, err := agents.PlaceOf(st.Choice, cfg); err != nil {
-			return fmt.Errorf("%s: role %s: %w", cfgPath, st.Role, err)
-		}
-		if at := agents.EndpointOf(st.Choice.Agent); at != "" {
-			if err := checkPrivacy(cfg, at); err != nil {
-				return fmt.Errorf("%s: %w", cfgPath, err)
-			}
-		}
 	}
 	return nil
 }
