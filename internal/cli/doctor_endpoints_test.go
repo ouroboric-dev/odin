@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 )
 
 // endpointLines are the lines of doctor's output about the endpoints, less those about where a credential comes from.
@@ -38,6 +40,10 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 	gone := listAt(t, "<html>")
 	elsewhere := listOn(t, "127.0.0.2", `{"data": [{"id": "a", "meta": {"n_ctx": 8192}}]}`)
 	model := func(name, more string) string { return name + ": { context: 8192, output: 1024" + more + " }" }
+	path := func(model string) string {
+		return "WARN  endpoints.home.models." + model + ".as: it is the path of a file, which the ledger and the views of a run then show: " +
+			"give the model a name of its own at the server (--alias of llama-server, --served-model-name of vLLM), and write that"
+	}
 	for _, c := range []struct {
 		name, entry string
 		want        []string
@@ -62,6 +68,10 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 				"WARN  endpoints.home: a run refuses its url, which leads to this machine by another name: write localhost or 127.0.0.1 as its host",
 				"OK    endpoints.home: its list has the models of its entry (1)",
 			}},
+		{"names that are paths", "home: { url: '" + gone + "', paid: false, models: { " + strings.Join([]string{model("a", ", as: /srv/made-up/a.gguf"), model("b", ", as: weights/b.GGUF"),
+			model("c", `, as: 'C:\\made-up\\c'`), model("d", ", as: ./d"), model("e", ", as: made-up/e"), model("f", ", as: f.gguf")}, ", ") + " } }",
+			[]string{path("a"), path("b"), path("c"), path("d"),
+				"WARN  endpoints.home: its models are not checked: its answer is no list of models: is its url that of a server which speaks openai?"}},
 		{"claude", "claude: {}",
 			[]string{"SKIP  endpoints.claude: its models are not checked: it gives its list only with a credential, and ygg sends none for a list"}},
 		{"one that wants a credential, and has none", "home: { url: '" + closed + "', paid: false }",
@@ -106,8 +116,8 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 			if got := endpointLines(strings.ReplaceAll(out, "--config "+config, "--config CONFIG")); !slices.Equal(got, c.want) {
 				t.Errorf("lines\n%s\nwant\n%s\nin\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"), out)
 			}
-			if strings.Contains(out, "models.example") || strings.Contains(out, "rack.example") || strings.Contains(out, "127.0.0.2") {
-				t.Errorf("an address is in\n%s", out)
+			if strings.Contains(out, "models.example") || strings.Contains(out, "rack.example") || strings.Contains(out, "127.0.0.2") || strings.Contains(out, "/srv/made-up") {
+				t.Errorf("an address or a path is in\n%s", out)
 			}
 		})
 	}
@@ -310,6 +320,33 @@ func TestDoctorPrintsTheProjectAndTheConfigItWasAskedAbout(t *testing.T) {
 		out := doctorWith(t, nil, flag, dir, "--config", config)
 		if want := "ygg run --dry-run --graph '<library>/<graph>' --project " + dir + " --config " + config + "\n"; !strings.Contains(out, want) {
 			t.Errorf("%s: no %q in\n%s", flag, want, out)
+		}
+	}
+}
+
+// The image is looked for as soon as an endpoint of any kind could serve a role, and for no config whose roles need none.
+//
+// serial: stubEngine sets YGG_HOME and PATH.
+func TestDoctorAsksForTheGatewaysImage(t *testing.T) {
+	log := stubEngine(t)
+	stubSays(t, log, "no-gateway-image", "x")
+	dir, _ := project(t, "script.yaml", "")
+	config := filepath.Join(t.TempDir(), "factory.yaml")
+	model := "models: { made-up: { context: 8192, output: 1024"
+	for name, c := range map[string]struct {
+		endpoint, role string
+		wanted         bool
+	}{
+		"claude":                   {"claude: {}", "{ agent: claude-code, model: sonnet }", true},
+		"openrouter":               {"openrouter: { " + model + ", price: { input: 1, output: 2 } } } }", "{ agent: opencode, model: made-up }", true},
+		"a server elsewhere":       {"home: { url: 'https://models.example/v1', paid: false, " + model + " } } }", "{ agent: pi, model: made-up }", true},
+		"a server of this machine": {"home: { url: 'http://127.0.0.1:1/v1', paid: false, " + model + " } } }", "{ agent: opencode, model: made-up }", true},
+		"no role that needs one":   {"home: { url: 'http://127.0.0.1:1/v1', paid: false, " + model + " } } }", "{ agent: scripted, model: none }", false},
+	} {
+		put(t, config, "endpoints:\n  "+c.endpoint+"\nroles:\n  builder: "+c.role+"\n"+strings.Replace(paid, "unix:///run/ygg-no-engine.sock", cleanEngine, 1))
+		_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
+		if got := strings.Contains(out, "ERROR gateway: the image "+gleipnir.Image()+" is missing; build it: ygg sandbox build "); got != c.wanted {
+			t.Errorf("%s: asked for: %v, want %v\n%s", name, got, c.wanted, out)
 		}
 	}
 }
