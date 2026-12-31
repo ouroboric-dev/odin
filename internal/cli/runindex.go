@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
@@ -22,6 +23,9 @@ func (c *command) runWorkspace(f *flags) (string, error) {
 	name, from := f.workspace, "--workspace"
 	if !f.set["workspace"] {
 		cfg, err := loadFactory(f.config)
+		if errors.Is(err, credentials.ErrPlaceUnknown) { // a pipe, which is read by now: nobody after this can say why
+			return "", err
+		}
 		if err != nil || cfg.Workspace == "" {
 			return "", nil
 		}

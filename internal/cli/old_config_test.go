@@ -101,3 +101,41 @@ func TestARunRefusesAnOldConfig(t *testing.T) {
 		t.Errorf("run start: exit %d:\n%s%s", code, out, errOut)
 	}
 }
+
+// Doctor and the graph editor speak for the runs to come, so they refuse what every run refuses.
+func TestDoctorAndGraphRefuseAnOldConfig(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "")
+	madeOld(t, config)
+	if code, out, errOut := ygg(t, "doctor", "--project", dir, "--config", config); code != ExitFailed || !strings.Contains(out, "ERROR config: ") {
+		t.Errorf("doctor: exit %d:\n%s%s", code, out, errOut)
+	}
+	if code, out, errOut := ygg(t, "graph", "--project", dir, "--config", config); code != ExitRefused || !strings.Contains(errOut, "endpoints:") {
+		t.Errorf("graph: exit %d:\n%s%s", code, out, errOut)
+	}
+}
+
+// A new config with an address that no gateway serves is refused for that, and is not called an old one.
+func TestReportRedactOfANewConfigSaysWhatIsWrong(t *testing.T) {
+	t.Parallel()
+	dir, config, id := walked(t)
+	put(t, config, claudeEndpoint+"  mine: { url: 'http://[::1]:8080/v1', paid: false }\n"+strings.Replace(read(t, config), claudeEndpoint, "", 1))
+	code, out, errOut := redactedReport(t, id, "--project", dir, "--config", config)
+	if code != ExitRefused || out != "" || !strings.Contains(errOut, "endpoints.mine.url: an IPv6 address is not served") || strings.Contains(errOut, "from before endpoints") {
+		t.Errorf("exit %d, out %q, err %q; want the reason", code, out, errOut)
+	}
+}
+
+// A config on a pipe can be read once, and a run reads it more often. One with endpoints is refused for its place.
+func TestARunOfAConfigOnAPipe(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "")
+	body := read(t, config)
+	if !strings.Contains(body, "endpoints:") {
+		body = claudeEndpoint + body
+	}
+	code, out, errOut := ygg(t, "run", "start", "--disposable-clone", "--project", dir, "--config", pipe(t, body), "--graph", toyRealm(t))
+	if code != ExitRefused || !strings.Contains(errOut, "may only be named in a config file whose place can be checked") {
+		t.Errorf("exit %d:\n%s%s", code, out, errOut)
+	}
+}

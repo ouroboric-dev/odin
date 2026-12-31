@@ -157,7 +157,44 @@ func TestDoctorSaysEachAdaptersWarningOnce(t *testing.T) {
 	if want := []string{"WARN env: last", "WARN adapter: no colon"}; !slices.Equal(said, want) {
 		t.Errorf("said %q, want %q", said, want)
 	}
+	// No adapter is given a credential: not a usual variable, and not one that the config names.
+	c = &command{environ: func() []string {
+		return []string{"MADE_UP=last", "MINE_TOKEN=t0", "CLAUDE_CODE_OAUTH_TOKEN=t1", "DOCS_PAT=t2"}
+	}}
+	f.Endpoints = map[string]schema.Endpoint{"mine": {Credential: &schema.CredentialSource{Env: "MINE_TOKEN"}}}
+	f.Trackers = []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: "DOCS_PAT"}}
+	c.checkAdapters(agent.Registry{{Name: "fake", Doctor: func(env agent.Env) []string {
+		for _, name := range []string{"MINE_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "DOCS_PAT"} {
+			if env.Getenv(name) != "" {
+				t.Errorf("an adapter can read %s", name)
+			}
+		}
+		if env.Getenv("MADE_UP") != "last" {
+			t.Error("an adapter cannot read a variable that is no credential")
+		}
+		return nil
+	}}}, f, "/made/up/factory.yaml", func(string, string, string) {})
 	if len(got) != 2 || got[0].Privacy != "strict" || got[0].ConfigDir != "/made/up" {
 		t.Errorf("the adapter was given %+v", got)
+	}
+}
+
+// Doctor says which variable of an endpoint is not set, and shows no name that may be the credential itself: a token
+// pasted there can hold the word that makes it look like a name.
+func TestDoctorOfAVariableThatIsNotSet(t *testing.T) {
+	t.Parallel()
+	dir, _ := leafProject(t, nil)
+	const pasted = "esecret_madeup1234567890abcdef"
+	base := read(t, servedConfig(t, filepath.Join(t.TempDir(), "asked")))
+	for name, want := range map[string]string{
+		"HOME_SERVER_TOKEN": "WARN  endpoints.home.credential: HOME_SERVER_TOKEN is not set",
+		pasted:              "WARN  endpoints.home.credential: a variable whose name is not shown is not set",
+	} {
+		i := strings.Index(base, "credential: { command: ")
+		config := writeFile(t, "factory.yaml", base[:i]+"credential: { env: "+name+" }"+base[i+strings.Index(base[i:], "'] }")+len("'] }"):])
+		_, out, errOut := ygg(t, "doctor", "--project", dir, "--config", config)
+		if !strings.Contains(out, want) || strings.Contains(out+errOut, pasted) {
+			t.Errorf("doctor of a config with %s:\n%s%s\nwant %q", name, out, errOut, want)
+		}
 	}
 }

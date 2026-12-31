@@ -905,7 +905,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Builds the adapter of each step in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
   step's agent and calls its `Make` with the settings, the place that serves it, the factory's privacy
   and the config folder, and names no adapter itself (`planSteps`). An adapter is given no credential and no variable of
-  `ygg`'s environment. `ReadsImages` comes from the same specs, and so do the warnings of `ygg doctor` (an
+  `ygg`'s environment. What an adapter warns of in `ygg doctor` (`agent.Spec.Doctor`) reads that environment less every
+  credential's variable. `ReadsImages` comes from the same specs, and so do the warnings of `ygg doctor` (an
   `ANTHROPIC_API_KEY` that a claude-code session never receives), which names each role that no endpoint serves; the loader of factory.yaml (`cli.loadFactory`) takes the registry too. The `inactivity` of the endpoint, else of the role (a Go duration
   from 30s to 1h; gungnir checks it when factory.yaml loads) is the time a session may print no event before the adapter
   ends it, for opencode and for claude-code. Unset keeps the adapter's default: 5 minutes for opencode, none for
@@ -1577,7 +1578,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - That check looks first at every variable, which costs nothing, and only then runs the commands, once each. The
   refusal of a credential with no source reads `endpoints.claude.credential: CLAUDE_CODE_OAUTH_TOKEN is not set: name a
   command under endpoints.claude.credential, or set the variable`, and for a tracker `trackers.<project>.token: <NAME> is not set: name
-  a command under trackers.<project>.token, or set the variable`. A credential's variable that is empty is not set; a
+  a command under trackers.<project>.token, or set the variable`. The name of a
+  variable that is not set is shown only when it has no lower case letter, since a token may be pasted in its place
+  (`credentials.Shown`). A credential's variable that is empty is not set; a
   `token_env` variable that is set and empty passes, since the adapter is handed it as it is.
 - A run that is refused this way is left as it was: nothing is written to its files and no kept tracker update is sent
   before the check, a refused approval or rejection is not recorded, and the same command can be given again once the

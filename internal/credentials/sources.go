@@ -12,7 +12,7 @@ import (
 type Source struct {
 	Key     string // where it stands in the config: endpoints.<name>.credential, or trackers.<project>.token
 	Program string // the command's program, or ""
-	EnvVar  string // the variable, when Program is ""
+	EnvVar  string // the variable, when Program is "", as Shown gives it
 	Set     bool   // with EnvVar: whether the holder's environment holds it
 }
 
@@ -26,7 +26,7 @@ func (h *Holder) Sources(f *schema.Factory, endpoints []string) []Source {
 			sources = append(sources, Source{Key: key, Program: command[0]})
 		case variable != "":
 			_, err := h.variable(variable) // an empty variable is not set, as for Get
-			sources = append(sources, Source{Key: key, EnvVar: variable, Set: err == nil})
+			sources = append(sources, Source{Key: key, EnvVar: Shown(variable, err == nil), Set: err == nil})
 		}
 	}
 	for _, name := range endpoints {
