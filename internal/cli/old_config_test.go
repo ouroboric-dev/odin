@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -119,6 +121,13 @@ func TestDoctorAndGraphRefuseAnOldConfig(t *testing.T) {
 	if code, out, errOut := ygg(t, "doctor", "--project", dir, "--config", config); code != ExitFailed || !strings.Contains(out, "ERROR config: ") {
 		t.Errorf("doctor: exit %d:\n%s%s", code, out, errOut)
 	}
+	// The lines that take the place of the old ones can be copied, as from the refusal of a run.
+	_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
+	_, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--disposable-clone")
+	lines := "\n  endpoints:\n    claude:\n      credential: {command: [<program>, <argument>]}\n  models: gone, "
+	if !strings.Contains(out, lines) || !strings.Contains(errOut, lines) {
+		t.Errorf("no\n%s\nin what doctor says:\n%s\nor the run:\n%s", lines, out, errOut)
+	}
 	if code, out, errOut := ygg(t, "graph", "--project", dir, "--config", config); code != ExitRefused || !strings.Contains(errOut, "endpoints:") {
 		t.Errorf("graph: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -227,4 +236,34 @@ func TestReportRedactRefusesARunFromBeforeEndpoints(t *testing.T) {
 			t.Errorf("exit %d, out %q, err %q; want 2, no report and the reason", code, out, errOut)
 		}
 	})
+}
+
+// Only a line break of the refusal itself breaks the line: one in the path of the config or in the name of a role
+// stays on its line, and so does all that a refusal repeats of a file that is no YAML.
+func TestARefusedConfigBreaksNoLineByItsWords(t *testing.T) {
+	t.Parallel()
+	const role = "roles:\n  %s: { agent: claude-code, model: opus, images: true }\n"
+	for name, c := range map[string]struct {
+		file, body string
+		lines      bool // of the refusal's own
+	}{
+		"a role":   {"factory.yaml", fmt.Sprintf(role, strconv.Quote(foreign)), true},
+		"the path": {foreign + ".yaml", fmt.Sprintf(role, "planner"), true},
+		"no YAML":  {foreign + ".yaml", "roles: [\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, _ := project(t, "script.yaml", "")
+			config := filepath.Join(t.TempDir(), c.file)
+			put(t, config, c.body)
+			_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
+			onOneLine(t, name, out)
+			if strings.Contains(out, "\n  OK    said") {
+				t.Errorf("a word of the config breaks the line:\n%s", out)
+			}
+			if got := strings.Contains(out, "\n  endpoints:\n    <endpoint>:\n"); got != c.lines {
+				t.Errorf("the lines to copy: %v, want %v, in\n%s", got, c.lines, out)
+			}
+		})
+	}
 }

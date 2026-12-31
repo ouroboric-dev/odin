@@ -27,6 +27,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree"
+	"go.yaml.in/yaml/v3"
 )
 
 // doctor checks the host and a project, and prints one line per finding. The sections are host, gpu and project; flags
@@ -44,8 +45,7 @@ func (c *command) doctor(args []string) int {
 		return ExitRefused
 	}
 	bad, cannot := false, false
-	report := func(level, what, msg string) {
-		what, msg = shown(what), shown(msg) // both can hold a text of a repository, a run or the engine
+	say := func(level, what, msg string) { // msg may have line breaks of ygg's own
 		if level == "fix" {
 			shell.Tell(c.out, "fix: %s\n", msg)
 			return
@@ -55,6 +55,8 @@ func (c *command) doctor(args []string) int {
 			bad = true
 		}
 	}
+	// Both can hold a text of a repository, a run or the engine.
+	report := func(level, what, msg string) { say(level, shown(what), shown(msg)) }
 	read := readOnce()
 	rootOnly := f.set["root"] && !f.set["project"] && !f.host && !f.gpu // an instance root alone: its tree, no runs
 	if err := misplacedConfig(f, rootOnly, read); err != nil {
@@ -62,7 +64,7 @@ func (c *command) doctor(args []string) int {
 		return ExitRefused
 	}
 	if rootOnly {
-		c.checkProject(f, f.project, read, report, true)
+		c.checkProject(f, f.project, read, say, report, true)
 		return exit(bad)
 	}
 	all := !f.host && !f.gpu && !f.set["project"] // no section flag: every section
@@ -87,7 +89,7 @@ func (c *command) doctor(args []string) int {
 		dir, err := projects.Find(f.project)
 		switch {
 		case err == nil:
-			c.checkProject(f, dir, read, report, false)
+			c.checkProject(f, dir, read, say, report, false)
 		case all:
 			report("SKIP", "project", "skipped: "+err.Error())
 		default:
@@ -153,7 +155,7 @@ func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 // checkProject is the project section: the config, the tree, the roles, realms, graphs, budget, grader and sandbox,
 // then the runs, those in copies too, the ledger and the unfinished bumps. With rootOnly it checks the tree at --root
 // alone.
-func (c *command) checkProject(f *flags, project string, read configReader, report func(level, what, msg string), rootOnly bool) {
+func (c *command) checkProject(f *flags, project string, read configReader, say, report func(level, what, msg string), rootOnly bool) {
 	var factory *schema.Factory
 	path := f.config
 	if !rootOnly || f.set["config"] {
@@ -162,7 +164,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 				path = found // the work folder's, as ygg run takes it; a refusal here leaves f.config, and checkConfig says why
 			}
 		}
-		factory = checkConfig(path, read, report)
+		factory = checkConfig(path, read, say, report)
 	}
 	var choices []schema.Choice // of an agent and a model, that a run could use
 	var pins *schema.Umbrella   // the project file
@@ -329,19 +331,65 @@ func exit(bad bool) int {
 	return ExitDone
 }
 
-func checkConfig(path string, read configReader, report func(level, what, msg string)) *schema.Factory {
-	f, _, err := read(path)
+// checkConfig reads the config. The reason why one is refused can be lines to copy, so say prints it with its own line breaks.
+func checkConfig(path string, read configReader, say, report func(level, what, msg string)) *schema.Factory {
+	f, data, err := read(path)
 	if err != nil {
 		var ce *schema.CapsError
 		if errors.As(err, &ce) {
 			report("ERROR", "caps", err.Error())
 		} else {
-			report("ERROR", "config", err.Error())
+			say("ERROR", "config", refusal(path, data, err))
 		}
 		return nil
 	}
 	report("OK", "config", path)
 	return f
+}
+
+// refusal is the text of err, which refused the config data at path, as doctor prints it: with the line breaks of the
+// refusal itself, and with none that a word of the config or the path brought. To tell them apart, the same config is read
+// again with every word as shown prints it: no line break in what is said then is of a word. When that says anything else, all is on one line.
+func refusal(path string, data []byte, err error) string {
+	line := shown(err.Error())
+	var doc any
+	if yaml.Unmarshal(data, &doc) != nil || !showWords(&doc) {
+		return line
+	}
+	again, bad := yaml.Marshal(doc)
+	if bad != nil {
+		return line
+	}
+	if _, same := schema.ParseFactory(shown(path), again, adapters.All); same != nil && shown(same.Error()) == line {
+		return same.Error()
+	}
+	return line
+}
+
+// showWords makes each text in doc, a document of YAML, one that shown leaves as it is. It is false for a document with a key that is no text.
+func showWords(doc *any) bool {
+	switch v := (*doc).(type) {
+	case string:
+		*doc = shown(v)
+	case []any:
+		for i := range v {
+			if !showWords(&v[i]) {
+				return false
+			}
+		}
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, value := range v {
+			if !showWords(&value) {
+				return false
+			}
+			out[shown(key)] = value
+		}
+		*doc = out
+	case map[any]any:
+		return false
+	}
+	return true
 }
 
 // checkRealms says which realm leaves the store holds and at which versions, and that each loads: a realm
