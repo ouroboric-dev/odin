@@ -234,6 +234,19 @@ func TestAConfirmationOfAnotherModel(t *testing.T) {
 			t.Errorf("%s: $%v, want $%v", model, got.CostUSD, want)
 		}
 	}
+	// Two entries can have one name there, and nothing says which was asked: the dearer one counts, each time.
+	twin := homeModel()
+	twin.As = "dear-q8"
+	for _, name := range []string{"a", "h", "z"} {
+		s.Config.Endpoints["home"].Models[name] = twin
+	}
+	rep := confirming(sentReport(), 200, known(1000, 0, 0, 1000, nil))
+	rep.Confirms[0].Model = "dear-q8"
+	for range 20 {
+		if got := withCost(s, st, printed, rep); !near(got.CostUSD, 0.04) {
+			t.Fatalf("two entries of one name: $%v, want $0.04", got.CostUSD)
+		}
+	}
 }
 
 // The caps in tokens are the only ones at a server that is not paid, so what the gateway reported counts there when it is
@@ -283,7 +296,7 @@ func TestTheEstimateForAnOpenRequestIsSaid(t *testing.T) {
 	if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateBudgetCap {
 		t.Fatalf("Advance() = %+v, %v; want a stop at budget-cap", out, err)
 	}
-	const line = "the gateway of endpoints.home ended while the session a ran, or gave no report: $0.0310 more is counted for a request that may have been open then, and nearly always too much"
+	const line = "the gateway of endpoints.home ended while the session a ran, or gave no report. A request may have been open then, and ygg counts $0.0310 for it, which is nearly always too much"
 	if n := strings.Count(ledgerText(t, r), line); n != 1 {
 		t.Errorf("the ledger says it %d times:\n%s", n, ledgerText(t, r))
 	}
@@ -296,6 +309,24 @@ func TestTheEstimateForAnOpenRequestIsSaid(t *testing.T) {
 	}
 	if r = reopen(t, r); !near(r.State.UnseenUSD, 0.031) {
 		t.Errorf("run.json has $%v", r.State.UnseenUSD)
+	}
+}
+
+// At a server that is not paid no cap counts dollars, so the line names none.
+func TestAnOpenRequestAtAServerThatIsNotPaid(t *testing.T) {
+	t.Parallel()
+	r, f := smallRun(t, "a", "free qwen")
+	r.Setup.Config.Endpoints = setupAt().Config.Endpoints
+	r.Setup.Config.Budget.PerRun.USD, r.Setup.Config.Budget.PerDay.USD = 10, 10
+	rep := sentReport(whole(known(1000, 0, 0, 0, nil)))
+	rep.Restarted = true
+	f.reports["a"] = []gateway.Report{rep}
+	if out, err := Advance(t.Context(), r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	const line = "endpoints.free ended while the session a ran, or gave no report. A request may have been open then. Nothing is billed for it there\""
+	if text := ledgerText(t, r); strings.Count(text, line) != 1 || r.State.UnseenUSD != 0 {
+		t.Errorf("$%v kept; the ledger does not say it once, with no dollars:\n%s", r.State.UnseenUSD, text)
 	}
 }
 

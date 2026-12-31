@@ -460,7 +460,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     reports, or the tokens that the program printed at the entry's price. One request more is counted as an estimate, as
     large as the largest of the session, since neither of the two has a request that was open at that moment. Whether one
     was, and whether there were more, `ygg` cannot know. The ledger (`budget_warning`) and the terminal say it once for each
-    such session, with the endpoint and the dollars, and a cap in dollars that stops the run says how much this run counted so.
+    such session, with the endpoint and, where it is paid, the dollars, and a cap in dollars that stops the run says how much this run counted so.
   - All but a reported cost marks the session as an estimate.
   - The tokens of a session are those that the gateway reported when they are more than the program said: at a server that is
     not paid, the caps in tokens are the only ones. The turns stay the program's. `max_tokens` of a node counts what the
