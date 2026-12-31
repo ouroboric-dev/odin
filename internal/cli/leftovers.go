@@ -13,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/lock"
+	"github.com/ouroboric-dev/odin/internal/relay"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/shell"
@@ -28,12 +29,13 @@ const (
 
 	leftGateway = "gateway container"
 	leftNetwork = "gateway network"
+	leftSocket  = "socket folder"
 )
 
 // leftover is a thing that a run or a bump left running or standing: found by ygg doctor, which only names it, and
 // applied by ygg run rm (and ygg run clean), which stops or removes it.
 type leftover struct {
-	kind  string // leftProcess, leftSandbox, leftBump, leftPod, leftGrader, leftGateway or leftNetwork
+	kind  string // leftProcess, leftSandbox, leftBump, leftPod, leftGrader, leftGateway, leftNetwork or leftSocket
 	id    string // the run or bump that left it
 	thing string // the leaf, the pod, the container id or the process group, as the kind says
 	state string
@@ -55,6 +57,8 @@ func (l leftover) what() string {
 		return "pods"
 	case leftGateway, leftNetwork:
 		return "gateways"
+	case leftSocket:
+		return "sockets"
 	}
 	return "graders"
 }
@@ -74,6 +78,8 @@ func (l leftover) describe() string {
 		return fmt.Sprintf("run %s left the gateway container %s (%s)", l.id, l.thing, l.state)
 	case leftNetwork:
 		return fmt.Sprintf("run %s left the gateway network %s", l.id, l.thing)
+	case leftSocket:
+		return fmt.Sprintf("run %s left the socket folder %s in that of XDG_RUNTIME_DIR", l.id, l.thing)
 	}
 	return fmt.Sprintf("run %s left the grader container %.12s (%s)", l.id, l.thing, l.state)
 }
@@ -131,7 +137,7 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcop
 	}
 	// Last: a network goes only once nothing is on it, the sandboxes above among it.
 	gone, standing := c.findGateways(d, project, runs, report)
-	return append(left, gone...), standing, settled
+	return append(append(left, gone...), findSockets(project, runs, report)...), standing, settled
 }
 
 // dirsOf is the folders that hold the records of run id: the one in place in project, and those in runs, more than one
@@ -355,6 +361,34 @@ func (c *command) findGateways(d *sandbox.Driver, project string, runs []runcopy
 	return left, standing
 }
 
+// findSockets lists the folders of the sockets to servers of this machine (internal/relay) that a killed ygg left and that
+// no live run holds. The runs of other projects are not named: such a folder is empty but for a socket that nobody
+// listens at, and the run's next resume removes it. Nothing is said when there is none.
+func findSockets(project string, runs []runcopy.Run, report func(level, what, msg string)) (left []leftover) {
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	all, err := relay.Leftovers(runtime)
+	if err != nil {
+		report("ERROR", "sockets", err.Error())
+		return nil
+	}
+	for _, s := range all {
+		dirs := dirsOf(project, runs, s.Run)
+		if len(dirs) == 0 {
+			continue
+		}
+		if idMayBeLive("sockets", s.Run, "socket folder "+s.Name, dirs, report) {
+			continue
+		}
+		left = append(left, leftover{kind: leftSocket, id: s.Run, thing: s.Name, verb: "remove", apply: func(context.Context) error {
+			if held, known := liveNow(s.Run, dirs); held || !known { // a ygg took the run since the look
+				return errors.New("a ygg may be working on the run now, so it is left")
+			}
+			return relay.RemoveLeft(runtime, s.Run) // all of the run's at once
+		}})
+	}
+	return left
+}
+
 // stateUntold is the state of a standing leftover of a run whose lock cannot be told.
 const stateUntold = "untold"
 
@@ -429,8 +463,8 @@ func (c *command) applyLeftovers(project string, left []leftover, report func(le
 				report("ERROR", "sandboxes", fmt.Sprintf("couldn't stop %s of bump %s: %v", l.node, l.id, err))
 			case leftSandbox:
 				report("ERROR", "sandboxes", fmt.Sprintf("couldn't stop %s of run %s: %v", l.node, l.id, err))
-			case leftGateway, leftNetwork:
-				report("ERROR", "gateways", fmt.Sprintf("couldn't remove the %s %s of run %s: %v", l.kind, l.thing, l.id, err))
+			case leftGateway, leftNetwork, leftSocket:
+				report("ERROR", l.what(), fmt.Sprintf("couldn't remove the %s %s of run %s: %v", l.kind, l.thing, l.id, err))
 			case leftGrader:
 				report("ERROR", "graders", fmt.Sprintf("couldn't remove %.12s of run %s: %v", l.thing, l.id, err))
 			default:
