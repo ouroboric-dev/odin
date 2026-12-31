@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/endpoint"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -20,6 +21,11 @@ func (c *command) checkEndpoints(configPath string, f *schema.Factory, report fu
 	for _, name := range slices.Sorted(maps.Keys(f.Endpoints)) {
 		e, what := f.Endpoints[name], "endpoints."+name
 		prints := shell.Line("ygg", "endpoint", "models", name, "--config", configPath) + " prints"
+		for _, model := range slices.Sorted(maps.Keys(e.Models)) { // also where another endpoint serves the model
+			if err := run.CheckSentName(agent.KindOf(name), e.Models[model].As); err != nil {
+				report("WARN", what+".models."+model+".as", err.Error()+". A run that takes the model there is refused")
+			}
+		}
 		answer, err := askList(c.ctx, name, e)
 		if answer.Here {
 			report("WARN", what, "a run refuses its url, which "+leadsHere(name))
