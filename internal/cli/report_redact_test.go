@@ -520,7 +520,7 @@ func TestReportRedactShowsNoAddressOfAnEndpoint(t *testing.T) {
 		}
 	}
 	_, port, _ := strings.Cut(strings.TrimSuffix(here, "/v1"), "127.0.0.2:")
-	for _, not := range []string{"127.0.0.2", port, "rack.example", "8443", "models.example"} {
+	for _, not := range []string{"127.0.0.2", ":" + port, "rack.example", ":8443", "models.example"} { // a hash can hold the digits alone
 		if !strings.Contains(read(t, config), not) {
 			t.Fatalf("%q is not in the config", not)
 		}

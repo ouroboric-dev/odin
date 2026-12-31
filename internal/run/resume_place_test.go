@@ -364,7 +364,7 @@ func TestAServerThatChangedUnderItsName(t *testing.T) {
 				t.Errorf("the ledger does not say it:\n%s", p.ledger(t))
 			}
 			for _, file := range []string{p.ledger(t), string(mustRead(t, filepath.Join(Dir(p.project, p.id), "run.json")))} {
-				for _, secret := range []string{"127.0.0.1", "18081", "cloud.example", "made-up-credential"} {
+				for _, secret := range []string{"127.0.0.1", ":18081", "cloud.example", "made-up-credential"} {
 					if strings.Contains(file, secret) {
 						t.Errorf("a record holds %s:\n%s", secret, file)
 					}
