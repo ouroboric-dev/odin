@@ -35,25 +35,6 @@ func readsImages(r *run.Run, step string) bool {
 	return ok && a.ReadsImages()
 }
 
-// ScreenRoles lists the roles of g whose sessions declare the input screens, each once, in the graph's order. It reads
-// every node of the graph (schema.Graph.All), so the loop in the body of a foreach and its reviewers too: the software
-// graph declares screens only there.
-func ScreenRoles(g *schema.Graph) []string {
-	var roles []string
-	add := func(role string, input []string) {
-		if slices.Contains(input, schema.SourceScreens) && !slices.Contains(roles, role) {
-			roles = append(roles, role)
-		}
-	}
-	for _, n := range g.All() {
-		add(n.Role, n.Input)
-		for _, rv := range n.Reviewers {
-			add(rv.Role, rv.Input)
-		}
-	}
-	return roles
-}
-
 // checkScreenReaders refuses a run in which a step that declares screens has an adapter that reads no images. It runs
 // before the UI design, so a run that could not show its pictures to a reviewer does not spend a session on the design.
 func checkScreenReaders(r *run.Run) error {

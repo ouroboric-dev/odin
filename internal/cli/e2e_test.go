@@ -61,18 +61,18 @@ func TestMain(m *testing.M) {
 
 // listInATest takes the place of endpoint.List: no test asks a server that is not its own. openrouter answers with a
 // list that is made up here.
-func listInATest(ctx context.Context, name string, e schema.Endpoint) ([]endpoint.Model, error) {
+func listInATest(ctx context.Context, name string, e schema.Endpoint) (endpoint.Answer, error) {
 	switch {
 	case name == schema.EndpointOpenRouter:
-		return []endpoint.Model{
+		return endpoint.Answer{Models: []endpoint.Model{
 			{Name: "made-up/model", Context: 32768, Output: 4096, Efforts: []string{"low"}, Price: &schema.Price{Input: 1, Output: 2, CacheRead: 1, CacheWrite: 1}},
 			{Name: "made-up/thinker", Context: 32768, Output: 4096, Efforts: []string{"low"}, Reasons: true, Price: &schema.Price{Input: 1, Output: 2, CacheRead: 1, CacheWrite: 1}},
 			{Name: "openrouter/auto", Context: 32768},
-		}, nil
-	case name == schema.EndpointClaude || strings.HasPrefix(e.URL, "http://127.0.0.1:"):
+		}}, nil
+	case name == schema.EndpointClaude || strings.HasPrefix(e.URL, "http://127.0.0.1:"), strings.HasPrefix(e.URL, "http://127.0.0.2:"):
 		return endpoint.List(ctx, name, e)
 	}
-	return nil, errors.New("made up: a test asks no server but its own")
+	return endpoint.Answer{}, errors.New("made up: a test asks no server but its own")
 }
 
 // withStateFolder points the operator's state folder, where the spend journal defaults to, and config folder, where

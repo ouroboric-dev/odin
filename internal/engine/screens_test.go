@@ -279,18 +279,6 @@ func TestAReviewerWithoutImagesRefusesAUIRun(t *testing.T) {
 	}
 }
 
-// ScreenRoles lists the roles whose sessions declare screens, once each.
-func TestTheRolesWhoseSessionsDeclareScreens(t *testing.T) {
-	t.Parallel()
-	g, err := schema.ParseGraph("g.yaml", []byte("name: g\nversion: 1.0.0\nschema: 2\nnodes:\n"+screensNodes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := ScreenRoles(g); !slices.Equal(got, []string{"reviewer"}) {
-		t.Errorf("ScreenRoles() = %v, want [reviewer]", got)
-	}
-}
-
 // screensInTasks is a graph shaped as the software graph is: the spec and the UI design, then a plan, its tasks and
 // a foreach whose body holds the loop, which takes its realm from the task's leaf. loop and reviewer are the inputs
 // of the loop and of its first reviewer; the second reviewer, of the role critic, never declares screens.
@@ -314,38 +302,6 @@ const (
 	reviewerPlain   = "task, ui-design, change, rejection"
 	reviewerScreens = "task, ui-design, change, screens, rejection"
 )
-
-// The software graph holds its loop in the body of a foreach, so that is where its roles declare screens. ScreenRoles
-// reads a body as it reads the graph: the loop's own role and each reviewer's, once each, in the graph's order. A
-// fanout's body has none to name: the graph check lets only a loop and its reviewers declare screens.
-func TestScreenRolesReadsTheBodyOfAForeach(t *testing.T) {
-	t.Parallel()
-	// A loop of the graph itself, ahead of the foreach: two of its reviewers declare screens, its own role does not.
-	before := "  - { id: web, kind: loop, repo: repos/web, role: seer, prompt: p.md, input: [ui-design], output: ygg.implement/v1, reviewers: [ " +
-		"{ id: look, role: reviewer, prompt: p.md, input: [screens], output: ygg.review/v1 }, { id: again, role: seer, prompt: p.md, input: [screens], output: ygg.review/v1 } ] }\n"
-	for _, tc := range []struct {
-		name, nodes string
-		want        []string
-	}{
-		{"a reviewer of a loop in the body", screensInTasks(loopPlain, reviewerScreens), []string{"reviewer"}},
-		{"a loop in the body", screensInTasks(loopScreens, reviewerPlain), []string{"implementer"}},
-		{"both, in the graph's order", screensInTasks(loopScreens, reviewerScreens), []string{"implementer", "reviewer"}},
-		{"a loop of the graph before the one of a body, each role once", strings.Replace(screensInTasks(loopPlain, reviewerScreens), "  - { id: plan,", before+"  - { id: plan,", 1),
-			[]string{"reviewer", "seer"}},
-		{"none in the body", screensInTasks(loopPlain, reviewerPlain), nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			g, err := schema.ParseGraph("g.yaml", []byte("name: g\nversion: 1.0.0\nschema: 2\nnodes:\n"+tc.nodes))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := ScreenRoles(g); !slices.Equal(got, tc.want) {
-				t.Errorf("ScreenRoles() = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
 
 // A run of a graph shaped as the software graph is refused before the UI design too, when a role that declares
 // screens in the body of the foreach has an adapter that reads no images: a reviewer of the body's loop, or the loop's

@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -33,6 +34,7 @@ type Model struct {
 	Name    string   // the endpoint's own name for it
 	Context int      // the tokens that the server runs with
 	Most    int      // another number of the list: with no Context, one that may be that of the weights; else, at openrouter, the larger of two
+	Slots   int      // Context is the server's whole one divided by so many requests at once; 0 when nothing was divided
 	Output  int      // the longest answer, in tokens
 	Images  *bool    // it reads pictures
 	Efforts []string // in the words of a config
@@ -41,6 +43,14 @@ type Model struct {
 	// list does not name is the input price. OpenRouter's list alone has one.
 	Price  *schema.Price
 	Varies bool // the list has other prices too
+}
+
+// Answer is what an endpoint says of its models.
+type Answer struct {
+	Models []Model
+	// Here says that the url leads to this machine by another name than localhost or 127.0.0.1, which a run refuses. It
+	// holds beside an error too.
+	Here bool
 }
 
 // ErrNoList says that an endpoint gives no list without a credential, so it was not asked.
@@ -54,60 +64,75 @@ type limits struct {
 
 // List asks the endpoint e, which the config calls name, for its list. No error holds the address or a text of the
 // server: either may hold a password.
-func List(ctx context.Context, name string, e schema.Endpoint) ([]Model, error) {
+func List(ctx context.Context, name string, e schema.Endpoint) (Answer, error) {
 	return limits{wait: 10 * time.Second, bytes: 16 << 20}.list(ctx, name, e) // OpenRouter's list has 1 MiB
 }
 
-func (l limits) list(ctx context.Context, name string, e schema.Endpoint) ([]Model, error) {
+func (l limits) list(ctx context.Context, name string, e schema.Endpoint) (a Answer, err error) {
 	if name == schema.EndpointClaude {
-		return nil, ErrNoList
+		return a, ErrNoList
 	}
 	ctx, cancel := context.WithTimeout(ctx, l.wait)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.URL+"/models", nil)
 	if err != nil {
-		return nil, errors.New("its url is not an address")
+		return a, errors.New("its url is not an address")
 	}
 	req.Header.Set("Accept", "application/json")
+	var here atomic.Bool // a connection may still be made after the time is over
+	defer func() { a.Here = here.Load() && !e.OnThisMachine() }()
 	client := &http.Client{
-		Transport:     transport(),
+		Transport:     transport(&here),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, l.why(ctx, err)
+		return a, l.why(ctx, err)
 	}
 	defer resp.Body.Close()
 	switch code := resp.StatusCode; {
 	case code >= 300 && code < 400:
-		return nil, errors.New("it answers with a redirect, which ygg does not follow: write the address that it leads to as its url")
+		return a, errors.New("it answers with a redirect, which ygg does not follow: write the address that it leads to as its url")
 	case code == http.StatusUnauthorized, code == http.StatusForbidden:
-		return nil, ErrNoList
+		return a, ErrNoList
 	case code == http.StatusNotFound:
-		return nil, errors.New("it has nothing at <url>/models (status 404): its url is the address up to there, often one that ends in /v1")
+		return a, errors.New("it has nothing at <url>/models (status 404): its url is the address up to there, often one that ends in /v1")
 	case code != http.StatusOK:
-		return nil, fmt.Errorf("it answers with the status %d", code)
+		return a, fmt.Errorf("it answers with the status %d", code)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, l.bytes+1))
 	if err != nil {
-		return nil, l.why(ctx, err)
+		return a, l.why(ctx, err)
 	}
 	if int64(len(data)) > l.bytes {
-		return nil, fmt.Errorf("its answer is longer than the %d bytes that ygg reads", l.bytes)
+		return a, fmt.Errorf("its answer is longer than the %d bytes that ygg reads", l.bytes)
 	}
-	return parse(name, data)
+	a.Models, err = parse(name, data)
+	return a, err
 }
 
 // transport has no proxy: one of the environment may hold a password, and would see what is asked.
-func transport() *http.Transport {
-	return &http.Transport{DialContext: dial, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10}
+// here is set when it connects to this machine.
+func transport(here *atomic.Bool) *http.Transport {
+	return &http.Transport{DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+		c, err := dial(ctx, address)
+		if err != nil {
+			return nil, err
+		}
+		// A connection to an address of this machine has that address at both ends.
+		from, _ := netip.ParseAddrPort(c.LocalAddr().String())
+		if to, _ := netip.ParseAddrPort(c.RemoteAddr().String()); to.Addr() == from.Addr() || to.Addr().IsLoopback() {
+			here.Store(true)
+		}
+		return c, nil
+	}, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10}
 }
 
 var errAddress = errors.New("its address is a link-local one or no server's, which no run reaches")
 
 // dial connects to an IPv4 address, as a run does. An address of this machine or of the operator's network is honest
 // here. A link-local one is not: a machine in a cloud has its own secrets there.
-func dial(ctx context.Context, _, address string) (net.Conn, error) {
+func dial(ctx context.Context, address string) (net.Conn, error) {
 	d := net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
 		at, err := netip.ParseAddrPort(address)
 		if ip := at.Addr(); err != nil || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() || ip.Is4() && ip.As4()[0] >= 240 {
@@ -202,7 +227,7 @@ func model(endpoint, id string, o object) Model {
 		m.Context, m.Most = smaller(o.tokens("context_length"), o.in("top_provider").tokens("context_length"))
 		m.Price, m.Varies = price(o.in("pricing"))
 	} else {
-		m.Context, m.Most = ownContext(o)
+		m.Context, m.Most, m.Slots = ownContext(o)
 	}
 	if in := o.in("architecture").list("input_modalities"); in != nil {
 		reads := slices.Contains(in, any("image"))
@@ -229,24 +254,34 @@ func smaller(a, b int) (less, other int) {
 // ownContext is the context that a server of the operator's runs with, or, when its list does not say, the number that may
 // be that of the weights. llama-server has meta.n_ctx for a model that it runs. For another one its context_length is
 // what one request can use, which is less than --ctx-size with several at once, but in an older one it is that of the
-// weights. vLLM has max_model_len.
-func ownContext(o object) (runs, maybe int) {
+// weights. With --parallel, and unless --kv-unified says that they share it, --ctx-size is divided among the requests.
+// vLLM has max_model_len.
+func ownContext(o object) (runs, maybe, slots int) {
 	length, trained := o.tokens("context_length"), o.in("meta").tokens("n_ctx_train")
-	if n := o.in("meta").tokens("n_ctx"); n > 0 {
-		return n, 0
-	}
-	if n := o.tokens("max_model_len"); n > 0 {
-		return n, 0
+	if n := cmp.Or(o.in("meta").tokens("n_ctx"), o.tokens("max_model_len")); n > 0 {
+		return n, 0, 0
 	}
 	args := o.in("status").list("args")
-	if i := slices.Index(args, any("--ctx-size")); i >= 0 && i+1 < len(args) {
-		value, _ := args[i+1].(string)
-		if n := tokens(value); n > 0 { // 0 is that of the weights
-			n, _ = smaller(n, length)
-			return n, 0
+	number := func(flag string) int {
+		i := slices.Index(args, any(flag))
+		if i < 0 || i+1 >= len(args) {
+			return 0
 		}
+		value, _ := args[i+1].(string)
+		return tokens(value)
 	}
-	return 0, cmp.Or(length, trained)
+	whole := number("--ctx-size") // 0 is that of the weights
+	if whole == 0 {
+		return 0, cmp.Or(length, trained), 0
+	}
+	each := whole
+	if n := number("--parallel"); n > 1 && !slices.Contains(args, any("--kv-unified")) {
+		each, slots = max(1, whole/n), n
+	}
+	if length > 0 && length <= each {
+		return length, 0, 0
+	}
+	return each, 0, slots
 }
 
 // price is what OpenRouter's list says of the price of a model, in dollars for one token; nil when it has none that a
@@ -306,6 +341,8 @@ func Entries(paid bool, models []Model, refused func(name string) error) (entrie
 		switch {
 		case m.Context > 0 && m.Most > 0:
 			fmt.Fprintf(&b, "        context: %d  # the smaller of two in the list: the other is %d\n", m.Context, m.Most)
+		case m.Slots > 0:
+			fmt.Fprintf(&b, "        context: %d  # the server's --ctx-size divided by its --parallel %d, which each request can use at least\n", m.Context, m.Slots)
 		case m.Context > 0:
 			fmt.Fprintf(&b, "        context: %d\n", m.Context)
 		default:

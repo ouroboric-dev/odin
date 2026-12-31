@@ -57,6 +57,11 @@ func TestTheContextOfAServer(t *testing.T) {
 		"the argument":        {"home", `"status": {"args": ["x", "--ctx-size", "8192", "y"]}`, 8192, 0},
 		"the argument, for four requests at once": {"home", `"context_length": 2048, "status": {"args": ["--ctx-size", "8192", "--parallel", "4"]}`, 2048, 0},
 		"the argument, below the weights":         {"home", `"context_length": 9000, "status": {"args": ["--ctx-size", "8192"]}`, 8192, 0},
+		"the argument divided among four":         {"home", `"status": {"args": ["--ctx-size", "8192", "--parallel", "4"]}`, 2048, 0},
+		"the argument divided, by its word":       {"home", `"status": {"args": ["--parallel", "4", "--no-kv-unified", "--ctx-size", "8192"]}`, 2048, 0},
+		"the argument that four share":            {"home", `"status": {"args": ["--ctx-size", "8192", "--parallel", "4", "--kv-unified"]}`, 8192, 0},
+		"the argument for one":                    {"home", `"status": {"args": ["--ctx-size", "8192", "--parallel", "1"]}`, 8192, 0},
+		"divided, beside that of the weights":     {"home", `"context_length": 9000, "status": {"args": ["--ctx-size", "8192", "--parallel", "4"]}`, 2048, 0},
 		"the argument, with no value":             {"home", `"status": {"args": ["--ctx-size"]}`, 0, 0},
 		"the argument 0":                          {"home", `"context_length": 9000, "status": {"args": ["--ctx-size", "0"]}`, 0, 9000},
 		"only context_length":                     {"home", `"context_length": 9000, "meta": {"n_ctx_train": 10000}`, 0, 9000},
@@ -231,6 +236,40 @@ func TestALongList(t *testing.T) {
 	}
 }
 
+// A server that takes several requests at once divides its context among them: the entry says where its number is from.
+func TestTheRemarkAtADividedContext(t *testing.T) {
+	t.Parallel()
+	got, _ := Entries(false, models(t, "home", `{"data": [{"id": "a", "status": {"args": ["--ctx-size", "8192", "--parallel", "4"]}}]}`), func(string) error { return nil })
+	if want := "        context: 2048  # the server's --ctx-size divided by its --parallel 4, which each request can use at least\n"; !strings.Contains(got, want) {
+		t.Errorf("no %q in\n%s", want, got)
+	}
+}
+
+// A server may answer at an address of this machine that no run reaches. That is said, also when it gives no list.
+func TestAnAddressThatARunRefuses(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		at   string
+		code int
+		here bool
+	}{{"127.0.0.2", http.StatusOK, true}, {"127.0.0.2", http.StatusUnauthorized, true}, {"127.0.0.1", http.StatusOK, false}} {
+		l, err := net.Listen("tcp4", c.at+":0")
+		if err != nil {
+			t.Skipf("this system has no %s: %v", c.at, err)
+		}
+		s := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(c.code)
+			_, _ = io.WriteString(w, oneServer)
+		})}
+		go func() { _ = s.Serve(l) }()
+		t.Cleanup(func() { _ = s.Close() })
+		got, err := List(context.Background(), "home", schema.Endpoint{URL: "http://" + l.Addr().String()})
+		if (err == nil) != (c.code == http.StatusOK) || got.Here != c.here {
+			t.Errorf("at %s with the status %d: here is %v, %v", c.at, c.code, got.Here, err)
+		}
+	}
+}
+
 // off asks a model not to reason, which one that always does refuses.
 func TestTheEffortsOfAModelThatAlwaysReasons(t *testing.T) {
 	t.Parallel()
@@ -255,7 +294,7 @@ func TestTheEffortsOfAModelThatAlwaysReasons(t *testing.T) {
 
 func TestNoProxyOfTheEnvironment(t *testing.T) {
 	t.Parallel()
-	if transport().Proxy != nil {
+	if transport(nil).Proxy != nil {
 		t.Error("a proxy would see what is asked, and its variable may hold a password")
 	}
 }
@@ -277,7 +316,7 @@ func TestAListIsAskedForWithNoCredential(t *testing.T) {
 	})
 	e.Credential = &schema.CredentialSource{Command: []string{"/bin/false"}}
 	list, err := List(context.Background(), "home", e)
-	if err != nil || len(list) != 1 || list[0].Context != 262144 {
+	if err != nil || len(list.Models) != 1 || list.Models[0].Context != 262144 {
 		t.Fatalf("List() = %+v, %v", list, err)
 	}
 	if got.Method != http.MethodGet || got.URL.Path != "/v1/models" || got.URL.RawQuery != "" || got.ContentLength != 0 {
@@ -359,7 +398,7 @@ func TestAListIsBounded(t *testing.T) {
 	}
 	t.Run("an empty list", func(t *testing.T) {
 		t.Parallel()
-		if got, err := List(context.Background(), "home", say(200, `{"data": []}`)); err != nil || len(got) != 0 {
+		if got, err := List(context.Background(), "home", say(200, `{"data": []}`)); err != nil || len(got.Models) != 0 {
 			t.Errorf("List() = %+v, %v", got, err)
 		}
 	})
