@@ -23,7 +23,6 @@ import (
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gleipnir/skills"
 	"github.com/ouroboric-dev/gungnir"
-	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/agents"
@@ -111,6 +110,7 @@ type Setup struct {
 	BriefText    string
 	BriefSHA256  string
 	Mode         gungnir.Mode
+	Steps        []Step                   // the steps of the graph, each with its agent and its model (choose)
 	Agents       map[string]gungnir.Agent // role: adapter, for every role the graph uses
 	skills       []keptSkill              // each skill the graph names, as a session gets it
 	Skills       skills.Record            // every skill the graph names, with the set's hash
@@ -227,10 +227,23 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.Graph, err = schema.ParseGraph(graphPath, graphData); err != nil {
+	parse := schema.ParseGraph
+	if s.process { // the resolver wrote it, with a choice at each step, which no person may write
+		parse = schema.ParseRunGraph
+	}
+	if s.Graph, err = parse(graphPath, graphData); err != nil {
 		return nil, err
 	}
 	s.GraphSHA256 = sum(graphData)
+	if s.Steps, err = choose(s.Config, s.ConfigPath, s.graphName(), s.Graph); err != nil {
+		return nil, err
+	}
+	if err := checkPlaces(s.Config, s.ConfigPath, s.Steps); err != nil {
+		return nil, err
+	}
+	if err := s.makeAgents(); err != nil {
+		return nil, err
+	}
 	if err := s.findProject(ctx, o.Project); err != nil {
 		return nil, err
 	}
@@ -301,7 +314,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		}
 	}
 	if o.Resume == nil {
-		s.notes = s.designNotes(ctx)
+		s.notes = slices.Concat(choiceNotes(s.Config, s.ConfigPath, s.graphName(), s.Steps), s.designNotes(ctx))
 	}
 	// Acceptance and the needs are decided here only when no init node is still ahead: otherwise init counts
 	// the leaves it is about to create, and the runtime realm it is about to pin, and refuses before it makes
@@ -380,7 +393,7 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 }
 
 // EndpointOf is the endpoint that serves the sessions of role, or "" for a role that asks no model.
-func (s *Setup) EndpointOf(role string) string { return agents.EndpointOf(s.Config.Roles[role]) }
+func (s *Setup) EndpointOf(role string) string { return agents.EndpointOf(s.Choice(role).Agent) }
 
 // Paid says whether the sessions of role cost money by use, so that the dollar caps count them.
 func (s *Setup) Paid(role string) bool { return s.Config.Endpoints[s.EndpointOf(role)].Paid }
@@ -389,13 +402,21 @@ func (s *Setup) Paid(role string) bool { return s.Config.Endpoints[s.EndpointOf(
 func (s *Setup) Roles() []string { return slices.Sorted(maps.Keys(s.Agents)) }
 
 // Endpoints are the endpoints that serve the run, sorted.
-func (s *Setup) Endpoints() []string { return EndpointsOf(s.Config, s.Roles()) }
+func (s *Setup) Endpoints() []string {
+	used := map[string]bool{}
+	for _, st := range s.Steps {
+		if at := agents.EndpointOf(st.Choice.Agent); at != "" {
+			used[at] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(used))
+}
 
-// EndpointsOf are the endpoints of f that serve roles, sorted.
+// EndpointsOf are the endpoints of f that serve the entries of roles, sorted, where no graph is at hand to choose.
 func EndpointsOf(f *schema.Factory, roles []string) []string {
 	used := map[string]bool{}
 	for _, role := range roles {
-		if at := agents.EndpointOf(f.Roles[role]); at != "" {
+		if at := agents.EndpointOf(f.Roles[role].Agent); at != "" {
 			used[at] = true
 		}
 	}
@@ -545,7 +566,7 @@ func (s *Setup) NoNewRepository(why string) string {
 	return text
 }
 
-// checkNode checks that node n can run in this project: its repo, its role and prompt, its checks.
+// checkNode checks that node n can run in this project: its repo, its prompt, its checks.
 func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) error {
 	if !worksInRepo(n) {
 		switch n.Kind {
@@ -554,7 +575,7 @@ func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) 
 		case schema.KindForeach, schema.KindFanout:
 			return s.checkBody(graphPath, n)
 		case schema.KindAgent: // a scratch agent
-			return s.checkSession(graphPath, n.ID, n.Role, n.Prompt)
+			return checkPrompt(graphPath, n.ID, s.GraphPack, n.Prompt)
 		}
 		return nil
 	}
@@ -594,11 +615,11 @@ func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) 
 	if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
 		return nil
 	}
-	if err := s.checkSession(graphPath, n.ID, n.Role, n.Prompt); err != nil {
+	if err := checkPrompt(graphPath, n.ID, s.GraphPack, n.Prompt); err != nil {
 		return err
 	}
 	for _, rv := range n.Reviewers {
-		if err := s.checkSession(graphPath, n.SessionKey(rv), rv.Role, rv.Prompt); err != nil {
+		if err := checkPrompt(graphPath, n.SessionKey(rv), s.GraphPack, rv.Prompt); err != nil {
 			return err
 		}
 	}
@@ -715,64 +736,58 @@ func readsDesignInput(n schema.Node) bool {
 	return n.Kind == schema.KindAgent && n.Scratch && slices.Contains(n.Input, schema.SourceDesignInput)
 }
 
-// checkBody checks the roles and prompts of a foreach node's body, which run in leaves the project
-// decides later: a role must be in factory.yaml, a reviewer's prompt must be in the graph pack, and the
-// prompt and checks of a leaf's loop come from the realm of the leaf, where Expand finds them.
+// checkBody checks the prompts of a foreach node's body, which run in leaves the project decides later: a reviewer's
+// prompt must be in the graph pack, and the prompt and checks of a leaf's loop come from the realm of the leaf, where
+// Expand finds them.
 func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 	for _, n := range fe.Body {
-		switch n.Kind {
-		case schema.KindAgent:
-			if err := s.checkSession(graphPath, n.ID, n.Role, n.Prompt); err != nil {
+		if n.Kind == schema.KindAgent {
+			if err := checkPrompt(graphPath, n.ID, s.GraphPack, n.Prompt); err != nil {
 				return err
 			}
-		case schema.KindLoop:
-			if err := checkRole(graphPath, n.ID, n.Role, s.Config, s.ConfigPath); err != nil {
+		}
+		for _, rv := range n.Reviewers {
+			if err := checkPrompt(graphPath, bodySessionKey(fe, n, rv), s.GraphPack, rv.Prompt); err != nil {
 				return err
-			}
-			if s.Agents[n.Role] == nil {
-				if err := s.makeAgent(n.Role); err != nil {
-					return err
-				}
-			}
-			for _, rv := range n.Reviewers {
-				if err := s.checkSession(graphPath, bodySessionKey(fe, n, rv), rv.Role, rv.Prompt); err != nil {
-					return err
-				}
 			}
 		}
 	}
 	return nil
 }
 
-// checkSession checks that a session of node (a node, or a loop's reviewer) can run: its prompt file
-// is in the graph pack and its role is in factory.yaml, whose adapter is built once per role.
-func (s *Setup) checkSession(graphPath, node, role, prompt string) error {
-	if err := checkPrompt(graphPath, node, s.GraphPack, prompt); err != nil {
-		return err
+// makeAgents makes the adapter of each role, for the choice of its steps and the place that serves it. The sessions
+// still find their adapter by the role (model-endpoints-T013 gives each step its own), so a role whose steps do not
+// agree is refused here, before one of them runs with the other's model.
+func (s *Setup) makeAgents() error {
+	first := map[string]Step{}
+	for _, st := range s.Steps {
+		if was, ok := first[st.Role]; ok {
+			if was.Choice != st.Choice {
+				return fmt.Errorf("this build of ygg runs a role with one model: the role %s is %s in the step %s, and %s in the step %s",
+					st.Role, choiceText(was.Choice), was.Name, choiceText(st.Choice), st.Name)
+			}
+			continue
+		}
+		first[st.Role] = st
+		place, err := agents.PlaceOf(st.Choice, s.Config)
+		if err != nil {
+			return fmt.Errorf("role %s: %w", st.Role, err)
+		}
+		a, err := agents.New(st.Choice.Agent, st.settings(s.Config), place, agents.Options{Privacy: s.Config.Privacy, ConfigDir: filepath.Dir(s.ConfigPath)})
+		if err != nil {
+			return fmt.Errorf("role %s: %w", st.Role, err)
+		}
+		s.Agents[st.Role] = a
 	}
-	if s.Agents[role] != nil {
-		return nil
-	}
-	if err := checkRole(graphPath, node, role, s.Config, s.ConfigPath); err != nil {
-		return err
-	}
-	return s.makeAgent(role)
+	return nil
 }
 
-// makeAgent makes the adapter of role for the place that serves it.
-func (s *Setup) makeAgent(role string) error {
-	r := s.Config.Roles[role]
-	place, err := agents.PlaceOf(r, s.Config)
-	if err != nil {
-		return fmt.Errorf("role %s: %w", role, err)
+// Choice is the agent and the model of role, whose steps agree on them (makeAgents).
+func (s *Setup) Choice(role string) schema.Choice {
+	if i := slices.IndexFunc(s.Steps, func(st Step) bool { return st.Role == role }); i >= 0 {
+		return s.Steps[i].Choice
 	}
-	a, err := agents.New(r.Agent, agent.Settings{Inactivity: r.Inactivity, Options: r.Options}, place,
-		agents.Options{Privacy: s.Config.Privacy, ConfigDir: filepath.Dir(s.ConfigPath)})
-	if err != nil {
-		return fmt.Errorf("role %s: %w", role, err)
-	}
-	s.Agents[role] = a
-	return nil
+	return schema.Choice{}
 }
 
 // checkGraphPin checks the graph the run was given against the project's graph pin, by name or by path,
@@ -1737,7 +1752,8 @@ func realmRecords(setup *Setup) map[string]RealmRecord {
 func roles(setup *Setup) map[string]RoleRecord {
 	roles := map[string]RoleRecord{}
 	for name := range setup.Agents {
-		roles[name] = RoleRecord{Agent: setup.Config.Roles[name].Agent, Model: setup.Config.Roles[name].Model}
+		c := setup.Choice(name)
+		roles[name] = RoleRecord{Agent: c.Agent, Model: c.Model}
 	}
 	return roles
 }

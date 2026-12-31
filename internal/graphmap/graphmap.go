@@ -93,7 +93,7 @@ func read(dir string) (*schema.GraphView, error) {
 		return nil, err
 	}
 	view.Text = string(text)
-	g, err := schema.ParseGraph(file, text)
+	g, err := Parse(dir, file, text)
 	if err != nil {
 		return refused(err)
 	}
@@ -105,6 +105,16 @@ func read(dir string) (*schema.GraphView, error) {
 	}
 	view.Verdict.Contract.OK = true
 	return view, nil
+}
+
+// Parse parses the text of the graph file of the pack in dir. In the process pack of a run, which has a process.json, the
+// resolver wrote the graph, with the choice of an agent and a model at each step; in any other pack that is refused, since
+// a person writes such a choice under roles.
+func Parse(dir, file string, text []byte) (*schema.Graph, error) {
+	if _, err := os.Lstat(filepath.Join(dir, "process.json")); err == nil {
+		return schema.ParseRunGraph(file, text)
+	}
+	return schema.ParseGraph(file, text)
 }
 
 // Refusal is the contract's refusal of a pack: a pack.yaml that LoadPack refuses, or a graph file the pack names that

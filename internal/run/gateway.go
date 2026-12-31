@@ -39,7 +39,7 @@ func (s *Setup) gatewayModels(role string) ([]string, error) {
 	if s.EndpointOf(role) == "" {
 		return nil, nil
 	}
-	return gleipnir.Models(s.Config.Roles[role].Model)
+	return gleipnir.Models(s.Choice(role).Model)
 }
 
 // checkGateway makes the refusals of R18, for a run that goes on to start sessions: before the credential's command

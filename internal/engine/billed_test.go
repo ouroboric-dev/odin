@@ -20,7 +20,9 @@ func TestOnlyASessionAtAPaidEndpointIsBilled(t *testing.T) {
 	for _, paid := range []bool{true, false} {
 		s := &run.Setup{Config: &schema.Factory{
 			Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {Paid: paid}, "mine": {Paid: true}},
-			Roles:     map[string]schema.Role{"planner": {Agent: "claude-code", Model: "sonnet"}, "spare": {Agent: "scripted", Model: "none"}},
+		}, Steps: []run.Step{
+			{Name: "plan", Role: "planner", Choice: schema.Choice{Agent: "claude-code", Model: "sonnet"}},
+			{Name: "build", Role: "spare", Choice: schema.Choice{Agent: "scripted", Model: "none"}},
 		}}
 		if s.Paid("planner") != paid || s.Paid("spare") {
 			t.Errorf("claude paid: %t: Paid(planner) = %t, Paid(spare) = %t", paid, s.Paid("planner"), s.Paid("spare"))

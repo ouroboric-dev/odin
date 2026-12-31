@@ -72,7 +72,7 @@ func startSession(r *run.Run, key string) (int, error) {
 // back its output is a *turnLimit, an agent failure that is not logged here: it returns the session's result,
 // whose output holds its notes, and its event, and sessionWithOutput logs it.
 func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, gungnir.Event, error) {
-	role := r.Setup.Config.Roles[sp.role]
+	role := r.Setup.Choice(sp.role)
 	var fatal error // an error of Odin's own, or a cap found at the try, which must never read as a failure of the agent
 	var done gungnir.Event
 	capped := 0         // the turn cap of a try that reached it without handing back its output

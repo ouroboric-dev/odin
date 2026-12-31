@@ -136,7 +136,7 @@ func TestPlaceOf(t *testing.T) {
 		{"opencode", with, agent.Place{}, "this build of ygg has no endpoint for opencode: use claude-code"},
 		{"pi", with, agent.Place{}, "this build of ygg has no endpoint for pi: use claude-code"},
 	} {
-		got, err := PlaceOf(schema.Role{Agent: c.agent, Model: "sonnet"}, c.f)
+		got, err := PlaceOf(schema.Choice{Agent: c.agent, Model: "sonnet", Reasoning: "low"}, c.f) // claude lists no efforts, so none is sent
 		if !reflect.DeepEqual(got, c.want) || (err == nil) != (c.err == "") || err != nil && err.Error() != c.err {
 			t.Errorf("PlaceOf(%s) = %+v, %v, want %+v, %q", c.agent, got, err, c.want, c.err)
 		}

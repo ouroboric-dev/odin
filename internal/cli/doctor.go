@@ -489,10 +489,15 @@ func (c *command) checkCredentials(f *schema.Factory, report func(level, what, m
 // checkPlaces reports each role that no endpoint of the config serves: no run could use it.
 func checkPlaces(f *schema.Factory, report func(level, what, msg string)) {
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		if _, err := agents.PlaceOf(f.Roles[name], f); err != nil {
+		if _, err := agents.PlaceOf(choiceOf(f.Roles[name]), f); err != nil {
 			report("ERROR", "role "+name, err.Error())
 		}
 	}
+}
+
+// choiceOf is the choice of an entry of roles, which is empty for one that holds only limits.
+func choiceOf(r schema.Role) schema.Choice {
+	return schema.Choice{Agent: r.Agent, Model: r.Model, Reasoning: r.Reasoning}
 }
 
 // endpointsOf is the endpoints of f that serve its roles, sorted.
@@ -507,7 +512,7 @@ func endpointsOf(f *schema.Factory) []string {
 func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *schema.Factory, report func(level, what, msg string)) {
 	needed := false
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		if agents.EndpointOf(f.Roles[name]) == "" {
+		if agents.EndpointOf(f.Roles[name].Agent) == "" {
 			continue
 		}
 		needed = true
@@ -746,9 +751,9 @@ func checkGraphPrompts(f *schema.Factory, pack *realm.Realm, report func(level, 
 	}
 	// A role that declares screens needs an adapter that reads images: a run with a user interface is refused without one.
 	for _, role := range engine.ScreenRoles(g) {
-		cfg, ok := f.Roles[role]
-		place, err := agents.PlaceOf(cfg, f) // checkPlaces reports a role with no place
-		if ok && err == nil && !engine.ReadsImages(cfg.Agent, place) {
+		cfg := f.Roles[role]
+		place, err := agents.PlaceOf(choiceOf(cfg), f) // checkPlaces reports a role with no place
+		if cfg.Agent != "" && err == nil && !engine.ReadsImages(cfg.Agent, place) {
 			report("WARN", "graphs", fmt.Sprintf("%s: the role %s (model %s) declares the input screens, and its adapter %s reads no images, so a run with a user interface is refused; "+
 				"give the role a model that reads images", pack.Name, role, cfg.Model, cfg.Agent))
 		}

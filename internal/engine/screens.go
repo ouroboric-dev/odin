@@ -75,7 +75,7 @@ func checkScreenReaders(r *run.Run) error {
 		}
 		return fmt.Errorf("the role %s (model %s) declares the input screens, and its adapter %s reads no images: "+
 			"give it a model that reads images there (its entry at the endpoint says so with images: true), or this run can't show its screens to a reviewer",
-			role, r.Setup.Config.Roles[role].Model, agent.Name())
+			role, r.Setup.Choice(role).Model, agent.Name())
 	}
 	return nil
 }
@@ -91,7 +91,7 @@ func screensFor(ctx context.Context, r *run.Run, n schema.Node, role, folder str
 		return "", nil, err
 	}
 	if !readsImages(r, role) {
-		return "", nil, &nodeFailure{fmt.Errorf("the role %s (model %s) is given the screens of %s, and its adapter reads no images", role, r.Setup.Config.Roles[role].Model, n.ID)}
+		return "", nil, &nodeFailure{fmt.Errorf("the role %s (model %s) is given the screens of %s, and its adapter reads no images", role, r.Setup.Choice(role).Model, n.ID)}
 	}
 	commit, err := leafHead(ctx, r, n.Repo)
 	if err != nil {
