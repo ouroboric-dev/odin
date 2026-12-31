@@ -19,6 +19,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/gateway"
+	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/relay"
 	"github.com/ouroboric-dev/odin/internal/services"
 	"github.com/ouroboric-dev/odin/internal/shell"
@@ -65,13 +66,11 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	s.needsGateway = len(s.Endpoints()) > 0
 	needed, spare := s.toOpen()
 	for _, name := range slices.Concat(needed, spare) {
-		if s.Config.Endpoints[name].OnThisMachine() {
-			if err := relay.Check(runtimeFolder(), aRunID); err != nil {
-				if slices.Contains(needed, name) {
-					return fmt.Errorf("endpoints.%s: %w", name, err)
-				}
-				s.without(name, err)
+		if err := RefusedServer(s.Config.Endpoints[name]); err != nil {
+			if slices.Contains(needed, name) {
+				return fmt.Errorf("endpoints.%s: %w", name, err)
 			}
+			s.without(name, err)
 		}
 	}
 	if needed, spare = s.toOpen(); len(needed)+len(spare) == 0 {
@@ -98,10 +97,8 @@ func (s *Setup) checkEngine(ctx context.Context, resumed bool) error {
 		return errors.New("a role needs the gateway, and the config has no sandbox section")
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Realms.Realms)) {
-		if p := s.Realms.Realms[name].Pack.Sandbox; p != nil {
-			if err := noModelHost(s.Config.Endpoints, "the realm "+name, p.Egress); err != nil {
-				return orNewRun(err, resumed)
-			}
+		if err := RefusedRealm(s.Config, s.Realms.Realms[name]); err != nil {
+			return orNewRun(err, resumed)
 		}
 	}
 	byUmbrella := s.byUmbrella(sortedUnique(slices.Concat(s.projectLeaves(), s.Create)))
@@ -123,6 +120,24 @@ func (s *Setup) checkEngine(ctx context.Context, resumed bool) error {
 		return fmt.Errorf("the gateway's image %s is not there; build it: %s", gleipnir.Image(), s.buildCommand())
 	}
 	return nil
+}
+
+// RefusedRealm says why a run with a gateway does not take the realm r: it opens the host of an endpoint. It is nil for one
+// that it takes.
+func RefusedRealm(f *schema.Factory, r *realm.Realm) error {
+	if r.Pack.Sandbox == nil {
+		return nil
+	}
+	return noModelHost(f.Endpoints, "the realm "+r.Name, r.Pack.Sandbox.Egress)
+}
+
+// RefusedServer says why no gateway could reach the server of e, which is on this machine: there is no place for its
+// socket. It is nil for a server elsewhere, and when there is a place.
+func RefusedServer(e schema.Endpoint) error {
+	if !e.OnThisMachine() {
+		return nil
+	}
+	return relay.Check(runtimeFolder(), aRunID)
 }
 
 // runtimeFolder is where the sockets to the servers of this machine are.
@@ -179,11 +194,11 @@ func noModelHost(endpoints map[string]schema.Endpoint, whose string, hosts []str
 		if name == "" {
 			continue
 		}
-		what := "the host of endpoints." + name
+		what, other := "the host of endpoints."+name, "take endpoints."+name+" out of the config, or, if the realm needs something else at that host, serve that under another name; else "
 		if _, known := schema.KnownEndpoint(name); known {
-			what = h
+			what, other = h, ""
 		}
-		return fmt.Errorf("%s opens %s to a sandbox, which a run with a gateway reaches through the gateway alone: take the host out", whose, what)
+		return fmt.Errorf("%s opens %s to a sandbox, which a run with a gateway reaches through the gateway alone: %stake the host out", whose, what, other)
 	}
 	return nil
 }
@@ -201,7 +216,7 @@ func orNewRun(err error, resumed bool) error {
 func noTakenName(endpoints map[string]schema.Endpoint, svcs []gungnir.Service) error {
 	for _, v := range svcs {
 		if name := hostOf(endpoints, v.Name); name != "" {
-			return fmt.Errorf("a service has the name of the host of endpoints.%s, which a sandbox reaches through the gateway alone: give it another", name)
+			return fmt.Errorf("a service has the name of the host of endpoints.%[1]s, which a sandbox reaches through the gateway alone: give it another, or take endpoints.%[1]s out of the config", name)
 		}
 		if gateway.IsHost(v.Name) {
 			return fmt.Errorf("a service is named %s, and names that begin so are those of the run's gateways: give it another", v.Name)

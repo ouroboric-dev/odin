@@ -975,8 +975,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - `ygg run --dry-run` prints that table and starts nothing (`run.Look`). It refuses what a run refuses for its config, its
   graph and its places, and makes no copy, run folder or container, asks for no credential and leaves no process that
   waits. The project's pin of a graph or of libraries counts, as for a run, which is refused for it before the project is
-  copied (`readGraph`). It does not look at the brief, the item, the design, the resources, the prompts and repositories that
-  the graph names, the realms or the credentials, and says so. With `--json` it also gives the
+  copied (`readGraph`). It refuses too what the gateways of the run would, by the functions of a run (`run.RefusedRealm`,
+  `run.RefusedServer`): a realm that the project pins, or the graph's own pack, which opens the host of an endpoint, and a server on this
+  machine when the runtime folder cannot hold its socket. It does not read the umbrellas below the project. It does not look at the brief, the item, the design, the resources, the prompts and repositories that
+  the graph names, the rest of the realms or the credentials, and says so. With `--json` it also gives the
   other endpoints that could serve each step, and how many of its sessions may run side by side. A run that only this
   build of `ygg` cannot do yet is shown, with the reason why it would be refused.
 - Builds the adapter of each step in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
@@ -1865,7 +1867,8 @@ sandbox opens no host of a provider.
   on after the model is changed in `factory.yaml`, since a resume takes a changed config.
   The hosts are those of `claude`, of `openrouter` and of every endpoint of the config, also of one that serves no step, at
   any port, for each realm of the run and the services of each umbrella. A message names the operator's own server as
-  `endpoints.<name>`, never by its address. It is the name that is compared: another name of the same machine is not seen.
+  `endpoints.<name>`, never by its address, and says that the endpoint can go from the config too. `ygg doctor` warns of such a realm in `realms.dir`, and of a runtime folder that
+  cannot hold the socket, for each endpoint that could serve a role, and `ygg run --dry-run` refuses both. It is the name that is compared: another name of the same machine is not seen.
 
 - **For each `ygg` that works on the run, and only when a step needs one.** Without such a step nothing is looked up and
   the engine is not asked. `gateway.Open` opens all of them in one call, before the first sandbox that can hold a

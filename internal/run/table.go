@@ -151,15 +151,57 @@ func (t *Table) Lines() []string {
 // Table is the table of the run's steps.
 func (s *Setup) Table() *Table { return newTable(s.Config, s.graphName(), s.Steps) }
 
-// Look says who would do each step of a new run and where, and refuses what CheckGraph refuses. It starts nothing and writes nothing, and no credential is asked for. u is as for CheckGraph.
+// Look says who would do each step of a new run and where. It refuses what CheckGraph refuses, and what the gateways of the
+// run would refuse of the realms that u and the graph's pack name, and of the servers of this machine. It starts nothing and writes nothing, and no credential is asked for. u is as for CheckGraph.
 func Look(o Options, u *schema.Umbrella) (*Table, error) {
 	c, err := readGraph(o, u)
 	if err != nil {
 		return nil, err
 	}
+	if err := c.refusedByGateways(u); err != nil {
+		return nil, err
+	}
 	t := newTable(c.cfg, c.name, c.steps)
 	t.Notes = slices.Concat(c.notes, choiceNotes(c.cfg, o.Config, c.name, c.steps))
 	return t, nil
+}
+
+// refusedByGateways makes the refusals of checkGateway that need no run. A realm that cannot be loaded is left to the run, and so
+// are the umbrellas below u, which are not read here.
+func (c *checked) refusedByGateways(u *schema.Umbrella) error {
+	at := (&Setup{Steps: c.steps}).Endpoints()
+	if len(at) == 0 {
+		return nil
+	}
+	var realms []*realm.Realm
+	if c.pack != nil && c.pack.Pack.HoldsRecipe() {
+		realms = append(realms, c.pack)
+	}
+	if u != nil && c.cfg.Realms != nil {
+		store := &realm.Store{Dir: c.cfg.Realms.Dir, Kind: "realm"}
+		pins := u.Pins()
+		if p, ok := u.RuntimePin(); ok {
+			pins = append(pins, p)
+		}
+		for _, p := range pins {
+			if dir, err := store.Find(p.Realm); err == nil {
+				if r, err := realm.Load(dir); err == nil {
+					realms = append(realms, r)
+				}
+			}
+		}
+	}
+	for _, r := range realms {
+		if err := RefusedRealm(c.cfg, r); err != nil {
+			return err
+		}
+	}
+	for _, name := range at {
+		if err := RefusedServer(c.cfg.Endpoints[name]); err != nil {
+			return fmt.Errorf("endpoints.%s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // GraphOfLibrary is the library graph name as a new run of project would run it: with the parameters of the config f

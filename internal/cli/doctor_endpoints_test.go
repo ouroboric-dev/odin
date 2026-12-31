@@ -69,9 +69,11 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 				"OK    endpoints.home: its list has the models of its entry (1)",
 			}},
 		{"names that are paths", "home: { url: '" + gone + "', paid: false, models: { " + strings.Join([]string{model("a", ", as: /srv/made-up/a.gguf"), model("b", ", as: weights/b.GGUF"),
-			model("c", `, as: 'C:\\made-up\\c'`), model("d", ", as: ./d"), model("e", ", as: made-up/e"), model("f", ", as: f.gguf")}, ", ") + " } }",
-			[]string{path("a"), path("b"), path("c"), path("d"),
+			model("c", `, as: 'C:\\made-up\\c'`), model("d", ", as: ./d"), model("e", ", as: made-up/e"), model("f", ", as: f.gguf"), model("g", ", as: ~/g")}, ", ") + " } }",
+			[]string{path("a"), path("b"), path("c"), path("d"), path("g"),
 				"WARN  endpoints.home: its models are not checked: its answer is no list of models: is its url that of a server which speaks openai?"}},
+		{"a name of openrouter's that looks like one", "openrouter: { models: { " + model("a", ", as: made-up/a.gguf, price: { input: 1, output: 2 }") + " } }",
+			[]string{"WARN  endpoints.openrouter.models.a: the list of the endpoint does not have it, so nothing of it is checked: its as must be the name in the list, which ygg endpoint models openrouter --config CONFIG prints"}},
 		{"claude", "claude: {}",
 			[]string{"SKIP  endpoints.claude: its models are not checked: it gives its list only with a credential, and ygg sends none for a list"}},
 		{"one that wants a credential, and has none", "home: { url: '" + closed + "', paid: false }",
@@ -348,5 +350,60 @@ func TestDoctorAsksForTheGatewaysImage(t *testing.T) {
 		if got := strings.Contains(out, "ERROR gateway: the image "+gleipnir.Image()+" is missing; build it: ygg sandbox build "); got != c.wanted {
 			t.Errorf("%s: asked for: %v, want %v\n%s", name, got, c.wanted, out)
 		}
+	}
+}
+
+// A realm that every run with a gateway refuses is not called good, and neither is a server of this machine that no socket
+// can lead to: both by the functions of the run.
+//
+// serial: sets XDG_RUNTIME_DIR.
+func TestDoctorSaysWhatTheGatewaysOfARunWouldRefuse(t *testing.T) {
+	ownRuntime(t)
+	good := os.Getenv("XDG_RUNTIME_DIR")
+	store := t.TempDir()
+	for name, egress := range map[string]string{"closed": "proxy.golang.org", "open": "models.example"} {
+		if err := os.Mkdir(filepath.Join(store, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(store, name, "pack.yaml"), "name: "+name+"\nversion: 0.1.0\nsandbox:\n  stack: "+nodeStack+"\n  egress: ["+egress+"]\n")
+	}
+	const (
+		refused  = "WARN  realms: a run with a gateway refuses it: the realm open opens the host of endpoints.far to a sandbox"
+		noSocket = "WARN  endpoints.near: a run that takes a model there is refused: the socket of a model server: XDG_RUNTIME_DIR is not set"
+		long     = "WARN  endpoints.near: a run that takes a model there is refused: the socket of a model server: "
+		both     = " (closed 0.1.0, open 0.1.0)"
+	)
+	for name, c := range map[string]struct {
+		role, runtime string
+		want, not     []string
+	}{
+		"a realm that opens a host": {"{ agent: opencode, model: made-up }", good, []string{refused, "OK    realms: " + store + " (closed 0.1.0)"}, []string{"a model there is refused"}},
+		"no runtime folder":         {"{ agent: opencode, model: made-up }", "", []string{refused, noSocket}, []string{"endpoints.far: a run"}},
+		"too long a path":           {"{ agent: opencode, model: made-up }", "/" + strings.Repeat("r", 100), []string{long}, nil},
+		"no role needs a gateway":   {"", "", []string{"OK    realms: " + store + both}, []string{"is refused", "refuses it"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_RUNTIME_DIR", c.runtime)
+			dir, config := project(t, "script.yaml", paid)
+			server := func(url string) string {
+				return "{ url: '" + url + "', paid: false, models: { made-up: { context: 8192, output: 1024 } } }\n"
+			}
+			if c.role != "" {
+				c.role = "  reviewer: " + c.role + "\n"
+			}
+			put(t, config, "endpoints:\n  near: "+server("http://127.0.0.1:1/v1")+"  far: "+server("https://models.example/v1")+"realms:\n  dir: "+store+"\n"+
+				strings.Replace(read(t, config), "roles:\n", "roles:\n"+c.role, 1))
+			out := doctorWith(t, nil, "--project", dir, "--config", config)
+			for _, want := range c.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("no %q in\n%s", want, out)
+				}
+			}
+			for _, not := range append(c.not, "models.example") {
+				if strings.Contains(out, not) {
+					t.Errorf("%q in\n%s", not, out)
+				}
+			}
+		})
 	}
 }

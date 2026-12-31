@@ -361,7 +361,8 @@ type checked struct {
 	cfg   *schema.Factory
 	name  string
 	steps []Step
-	notes []string // of the libraries
+	notes []string     // of the libraries
+	pack  *realm.Realm // the graph's own, nil for a graph of a library
 }
 
 func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
@@ -371,6 +372,7 @@ func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
 	}
 	var notes []string
 	name, graph := o.Graph, (*schema.Graph)(nil)
+	var pack *realm.Realm
 	if lib {
 		if err := refuseGraphPin(u, o.Project, o.Graph); err != nil {
 			return nil, err
@@ -392,8 +394,7 @@ func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
 		if err != nil {
 			return nil, err
 		}
-		pack, err := realm.Load(dir)
-		if err != nil {
+		if pack, err = realm.Load(dir); err != nil {
 			return nil, err
 		}
 		if pack.Pack.Graph == "" {
@@ -416,7 +417,7 @@ func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &checked{cfg, name, steps, notes}, nil
+	return &checked{cfg, name, steps, notes, pack}, nil
 }
 
 func noGraph(pack *realm.Realm) error {

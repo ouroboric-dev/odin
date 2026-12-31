@@ -363,6 +363,17 @@ func TestTheNamesThatAreTheGateways(t *testing.T) {
 	if err := noModelHost(own, "x", []string{"proxy.golang.org", "docs.anthropic.com", "www.models.example"}); err != nil {
 		t.Error(err)
 	}
+	// An endpoint of the operator's own can go too. One that ygg knows is refused whatever the config has.
+	const other = "take endpoints.home out of the config"
+	if err := noModelHost(own, "x", []string{"models.example"}); !strings.Contains(err.Error(), other) || !strings.Contains(err.Error(), "under another name") || !strings.Contains(err.Error(), "take the host out") {
+		t.Errorf("the ways out: %v", err)
+	}
+	if err := noModelHost(own, "x", []string{"openrouter.ai"}); strings.Contains(err.Error(), "out of the config") {
+		t.Errorf("a way that leads nowhere: %v", err)
+	}
+	if err := noTakenName(own, []gungnir.Service{{Name: "rack"}}); !strings.Contains(err.Error(), "take endpoints.rack out of the config") {
+		t.Errorf("the ways out: %v", err)
+	}
 	for _, name := range []string{"ygg-gateway", "ygg-gateway-claude", "YGG-Gateway-home"} {
 		if err := noTakenName(own, []gungnir.Service{{Name: "postgres"}, {Name: name}}); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("a service %s of a gateway's name: %v", name, err)
