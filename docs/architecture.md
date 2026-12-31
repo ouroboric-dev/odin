@@ -2084,6 +2084,8 @@ The rows for the provider's 401, 403 and 429 are those of `claude`. At any other
   refuse again: the message says so, and the hint to
   resume is not printed under it.
 - **The message of a pause** gives the header's value, and says that a quota is used up only for `rejected`.
+- **Which gateway.** What the ledger and `run.json` keep of a gateway names its endpoint, since a run can have several. The same
+  warning of two endpoints is kept for each.
 - **Warnings.** A run that is done ends with one warning for each thing that a session was refused and still
   succeeded, and for each request to count tokens that was refused or failed. A report keeps 200 refusals and 200
   failed counts of a session, and a run keeps 50 warnings; one line says how many more there were. A warning has no

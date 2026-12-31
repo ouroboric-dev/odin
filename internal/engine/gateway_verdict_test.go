@@ -450,8 +450,8 @@ func TestHowAFailedSessionAtOpenAIIsJudged(t *testing.T) {
 		"its tokens, with a request open":              {"token-limit", "over its limit", atHome, leftAfter, run.StatusDone, "", 2},
 		"at claude":                                    {"agent", stalled, func(*run.Run) {}, leftAfter, run.StatusDone, "", 2},
 		// The program waited for its next try.
-		"no connection":                      {"agent", stalled, atHome, refused, run.StatusDone, "the connection to the provider broke", 1},
-		"no connection, after a good answer": {"agent", stalled, atHome, afterGood, run.StatusDone, "the connection to the provider broke", 1},
+		"no connection":                      {"agent", stalled, atHome, refused, run.StatusDone, "the connection to the endpoint home broke", 1},
+		"no connection, after a good answer": {"agent", stalled, atHome, afterGood, run.StatusDone, "the connection to the endpoint home broke", 1},
 		"a 503":                              {"agent", stalled, atHome, answered(503, ""), run.StatusDone, "answers this session with 503", 1},
 		"a 429":                              {"agent", stalled, atHome, answered(429, ""), run.StatusDone, "answers this session with 429", 1},
 		"a 402":                              {"agent", stalled, atHome, answered(402, ""), run.StatusPaused, "answers this session with 402", 1},
@@ -1196,5 +1196,58 @@ func TestAGiveUpLeavesASessionWithNoneOfItsOwn(t *testing.T) {
 	}
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 		t.Errorf("Advance() = %+v, %v", out, err)
+	}
+}
+
+// A run can have several gateways, so a line that a run keeps names the endpoint of its own, and one that two of them say
+// alike is kept for each.
+func TestWhatAGatewaySaidNamesItsEndpoint(t *testing.T) {
+	t.Parallel()
+	refused := refusedReport("a model", "other", 403)
+	died := gateway.Report{Ended: &gateway.Ended{}, Died: errors.New("made up"), Asked: true}
+	gone := gateway.Report{Gone: errors.New("made up"), Asked: true}
+	for name, c := range map[string]struct {
+		report gateway.Report
+		want   string // %s is the endpoint
+	}{
+		"a refusal":     {refused, `the gateway of %s refused a model: "other"`},
+		"it ended":      {gone, "the gateway of %s ended while the session ran"},
+		"started again": {died, "the gateway of %s ended while the session ran"},
+		"no report":     {gateway.Report{NoReport: true, Asked: true}, "the gateway of %s did not report the session's end in time"},
+		"a cut":         {cutWith(0), "the connection to the endpoint %s broke"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for at, place := range map[string]func(*run.Run){"home": atHome, "claude": atClaude} {
+				if name == "a cut" && at == "claude" {
+					continue
+				}
+				r, _, _, _ := judgedAt(t, place, failStep("agent", words), c.report)
+				if text, want := ledgerText(t, r), fmt.Sprintf(c.want, at); !strings.Contains(strings.ReplaceAll(text, `\"`, `"`), want) {
+					t.Errorf("the ledger lacks %q:\n%s", want, text)
+				}
+			}
+		})
+	}
+
+	r, _ := smallRun(t, "a")
+	count := gateway.Report{Refused: refused.Refused, CountFailed: []gateway.Answer{{Path: countPath, Status: 500}}}
+	for _, at := range []string{"home", "rack", "home"} {
+		gatewayWarnings(r, run.Step{Endpoint: at}, count, true)
+	}
+	kept := r.State.GatewayWarnings
+	if len(kept) != 4 || r.State.GatewayWarningsLeft != 0 {
+		t.Fatalf("kept %d warnings, want 2 for each of 2 endpoints: %q", len(kept), kept)
+	}
+	for i, want := range []string{"the gateway of home refused", "a request to " + countPath + " at home was", "the gateway of rack refused", "a request to " + countPath + " at rack was"} {
+		if !strings.HasPrefix(kept[i], want) {
+			t.Errorf("warning %d is %q, want it to begin with %q", i, kept[i], want)
+		}
+	}
+}
+
+func atClaude(r *run.Run) {
+	for i := range r.Setup.Steps {
+		r.Setup.Steps[i].Endpoint = schema.EndpointClaude
 	}
 }
