@@ -14,5 +14,7 @@ guarded:
     why: the gates that land a branch and move a pointer, where the guardrail check is asked
   - path: internal/leaf/**
     why: the leaf's hardening, which refuses a rewritten .git or a planted repository
+  - path: internal/relay/**
+    why: the socket through which a gateway's container reaches one server of the operator's machine
   - path: .github/workflows/**
     why: the required checks
