@@ -140,7 +140,7 @@ func (r *Run) writeText(w io.Writer, c *PerRunCap) {
 		}
 	}
 	if r.SmallRequests != nil {
-		fmt.Fprintf(w, "\nsmall requests: %s\n", costText(*r.SmallRequests))
+		tell(w, "\nsmall requests: %s\n", costText(*r.SmallRequests))
 	}
 	if len(r.Tasks) > 0 {
 		fmt.Fprintln(w, "\ntasks:")

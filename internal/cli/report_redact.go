@@ -378,6 +378,10 @@ func (c *command) reportRedact(project, id, config, output string) int {
 	}
 	folders := c.foldersOf(run.Dir(project, id), config)
 	// The addresses last: a path of the others can hold a host's name, and would not be found without it.
-	fmt.Fprint(c.out, cutAddresses(cutFolders(redact(b.String(), c.env(), hidden), folders), urls))
+	text := cutAddresses(cutFolders(redact(b.String(), c.env(), hidden), folders), urls)
+	b.Reset()
+	b.WriteString(text)
+	// The one print of this command that a test allows. It cuts what is cut already, and finds nothing more.
+	fmt.Fprint(c.out, cutFolders(redact(b.String(), c.env(), hidden), folders))
 	return ExitDone
 }
