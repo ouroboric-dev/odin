@@ -90,6 +90,15 @@ func released(ctx context.Context, wait func()) {
 	wait()
 }
 
+// locked runs do, which touches the run's state, with that lock held, inside a released.
+func locked(ctx context.Context, do func()) {
+	if p, _ := ctx.Value(fanPoolKey{}).(*fanPool); p != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+	}
+	do()
+}
+
 // startAlone runs up, the start of a session's sandbox, with the lock of the sessions that run together let go, and
 // with no other start of theirs at the same time: their agents run side by side, but their sandboxes start one after
 // another, each waited for until it is up (B-369: three starts in the same instant made rootless podman fail one,

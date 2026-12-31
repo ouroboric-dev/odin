@@ -268,20 +268,18 @@ func gatewayWarnings(r *run.Run, rep gateway.Report, succeeded bool) {
 
 const countPath = "/v1/messages/count_tokens"
 
-// beginAtGateway starts one try of the session at the gateway of its endpoint, when the run has one and the step needs it.
-// The cost of the small requests that it asked for first is added to small.
-func beginAtGateway(ctx context.Context, r *run.Run, sp sessionSpec, small *gungnir.Usage) (run.GatewaySession, error) {
-	if r.Gateway == nil {
-		return nil, nil //nolint:nilnil // no gateway: the adapter alone judges
-	}
+// beforeSessions runs do before the first session, unless a token is rejected already.
+func beforeSessions(ctx context.Context, r *run.Run, do func() error) error {
 	select {
 	case <-r.Gateway.Rejected():
-		return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{rejectedMessage(r, ""), true}}
+		return &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{rejectedMessage(r, ""), true}}
 	default:
 	}
-	if err := r.BeforeSessions(ctx, func() error { return askSmall(ctx, r, small) }); err != nil {
-		return nil, err
-	}
+	return r.BeforeSessions(ctx, do)
+}
+
+// beginAtGateway starts one try of the session at the gateway of its endpoint, when the step needs it.
+func beginAtGateway(ctx context.Context, r *run.Run, sp sessionSpec) (run.GatewaySession, error) {
 	s, err := r.Gateway.Begin(ctx, sp.key, sp.step)
 	if err != nil {
 		return nil, atGateway(ctx, err)

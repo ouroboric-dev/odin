@@ -287,6 +287,10 @@ func TestWhatWasSentIsBounded(t *testing.T) {
 	if all := addSent(addSent(r.Sent[:200:200], one), one); all[200].N != 2 || one.Spent.Tokens.Input != 7 || cost != 0.5 {
 		t.Errorf("a sum changed the answer that began it: %+v, %v", one.Spent.Tokens, cost)
 	}
+	zero := Answer{Status: 200, Size: 1, Spent: &Spent{Tokens: &Tokens{}, Cost: &cost}} // it says nothing, and is no part of a sum that does
+	if all := addSent(addSent(r.Sent[:200:200], one), zero); len(all) != 202 || all[201].Spent.Tokens != nil || zero.Spent.Tokens == nil {
+		t.Errorf("an answer of 0 tokens is summed with those that say some: %+v", all[200:])
+	}
 }
 
 // A cut at an endpoint that is not claude says what the provider answered, so it is a last answer without a report too.

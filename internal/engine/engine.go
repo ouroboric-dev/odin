@@ -228,7 +228,7 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 		}
 		var hs *hardStop
 		if errors.As(err, &hs) {
-			return stopHard(ctx, r, n, hs)
+			return stopHard(ctx, r, n, withUnseen(r, hs))
 		}
 		var p *pause
 		if errors.As(err, &p) {

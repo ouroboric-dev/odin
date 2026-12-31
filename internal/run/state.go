@@ -192,6 +192,8 @@ type State struct {
 	// a run that is done ends with them.
 	GatewayWarnings     []string `json:"gateway_warnings,omitempty"`
 	GatewayWarningsLeft int      `json:"gateway_warnings_left,omitempty"` // refusals and failed requests past those, which may repeat one
+	// UnseenUSD is the part of the billed dollars that is an estimate for requests that may have been open when a gateway ended.
+	UnseenUSD float64 `json:"unseen_usd,omitempty"`
 }
 
 // PartRecord is a part of the plan and how far it is with the others (change changes-across-repositories, R11). It is the one record

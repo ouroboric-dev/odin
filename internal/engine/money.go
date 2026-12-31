@@ -5,10 +5,14 @@ package engine
 // nearly always too high, and never taken as 0. docs/architecture.md §Gateway.
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -18,6 +22,9 @@ const smallNode = "small-requests"
 
 // smallBytes is more than a small request has: the size of one whose gateway ended before it said it.
 const smallBytes = 1 << 10
+
+// smallAnswer is the longest answer, in tokens, that a small request asks for (Gleipnir's gateway).
+const smallAnswer = 16
 
 // place is where a step's money is counted: its endpoint and what the config says of its model there.
 type place struct {
@@ -84,31 +91,102 @@ func withCost(s *run.Setup, st run.Step, u gungnir.Usage, rep gateway.Report) gu
 	}
 	u.CostUSD, u.CostEstimated, u.BilledUSD = 0, false, 0
 	program := p.atPrice(u.InTok, u.CacheTok, 0, u.OutTok)
+	u = moreTokens(u, rep.Sent)
 	for _, a := range rep.Sent {
 		usd, estimated := p.cost(a.Answer, a.N)
 		p.add(&u, usd, estimated)
 	}
-	for _, a := range rep.Confirms {
-		usd, estimated := p.cost(gateway.Answer{Status: a.Status, Size: a.Size, Spent: a.Spent}, 1)
-		p.add(&u, usd, estimated)
-	}
-	// Requests can be missing from the reports of a gateway that ended or gave none. The larger counts, and with it one
-	// request more: neither has the one that was open then. Its size is not known, so it is that of the session's largest.
-	if rep.Gone != nil || rep.NoReport || rep.Restarted {
+	// Requests can be missing from the reports of a gateway that ended or gave none: the larger counts, and with it one
+	// request more, since neither has the one that was open then.
+	if lost(rep) {
 		p.add(&u, max(0, program-u.CostUSD), p.model.Price != nil)
-		size := 0
-		for _, a := range rep.Sent {
-			if a.N == 1 {
-				size = max(size, a.Size)
+		p.add(&u, openRequest(s, st, rep), p.model.Price != nil)
+	}
+	for _, a := range rep.Confirms { // the program knows nothing of these, so they come on top of the larger
+		of := p
+		for name, m := range s.Config.Endpoints[st.Endpoint].Models {
+			if a.Model == cmp.Or(m.As, name) {
+				of.model = m // it was sent for this one, which can be another step's
 			}
 		}
-		if size == 0 {
-			size = p.model.Context
-		}
-		usd, estimated := p.cost(gateway.Answer{Size: size}, 1)
-		p.add(&u, usd, estimated)
+		of = of.small()
+		usd, estimated := of.cost(gateway.Answer{Status: a.Status, Size: a.Size, Spent: a.Spent}, 1)
+		of.add(&u, usd, estimated)
 	}
 	return u
+}
+
+// lost says that a request can be missing from rep.
+func lost(rep gateway.Report) bool { return rep.Gone != nil || rep.NoReport || rep.Restarted }
+
+// openRequest is the estimate for the request that may have been open when the gateway of a session ended. Its size is not
+// known, so it is that of the session's largest.
+func openRequest(s *run.Setup, st run.Step, rep gateway.Report) float64 {
+	p, ok := placeOf(s, st)
+	if !ok || !lost(rep) {
+		return 0
+	}
+	size := 0
+	for _, a := range rep.Sent {
+		if a.N == 1 {
+			size = max(size, a.Size)
+		}
+	}
+	if size == 0 {
+		size = p.model.Context
+	}
+	usd, _ := p.cost(gateway.Answer{Size: size}, 1)
+	return usd
+}
+
+// sayUnseen says in the ledger and on the terminal what openRequest added to the cost of the session key.
+func sayUnseen(r *run.Run, st run.Step, key string, rep gateway.Report) error {
+	usd := openRequest(r.Setup, st, rep)
+	if usd == 0 {
+		return nil
+	}
+	if r.Setup.Paid(st) {
+		r.State.UnseenUSD += usd
+	}
+	line := fmt.Sprintf("the gateway of endpoints.%s ended while the session %s ran, or gave no report: $%.4f more is counted for a request that may have been open then, and nearly always too much", st.Endpoint, key, usd)
+	if r.Say != nil {
+		r.Say(line)
+	}
+	return r.Log(gungnir.Event{Name: gungnir.EventBudgetWarning, Node: key, Note: line})
+}
+
+// withUnseen is the stop h, which says how much of the dollars of its cap is an estimate for such requests. The day's
+// journal does not have it of other runs.
+func withUnseen(r *run.Run, h *hardStop) *hardStop {
+	c, ok := jormungandr.IsCap(h.err)
+	if !ok || c.Dimension != gungnir.CapUSD || r.State.UnseenUSD == 0 {
+		return h
+	}
+	out := *h
+	out.err = fmt.Errorf("%w. This run counted $%.4f for requests that may have been open when a gateway ended. That is an estimate, nearly always too high", h.err, r.State.UnseenUSD)
+	return &out
+}
+
+// moreTokens is u with the tokens that the gateway reported, when they are more than the program said. At a server that is
+// not paid the caps in tokens are the only ones, and a program can end without saying what it used.
+func moreTokens(u gungnir.Usage, sent []gateway.Sent) gungnir.Usage {
+	var in, out, cached int64
+	for _, a := range sent {
+		if a.Spent != nil && a.Spent.Tokens != nil {
+			t := a.Spent.Tokens
+			in, out, cached = in+max(0, t.Input-t.Cached), out+t.Output, cached+t.Cached
+		}
+	}
+	if in+out > u.CapTokens() {
+		u.InTok, u.OutTok, u.CacheTok = in, out, cached
+	}
+	return u
+}
+
+// small is p for a small request: its answer is no longer than what it asks for.
+func (p place) small() place {
+	p.model.Output = min(p.model.Output, smallAnswer)
+	return p
 }
 
 // costOfSmall is what the small request for st cost, with those that had no answer.
@@ -118,12 +196,9 @@ func costOfSmall(s *run.Setup, st run.Step, a *gateway.Small) gungnir.Usage {
 	if a == nil || !ok {
 		return u
 	}
+	p = p.small()
 	if a.Size > 0 { // it was sent
-		status := a.Status
-		if status == 429 || status == 503 {
-			status = 0 // it was tried again, and the last try may have been cut with this status kept: then no figure is known
-		}
-		usd, estimated := p.cost(gateway.Answer{Status: status, Size: a.Size, Spent: a.Spent}, 1)
+		usd, estimated := p.cost(gateway.Answer{Status: a.Status, Size: a.Size, Spent: a.Spent}, 1)
 		p.add(&u, usd, estimated)
 	}
 	if a.Lost > 0 {
@@ -133,25 +208,30 @@ func costOfSmall(s *run.Setup, st run.Step, a *gateway.Small) gungnir.Usage {
 	return u
 }
 
-// beginCounted starts one try of the session at its gateway, as beginAtGateway does, and counts the small requests that came
-// before it. They can reach a cap by themselves, and the session then does not start.
-func beginCounted(ctx context.Context, r *run.Run, sp sessionSpec) (run.GatewaySession, error) {
-	var small gungnir.Usage
-	var gs run.GatewaySession
-	var err error
-	released(ctx, func() { gs, err = beginAtGateway(ctx, r, sp, &small) })
-	if small == (gungnir.Usage{}) {
-		return gs, err
+// beginCounted starts one try of the session at its gateway, as beginAtGateway does, after the small requests that come
+// before the first one. They count before any session goes on, and can reach a cap by themselves: then none starts.
+func beginCounted(ctx context.Context, r *run.Run, sp sessionSpec) (gs run.GatewaySession, err error) {
+	if r.Gateway == nil {
+		return nil, nil //nolint:nilnil // no gateway: the adapter alone judges
 	}
-	serr := r.Spend(smallNode, small)
-	if hit := r.Meter().Check(); serr == nil && hit != nil {
-		serr = hit
+	released(ctx, func() {
+		err = beforeSessions(ctx, r, func() error {
+			var small gungnir.Usage
+			err := askSmall(ctx, r, &small)
+			if small == (gungnir.Usage{}) {
+				return err
+			}
+			var serr error
+			locked(ctx, func() { serr = errors.Join(r.Spend(smallNode, small), r.Save()) })
+			return cmp.Or(err, serr)
+		})
+	})
+	if err != nil {
+		return nil, err
 	}
-	if err != nil || serr == nil {
-		return gs, err
+	if hit := r.Meter().Check(); hit != nil {
+		return nil, hit
 	}
-	if gs != nil {
-		released(ctx, func() { gs.Finish(context.WithoutCancel(ctx)) })
-	}
-	return nil, serr
+	released(ctx, func() { gs, err = beginAtGateway(ctx, r, sp) })
+	return gs, err
 }

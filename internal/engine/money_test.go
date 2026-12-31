@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,6 +23,9 @@ func homeModel() schema.EndpointModel {
 
 // longest is what an answer of homeModel costs that is as long as it can be.
 const longest = 0.03
+
+// shortest is what the answer to a small request costs at most: 16 tokens.
+const shortest = 0.000048
 
 // known is what an endpoint said of an answer: input holds the cached and the written ones.
 func known(input, cached, write, output int64, cost *float64) *gateway.Spent {
@@ -83,8 +88,8 @@ func checkCosts(t *testing.T, cases map[string]costCase) {
 		if !near(got.CostUSD, c.want) || got.CostEstimated != c.estimated || !near(got.BilledUSD, billed) {
 			t.Errorf("%s: $%v, estimated %v, billed $%v; want $%v, %v, $%v", name, got.CostUSD, got.CostEstimated, got.BilledUSD, c.want, c.estimated, billed)
 		}
-		if got.InTok != printed.InTok || got.OutTok != printed.OutTok || got.CacheTok != printed.CacheTok || got.Turns != printed.Turns {
-			t.Errorf("%s: the tokens and turns changed: %+v", name, got)
+		if got.CapTokens() < printed.CapTokens() || got.Turns != printed.Turns {
+			t.Errorf("%s: fewer tokens, or other turns: %+v", name, got)
 		}
 	}
 }
@@ -109,8 +114,8 @@ func TestWhatASessionCosts(t *testing.T) {
 		"a sum counts each of its requests":             {"home", many, priced + 0.3 + 5*longest, true},
 		"nothing was asked":                             {"home", sentReport(), 0, false},
 		"openrouter: a small request to confirm a 401":  {"openrouter", confirming(sentReport(withCosts(0.25)), 200, &gateway.Spent{Cost: usd(0.5)}), 0.75, false},
-		"home: such a one with no figures":              {"home", confirming(sentReport(), 200, &gateway.Spent{}), 0.0005 + longest, true},
-		"home: such a one with no answer in time":       {"home", confirming(sentReport(), 0, nil), 0.0005 + longest, true},
+		"home: such a one with no figures":              {"home", confirming(sentReport(), 200, &gateway.Spent{}), 0.0005 + shortest, true},
+		"home: such a one with no answer in time":       {"home", confirming(sentReport(), 0, nil), 0.0005 + shortest, true},
 		"home: such a one that the server refused, too": {"home", confirming(sentReport(), 401, &gateway.Spent{}), 0, false},
 	})
 }
@@ -201,14 +206,104 @@ func TestAGatewayThatDied(t *testing.T) {
 	}
 	gone := func(r *gateway.Report) { r.Gone = errors.New("made up") }
 	checkCosts(t, map[string]costCase{
-		"home: the program's tokens are more":       {"home", with(whole(few), gone), program + open, true},
-		"home: the reports are more":                {"home", with(whole(lots), gone), 0.093 + open, true},
-		"openrouter: the program's tokens are more": {"openrouter", with(whole(&gateway.Spent{Cost: usd(0.01)}), gone), program + open, true},
-		"openrouter: the reported costs are more":   {"openrouter", with(whole(&gateway.Spent{Cost: usd(0.5)}), gone), 0.5 + open, true},
-		"nothing was reported":                      {"home", gateway.Report{Gone: errors.New("made up")}, program + first, true},
-		"no report came":                            {"home", with(whole(few), func(r *gateway.Report) { r.NoReport = true }), program + open, true},
-		"the session went on after a restart":       {"home", with(whole(few), func(r *gateway.Report) { r.Restarted = true }), program + open, true},
-		"free":                                      {"free", with(whole(few), gone), program + open, true},
-		"bare":                                      {"bare", with(whole(few), gone), 0, false},
+		"home: the program's tokens are more":                 {"home", with(whole(few), gone), program + open, true},
+		"home: the reports are more":                          {"home", with(whole(lots), gone), 0.093 + open, true},
+		"openrouter: the program's tokens are more":           {"openrouter", with(whole(&gateway.Spent{Cost: usd(0.01)}), gone), program + open, true},
+		"openrouter: the reported costs are more":             {"openrouter", with(whole(&gateway.Spent{Cost: usd(0.5)}), gone), 0.5 + open, true},
+		"nothing was reported":                                {"home", gateway.Report{Gone: errors.New("made up")}, program + first, true},
+		"no report came":                                      {"home", with(whole(few), func(r *gateway.Report) { r.NoReport = true }), program + open, true},
+		"the session went on after a restart":                 {"home", with(whole(few), func(r *gateway.Report) { r.Restarted = true }), program + open, true},
+		"home: a small request to confirm a 401 comes on top": {"home", confirming(with(whole(few), gone), 200, &gateway.Spent{}), program + open + 0.0005 + shortest, true},
+		"free": {"free", with(whole(few), gone), program + open, true},
+		"bare": {"bare", with(whole(few), gone), 0, false},
 	})
+}
+
+// A confirmation is of the model that it was sent for, which can be another one than that of the session whose report has it.
+func TestAConfirmationOfAnotherModel(t *testing.T) {
+	t.Parallel()
+	s := setupAt()
+	dear := homeModel()
+	dear.As, dear.Price = "dear-q8", &schema.Price{Input: 10, Output: 30}
+	s.Config.Endpoints["home"].Models["glimmer"] = dear
+	st, _ := s.Step("home")
+	for model, want := range map[string]float64{"dear-q8": 0.04, "qwen": 0.004} {
+		rep := confirming(sentReport(), 200, known(1000, 0, 0, 1000, nil))
+		rep.Confirms[0].Model = model
+		if got := withCost(s, st, printed, rep); !near(got.CostUSD, want) {
+			t.Errorf("%s: $%v, want $%v", model, got.CostUSD, want)
+		}
+	}
+}
+
+// The caps in tokens are the only ones at a server that is not paid, so what the gateway reported counts there when it is
+// more than the program says, as after a program that ended with no usage.
+func TestTheTokensOfASession(t *testing.T) {
+	t.Parallel()
+	s := setupAt()
+	u := gungnir.Usage{InTok: 100, CacheTok: 5, OutTok: 10, Turns: 3}
+	rep := sentReport(whole(known(1000, 400, 100, 20, nil)), whole(nil), whole(known(500, 0, 0, 30, nil)))
+	for name, c := range map[string]struct {
+		at          string
+		u           gungnir.Usage
+		in, out, ca int64
+	}{
+		"the reports are more":     {"free", u, 1100, 50, 400},
+		"with a price":             {"home", u, 1100, 50, 400},
+		"openrouter":               {"openrouter", u, 1100, 50, 400},
+		"the program said nothing": {"free", gungnir.Usage{}, 1100, 50, 400},
+		"the program says more":    {"free", printed, printed.InTok, printed.OutTok, printed.CacheTok},
+	} {
+		st, _ := s.Step(c.at)
+		if got := withCost(s, st, c.u, rep); got.InTok != c.in || got.OutTok != c.out || got.CacheTok != c.ca || got.Turns != c.u.Turns {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	claude := run.Step{Name: "c", Endpoint: schema.EndpointClaude, Choice: schema.Choice{Agent: "claude-code", Model: "sonnet"}}
+	if got := withCost(s, claude, u, rep); got != u {
+		t.Errorf("claude: %+v, want what the program said", got)
+	}
+}
+
+// The estimate for a request that nobody saw is said where a person looks: in the ledger, on the terminal and at the cap.
+func TestTheEstimateForAnOpenRequestIsSaid(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: twoNodes, script: spendScript, budget: caps(100000, 100, 200000, 100)})
+	atPlaces(r, "home qwen", "home qwen")
+	r.Setup.Config.Endpoints = setupAt().Config.Endpoints
+	r.Setup.Config.Budget.PerRun.USD, r.Setup.Config.Budget.PerDay.USD = 0.03, 10
+	var said []string
+	r.Say = func(line string) { said = append(said, line) }
+	f := newFake()
+	rep := sentReport(whole(known(1000, 0, 0, 0, nil)))
+	rep.Restarted = true
+	f.reports["a"] = []gateway.Report{rep}
+	r.Gateway = f
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateBudgetCap {
+		t.Fatalf("Advance() = %+v, %v; want a stop at budget-cap", out, err)
+	}
+	const line = "the gateway of endpoints.home ended while the session a ran, or gave no report: $0.0310 more is counted for a request that may have been open then, and nearly always too much"
+	if n := strings.Count(ledgerText(t, r), line); n != 1 {
+		t.Errorf("the ledger says it %d times:\n%s", n, ledgerText(t, r))
+	}
+	if n := strings.Count(strings.Join(said, "\n"), line); n != 1 {
+		t.Errorf("the terminal says it %d times: %q", n, said)
+	}
+	page := pendingPage(t, r)
+	if !strings.Contains(page, "the per-run cap is reached: $") || !strings.Contains(page, "This run counted $0.0310 for requests that may have been open when a gateway ended. That is an estimate, nearly always too high") {
+		t.Errorf("the page of the cap does not say how much is such an estimate:\n%s", page)
+	}
+	if r = reopen(t, r); !near(r.State.UnseenUSD, 0.031) {
+		t.Errorf("run.json has $%v", r.State.UnseenUSD)
+	}
+}
+
+func pendingPage(t *testing.T, r *run.Run) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.Dir, "gates", fmt.Sprintf("%s-%d.md", r.State.Pending, r.State.Attempts[r.State.Pending])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
