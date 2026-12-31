@@ -335,3 +335,33 @@ func TestLoadTakesOnlyTheBytesThatWereChecked(t *testing.T) {
 		t.Errorf("Load() after done = %q", data)
 	}
 }
+
+// LoadOld takes a config from before endpoints for a command that starts nothing from it. A tracker's token is still
+// asked for with its command, so that command keeps the rule of the place.
+func TestLoadOld(t *testing.T) {
+	t.Parallel()
+	base, repo := outsideDir(t), t.TempDir()
+	mkdir(t, filepath.Join(repo, ".git"))
+	old := "credentials:\n  claude: { command: [op] }\n" + factory
+	tracker := old + "trackers:\n  - { project: a/b, kind: command, command: none, scope: a/b, token: { command: [op] } }\n"
+	for _, c := range []struct {
+		dir, text string
+		refused   bool
+	}{{base, old, false}, {repo, old, false}, {base, tracker, false}, {repo, tracker, true}, {repo, withCommand, true}} {
+		path := filepath.Join(c.dir, "factory.yaml")
+		if err := os.WriteFile(path, []byte(c.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, data, err := credentials.LoadOld(path, adapters.All)
+		if c.refused != errors.Is(err, credentials.ErrInRepository) || c.refused != (f == nil) || string(data) != c.text {
+			t.Errorf("LoadOld of %q in %s = %v, %v; want it refused: %v", c.text, c.dir, f, err, c.refused)
+		}
+	}
+	path := filepath.Join(base, "factory.yaml")
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if f, _, err := credentials.Load(path, adapters.All); err == nil || f != nil {
+		t.Errorf("Load of an old config = %v, %v; want it refused", f, err)
+	}
+}

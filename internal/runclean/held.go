@@ -210,7 +210,7 @@ func (p probe) Engine(runDir, named string) (string, string, error) {
 		}
 	}
 	defer done()
-	f, _, err := credentials.Load(from, adapters.All)
+	f, _, err := credentials.LoadOld(from, adapters.All)
 	switch {
 	case err != nil:
 		return config, "", err
