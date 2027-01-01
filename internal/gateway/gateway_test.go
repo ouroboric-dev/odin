@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -21,11 +22,15 @@ import (
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gleipnir/sandbox"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/programtest"
 )
 
 // The token of every test. It is made up.
 const madeUp = "made-up-token-0123456789abcdef"
+
+// The first line of the gateway for claude, in a run that is not strict.
+const firstLine = `{"endpoint":{"kind":"claude","credential":"` + madeUp + `","strict":false}}`
 
 // world is a fake engine and a fake gateway: what ygg ran and what it wrote, and what answers.
 type world struct {
@@ -58,6 +63,9 @@ type world struct {
 
 	addresses []netip.Addr
 	lookupErr error
+	subnets   map[string][]string // of the engine's networks; one that is made gets made, or 10.89.0.0/24
+	made      string
+	lists     string // what the engine says of them in place of these
 
 	// reply answers one line of ygg; nil gives the answers of a good gateway.
 	reply func(w *world, key string, value map[string]any, say func(string))
@@ -75,6 +83,7 @@ type world struct {
 
 func newWorld() *world {
 	return &world{internal: true, networks: map[string]bool{}, running: map[string]bool{},
+		subnets:   map[string][]string{"podman": {"10.88.0.0/16"}},
 		addresses: []netip.Addr{netip.MustParseAddr("192.0.2.7")}}
 }
 
@@ -154,10 +163,25 @@ func (w *world) podman(ctx context.Context, args ...string) (string, error) {
 			}
 		}
 		return strings.Join(out, "\n"), nil
+	case line == "network ls --format json":
+		if w.lists != "" {
+			return w.lists, nil
+		}
+		list := []map[string]any{}
+		for name, subnets := range w.subnets {
+			in := []map[string]string{}
+			for _, s := range subnets {
+				in = append(in, map[string]string{"subnet": s})
+			}
+			list = append(list, map[string]any{"name": name, "driver": "bridge", "subnets": in})
+		}
+		b, _ := json.Marshal(list)
+		return string(b), nil
 	case strings.HasPrefix(line, "network ls"):
 		return strings.Join(w.leftNetworks, "\n"), nil
 	case strings.HasPrefix(line, "network create"):
 		w.networks[last] = true
+		w.subnets[last] = []string{cmp.Or(w.made, "10.89.0.0/24")}
 		if w.onCreate != nil {
 			w.leftNetworks = []string{last}
 			return "", w.onCreate()
@@ -315,25 +339,39 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 }
 
 // options are those of a run with one role that needs a gateway, against the fake.
-func (w *world) options() Options {
-	return Options{
+func (w *world) options() oneOptions {
+	return oneOptions{Endpoint: Endpoint{Name: "claude", Token: func(context.Context) (string, error) { return madeUp, nil }}, Options: Options{
 		Engine: gleipnir.Engine{Podman: "podman", Env: []string{"CONTAINER_HOST=unix:///made-up"}, Work: os.TempDir()},
-		Run:    "20261225-100000-abc123", Sessions: 3, Needed: true,
+		Run:    "20261225-100000-abc123", Sessions: 3,
 		Resume: "ygg run resume 20261225-100000-abc123", retryWait: time.Millisecond, goneWait: 20 * time.Millisecond,
-		Token: func(context.Context) (string, error) { return madeUp, nil },
-		beat:  10 * time.Millisecond, podman: w.podman, start: w.start,
+		beat: 10 * time.Millisecond, podman: w.podman, start: w.start,
+		own: func(a netip.Addr) (bool, error) { return slices.Contains(addrs("127.0.0.1 ::1"), a), nil },
 		lookup: func(context.Context, string) ([]netip.Addr, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			w.lookups++
 			return slices.Clone(w.addresses), w.lookupErr
 		},
-	}
+	}}
 }
 
-func open(t *testing.T, o Options) *Gateway {
+// oneOptions are those of a run with one gateway.
+type oneOptions struct {
+	Options
+	Endpoint
+}
+
+func openOne(ctx context.Context, o oneOptions) (*Gateway, error) {
+	all, err := Open(ctx, o.Options, o.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	return all[0], nil
+}
+
+func open(t *testing.T, o oneOptions) *Gateway {
 	t.Helper()
-	g, err := Open(t.Context(), o)
+	g, err := openOne(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +383,7 @@ func begin(t *testing.T, g *Gateway) *Session {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	s, err := g.Begin(ctx, []string{"claude-sonnet-5"})
+	s, err := g.Begin(ctx, "claude-code", []string{"claude-sonnet-5"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +402,7 @@ func TestTheOrderOfTheLines(t *testing.T) {
 	g := open(t, w.options())
 	got := make(chan *Session)
 	go func() {
-		s, err := g.Begin(t.Context(), []string{"claude-sonnet-5"})
+		s, err := g.Begin(t.Context(), "claude-code", []string{"claude-sonnet-5"})
 		if err != nil {
 			t.Error(err)
 		}
@@ -380,33 +418,22 @@ func TestTheOrderOfTheLines(t *testing.T) {
 	if _, err := s.End(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"token", "addresses", "beat", "begin", "end"}; !slices.Equal(w.keys(), want) {
+	if want := []string{"endpoint", "addresses", "beat", "begin", "end"}; !slices.Equal(w.keys(), want) {
 		t.Errorf("ygg wrote %q, want %q", w.keys(), want)
 	}
 	lines := w.lines()
-	if lines[0] != `{"token":"`+madeUp+`"}` || lines[1] != `{"addresses":["192.0.2.7"]}` || lines[2] != `{"beat":true}` {
+	if lines[0] != firstLine || lines[1] != `{"addresses":["192.0.2.7"]}` || lines[2] != `{"beat":true}` {
 		t.Errorf("the first lines: %q", lines[:3])
 	}
 	to := s.Gateway()
 	sandboxSide := g.Sandbox()
-	if to.URL != "http://ygg-gateway:8443" || sandboxSide.Name != "ygg-gateway" || sandboxSide.Port != 8443 ||
+	if to.URL != "http://ygg-gateway-claude:8443" || sandboxSide.Name != "ygg-gateway-claude" || sandboxSide.Port != 8443 ||
 		sandboxSide.Network != "ygg-gw-20261225-100000-abc123" {
-		t.Errorf("the session's %s, the sandbox's %+v", to.URL, *sandboxSide)
+		t.Errorf("the session's %s, the sandbox's %+v", to.URL, sandboxSide)
 	}
 	spec := w.starts[0]
-	if spec.Sessions != 3 || spec.Network != sandboxSide.Network || spec.Name != "ygg-gateway" || spec.Port != 8443 {
+	if spec.Sessions != 3 || spec.Network != sandboxSide.Network || spec.Name != "ygg-gateway-claude" || spec.Port != 8443 {
 		t.Errorf("the start: %+v", spec)
-	}
-}
-
-func TestNoGatewayWithoutANeed(t *testing.T) {
-	w := newWorld()
-	o := w.options()
-	o.Needed = false
-	o.Token = func(context.Context) (string, error) { t.Error("the token was asked for"); return madeUp, nil }
-	g := open(t, o)
-	if g.Sandbox() != nil || g.Close() != nil || len(w.calls()) != 0 || w.lookups != 0 {
-		t.Errorf("gateway %v, engine %q, %d look-ups", g, w.calls(), w.lookups)
 	}
 }
 
@@ -467,8 +494,8 @@ func TestTheAddresses(t *testing.T) {
 	}{"it fails": {nil, errors.New("no name server")}, "IPv6 alone": {[]netip.Addr{netip.MustParseAddr("2001:db8::1")}, nil}} {
 		w := newWorld()
 		w.addresses, w.lookupErr = bad.a, bad.err
-		_, err := Open(t.Context(), w.options())
-		if err == nil || !strings.Contains(err.Error(), "api.anthropic.com") {
+		_, err := openOne(t.Context(), w.options())
+		if err == nil || !strings.Contains(err.Error(), "endpoints.claude: its name ") || strings.Contains(err.Error(), "api.anthropic.com") {
 			t.Errorf("%s: %v", what, err)
 		}
 		if slices.Contains(w.calls(), "start") || len(w.networks) != 0 {
@@ -510,7 +537,7 @@ func TestTheNetworkIsCheckedFirst(t *testing.T) {
 	} {
 		w := newWorld()
 		c.break_(w)
-		g, err := Open(t.Context(), w.options())
+		g, err := openOne(t.Context(), w.options())
 		if err == nil {
 			_ = g.Close()
 			t.Errorf("%s: Open() took the network", what)
@@ -540,7 +567,7 @@ func TestTheNetworkIsCheckedFirst(t *testing.T) {
 	o := w.options()
 	o.Engine.Env = []string{"PATH=/usr/bin"}
 	before := len(w.calls())
-	if _, err := Open(t.Context(), o); err == nil || !strings.Contains(err.Error(), "CONTAINER_HOST") || len(w.calls()) != before {
+	if _, err := openOne(t.Context(), o); err == nil || !strings.Contains(err.Error(), "CONTAINER_HOST") || len(w.calls()) != before {
 		t.Errorf("with no engine named: %v", err)
 	}
 }
@@ -593,19 +620,23 @@ func TestEndedIsWaitedFor(t *testing.T) {
 		delay   time.Duration // of ended after end; 0: never
 		comes   bool
 		atLeast time.Duration
+		line    string // answered or cut
 	}{
-		"late":              {200, 100 * time.Millisecond, true, 100 * time.Millisecond},
-		"never":             {200, 0, false, short},
-		"too late":          {200, 400 * time.Millisecond, false, short},
-		"late after a 401":  {401, 400 * time.Millisecond, true, 400 * time.Millisecond},
-		"never after a 401": {401, 0, false, long},
+		"late":                         {200, 100 * time.Millisecond, true, 100 * time.Millisecond, "answered"},
+		"never":                        {200, 0, false, short, "answered"},
+		"too late":                     {200, 400 * time.Millisecond, false, short, "answered"},
+		"too late after a cut":         {200, 400 * time.Millisecond, false, short, "cut"},
+		"late after a 401":             {401, 400 * time.Millisecond, true, 400 * time.Millisecond, "answered"},
+		"late after a 401 that broke":  {401, 400 * time.Millisecond, true, 400 * time.Millisecond, "cut"},
+		"never after a 401":            {401, 0, false, long, "answered"},
+		"never after a 401 that broke": {401, 0, false, long, "cut"},
 	} {
 		w := newWorld()
 		w.reply = func(w *world, key string, value map[string]any, say func(string)) {
 			switch key {
 			case "begin":
 				good(w, key, value, say)
-				say(`{"answered":{"name":` + quote(value["name"]) + `,"path":"/v1/messages","status":` + strconv.Itoa(c.status) + `}}`)
+				say(`{"` + c.line + `":{"name":` + quote(value["name"]) + `,"path":"/v1/messages","status":` + strconv.Itoa(c.status) + `}}`)
 			case "end":
 				if c.delay > 0 {
 					time.Sleep(c.delay)
@@ -666,7 +697,7 @@ func TestWhatIsLeftIsRemoved(t *testing.T) {
 	if n := len(calls); calls[n-1] != "network rm ygg-gw-"+run || !strings.HasPrefix(calls[n-2], "remove ") {
 		t.Errorf("Close ran %q", calls)
 	}
-	if _, err := g.Begin(t.Context(), []string{"m"}); err == nil {
+	if _, err := g.Begin(t.Context(), "claude-code", []string{"m"}); err == nil {
 		t.Error("a session began on a closed gateway")
 	}
 	if err := g.Close(); err != nil {
@@ -676,7 +707,7 @@ func TestWhatIsLeftIsRemoved(t *testing.T) {
 	// Interrupted: the run's context has ended.
 	w = newWorld()
 	ctx, cancel := context.WithCancel(t.Context())
-	g, err := Open(ctx, w.options())
+	g, err := openOne(ctx, w.options())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +720,7 @@ func TestWhatIsLeftIsRemoved(t *testing.T) {
 	w = newWorld()
 	func() {
 		defer func() { _ = recover() }()
-		g, err := Open(t.Context(), w.options())
+		g, err := openOne(t.Context(), w.options())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -705,7 +736,7 @@ func TestWhatIsLeftIsRemoved(t *testing.T) {
 	w.reply = func(*world, string, map[string]any, func(string)) {}
 	ctx, cancel = context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := Open(ctx, w.options()); err == nil || !gone(w) {
+	if _, err := openOne(ctx, w.options()); err == nil || !gone(w) {
 		t.Errorf("never ready: %v; left %v %v", err, w.running, w.networks)
 	}
 
@@ -719,26 +750,40 @@ func TestWhatIsLeftIsRemoved(t *testing.T) {
 		good(w, key, value, say)
 	}
 	g = open(t, w.options())
-	if _, err := g.Begin(t.Context(), []string{"m"}); err == nil || !strings.Contains(err.Error(), "no line for too long") {
+	if _, err := g.Begin(t.Context(), "claude-code", []string{"m"}); err == nil || !strings.Contains(err.Error(), "no line for too long") {
 		t.Errorf("Begin() on a gateway that ends = %v", err)
 	}
 }
 
 // Open sets the hard core limit of its process to 0, for good, so after any other test of this package there is nothing
-// left to show. TestNoCoreDump therefore runs in a process of its own, which TestMain starts before the first test,
-// while the limit is still what this process was given.
+// left to show. TestNoCoreDump therefore runs in a process of its own for each kind of endpoint, which TestMain starts
+// before the first test, while the limit is still what this process was given. The variable names the kind.
 const coreChild = "YGG_TEST_CORE_CHILD"
 
-var coreReport struct {
+type coreReport struct {
 	out []byte
 	err error
 }
 
+var coreReports = map[string]coreReport{}
+
+// ofKind makes the options those of a gateway for an endpoint of the kind.
+func ofKind(kind string, o *oneOptions) {
+	if o.Name = kind; kind == "own" {
+		o.Name, o.Config = "home", schema.Endpoint{URL: "https://models.example/v1"}
+	}
+}
+
+var kinds = []string{"claude", "openrouter", "own"}
+
 func TestMain(m *testing.M) {
 	if os.Getenv(coreChild) == "" {
-		child := exec.Command(os.Args[0], "-test.run=^TestNoCoreDump$", "-test.v", "-test.timeout=1m")
-		child.Env = append(os.Environ(), coreChild+"=1")
-		coreReport.out, coreReport.err = child.CombinedOutput()
+		for _, kind := range kinds {
+			child := exec.Command(os.Args[0], "-test.run=^TestNoCoreDump$", "-test.v", "-test.timeout=1m")
+			child.Env = append(os.Environ(), coreChild+"="+kind)
+			out, err := child.CombinedOutput()
+			coreReports[kind] = coreReport{out, err}
+		}
 	}
 	os.Exit(programtest.Main(m.Run))
 }
@@ -747,11 +792,16 @@ func TestMain(m *testing.M) {
 // is a script that stands in for podman, started by Gleipnir's own Start.
 func TestNoCoreDump(t *testing.T) {
 	if os.Getenv(coreChild) == "" {
-		switch out := string(coreReport.out); {
-		case coreReport.err == nil && strings.Contains(out, "--- SKIP: TestNoCoreDump"):
-			t.Skip("in a process of its own: " + out)
-		case coreReport.err != nil || !strings.Contains(out, "--- PASS: TestNoCoreDump"):
-			t.Errorf("in a process of its own: %v\n%s", coreReport.err, out)
+		for _, kind := range kinds {
+			t.Run(kind, func(t *testing.T) {
+				r := coreReports[kind]
+				switch out := string(r.out); {
+				case r.err == nil && strings.Contains(out, "--- SKIP: TestNoCoreDump"):
+					t.Skip("in a process of its own: " + out)
+				case r.err != nil || !strings.Contains(out, "--- PASS: TestNoCoreDump"):
+					t.Errorf("in a process of its own: %v\n%s", r.err, out)
+				}
+			})
 		}
 		return
 	}
@@ -775,6 +825,7 @@ func TestNoCoreDump(t *testing.T) {
 	}
 	w := newWorld()
 	o := w.options()
+	ofKind(os.Getenv(coreChild), &o)
 	o.Engine = gleipnir.Engine{Podman: script, Env: []string{"CONTAINER_HOST=unix:///made-up", "PATH=/usr/bin:/bin"}, Work: dir}
 	o.start = nil // Gleipnir's own
 	asked := false
@@ -788,7 +839,7 @@ func TestNoCoreDump(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond) // the script never says ready
 	defer cancel()
-	if _, err := Open(ctx, o); err == nil {
+	if _, err := openOne(ctx, o); err == nil {
 		t.Error("Open() took a gateway that never said ready")
 	}
 	b, err := os.ReadFile(seen)
@@ -798,16 +849,30 @@ func TestNoCoreDump(t *testing.T) {
 }
 
 func TestNothingHoldsTheToken(t *testing.T) {
+	for _, kind := range kinds {
+		t.Run(kind, func(t *testing.T) { nothingHoldsTheToken(t, kind) })
+	}
+}
+
+func nothingHoldsTheToken(t *testing.T, kind string) {
 	w := newWorld()
 	var placeholder string
 	var seen []Line
 	var mu sync.Mutex
 	o := w.options()
+	ofKind(kind, &o)
 	o.Observe = func(l Line) { mu.Lock(); seen = append(seen, l); mu.Unlock() }
 	var shown []string
 	o.Say = func(l string) { mu.Lock(); shown = append(shown, l); mu.Unlock() }
 	g := open(t, o)
-	s := begin(t, g)
+	program := map[string]string{"claude": "claude-code"}[kind]
+	s, err := g.Begin(t.Context(), cmp.Or(program, "pi"), []string{"made-up-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(w.lines()[0], madeUp) { // where it has to be
+		t.Fatal("the gateway did not get its credential")
+	}
 	placeholder = s.Gateway().Placeholder
 	if _, err := s.End(t.Context()); err != nil {
 		t.Fatal(err)
@@ -829,9 +894,10 @@ func TestNothingHoldsTheToken(t *testing.T) {
 	for what, token := range map[string]string{"short": "made-up-short", "a space": "made-up token 0123456789abcdef"} {
 		w := newWorld()
 		o := w.options()
+		ofKind(kind, &o)
 		o.Token = func(context.Context) (string, error) { return token, nil }
-		_, err := Open(t.Context(), o)
-		if err == nil || !strings.Contains(err.Error(), "endpoints.claude") || strings.Contains(err.Error(), token) ||
+		_, err := openOne(t.Context(), o)
+		if err == nil || !strings.Contains(err.Error(), "endpoints."+o.Name+":") || strings.Contains(err.Error(), token) ||
 			strings.Contains(err.Error(), strconv.Itoa(len(token))) {
 			t.Errorf("%s: %v", what, err)
 		}

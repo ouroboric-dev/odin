@@ -1,11 +1,13 @@
-// Package gateway runs the gateway of a run (change credential-gateway-claude-code, R18, R9 and R10): the container of
-// Gleipnir's gateway that holds Claude Code's token outside the sandboxes, on a network of the run's own. Open starts
-// and feeds it, Begin and End stand around each session, and Close removes it. The token goes to the gateway's standard
-// input and nowhere else: no error, line or command of this package holds it, or a placeholder.
+// Package gateway runs the gateways of a run (changes credential-gateway-claude-code, R18, R9 and R10, and
+// model-endpoints, R23): for each endpoint a container of Gleipnir's gateway that holds its credential outside the
+// sandboxes, all on a network of the run's own. Open starts and feeds them, Begin and End stand around each session, and
+// Close removes one. A credential goes to the standard input of its own gateway and nowhere else: no error, line or
+// command of this package holds it, or a placeholder.
 package gateway
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -23,17 +25,19 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/agent"
+	"github.com/ouroboric-dev/gungnir/schema"
 )
 
-const (
-	name     = "ygg-gateway" // by which a sandbox reaches the gateway
-	port     = 8443
-	provider = "api.anthropic.com"
-)
+const port = 8443
+
+// smallWait is how long ygg waits for the answer to a small request. The gateway's own limit is five minutes.
+const smallWait = 6 * time.Minute
 
 // closing is how long ygg waits for the engine. The end of a gateway and its client has longer: sandbox.EndTimeout.
 const closing = 30 * time.Second
@@ -50,23 +54,32 @@ var ErrGivenUp = errors.New("the gateway cannot be started again")
 
 var errClosed = errors.New("the gateway is closed")
 
-// Options say which gateway a run needs.
+// Endpoint is an endpoint that a gateway of the run serves.
+type Endpoint struct {
+	Name   string          // as the config calls it
+	Config schema.Endpoint // what the config says of it
+	// Socket is the relay's socket for an endpoint on this machine, and "" for any other.
+	Socket string
+	// Token runs the credential's command, or is nil for an endpoint that needs none. It is called once, after the core
+	// limit is 0.
+	Token func(context.Context) (string, error)
+}
+
+// Options are what the gateways of a run have in common.
 type Options struct {
 	Engine   gleipnir.Engine // EngineOf the run's sandbox driver
 	Run      string          // the run's id
-	Sessions int             // the most sessions live at once: it sets the gateway's memory, and Begin waits past it
-	Needed   bool            // a role of the run's graph needs a gateway; without it Open does nothing
-	// Token runs the credential's command. It is called once, after the core limit is 0.
-	Token func(context.Context) (string, error)
-	// Observe, when set, is given each line of the gateway as it comes, one at a time. It must not block, and must not
-	// call End or Close.
+	Sessions int             // the most sessions live at once: it sets a gateway's memory, and Begin waits past it
+	Strict   bool            // the run's privacy is strict
+	// Observe, when set, is given each line of a gateway as it comes, one at a time for each. It must not block, and must
+	// not call End or Close.
 	Observe func(Line)
 	// Say, when set, is given each line that the terminal shows, such as that of a restart. It must not block.
 	Say func(string)
 	// Log is the file that the gateway's log is added to, gateway.jsonl in the run's folder; "" writes none.
 	Log string
 	// Resume is the command that goes on with the run, which the message of a gateway that gave up ends with: the
-	// run state's own, which can name a project. A run that needs a gateway has one.
+	// run state's own, which can name a project.
 	Resume string
 
 	// What tests set.
@@ -74,7 +87,9 @@ type Options struct {
 	beat, refresh, startWait, endWait, rejectWait time.Duration
 	writeWait, beginWait, leftWait, leftPoll      time.Duration
 	closing, retryWait, goneWait, ending          time.Duration
+	smallWait                                     time.Duration
 	lookup                                        func(context.Context, string) ([]netip.Addr, error)
+	own                                           func(netip.Addr) (bool, error)
 	podman                                        func(context.Context, ...string) (string, error)
 	start                                         func(context.Context, gleipnir.Engine, gleipnir.Spec) (*process, error)
 }
@@ -86,7 +101,8 @@ func (o Options) withDefaults() Options {
 	}{{&o.beat, time.Second}, {&o.refresh, 5 * time.Minute}, {&o.startWait, time.Minute}, {&o.endWait, 10 * time.Second},
 		{&o.rejectWait, 20 * time.Second}, {&o.writeWait, 10 * time.Second}, {&o.beginWait, 30 * time.Second},
 		{&o.leftWait, 10 * time.Second}, {&o.leftPoll, 500 * time.Millisecond}, {&o.closing, closing},
-		{&o.retryWait, time.Second}, {&o.goneWait, 2 * time.Second}, {&o.ending, sandbox.EndTimeout}} {
+		{&o.retryWait, time.Second}, {&o.goneWait, 2 * time.Second}, {&o.ending, sandbox.EndTimeout},
+		{&o.smallWait, smallWait}} {
 		if *d.to == 0 {
 			*d.to = d.is
 		}
@@ -98,6 +114,9 @@ func (o Options) withDefaults() Options {
 		o.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		}
+	}
+	if o.own == nil {
+		o.own = ownAddress
 	}
 	if o.podman == nil {
 		o.podman = runner(o.Engine)
@@ -127,11 +146,13 @@ func startGleipnir(ctx context.Context, e gleipnir.Engine, s gleipnir.Spec) (*pr
 		wait: func() (int, string) { code := g.Wait(); return code, g.Reason() }}, nil
 }
 
-// Gateway is the gateway of a run. A nil Gateway is that of a run that needs none. A gateway that ends is started
-// again at the same address, with the live sessions, until ygg gives up (restart.go).
+// Gateway is the gateway of one endpoint of a run. One that ends is started again at the same address, with the live
+// sessions, until ygg gives up (restart.go). The others of the run go on meanwhile.
 type Gateway struct {
 	o       Options
-	network string
+	at      Endpoint
+	network *network
+	where   where  // the endpoint
 	address string // on the network, which a restart takes again
 	log     *journal
 
@@ -153,29 +174,29 @@ type Gateway struct {
 	gen       *generation         // the last one started; set under in and mu
 	sessions  map[string]*Session // the live ones, by name
 	count     int
-	addresses []string            // of the provider
+	addresses []string            // of the endpoint; none for one with a socket
 	born      time.Time           // of the first start
 	ends      []time.Time         // when the gateway ended
 	ran       bool                // a session was begun
 	stuck     map[string]*process // whose containers could not be removed, by name
+	asked     smallLine           // the small request that was asked for
+	answer    chan *Small         // and where its answer goes; nil when none is
 
-	slots chan struct{} // one for each live session
+	slots  chan struct{} // one for each live session
+	asking chan struct{} // one small request at a time
 
 	closed   sync.Once
 	closeErr error
 }
 
-// Open starts the gateway of a run and returns once it listens and its network was looked at. It returns nil when the
-// run needs none. First it sets the core limit of this process to 0, which what starts afterwards inherits, and removes
-// what a killed ygg left of the run; a gateway of the run that goes on running is another ygg's, and Open refuses. The
-// token and the addresses of the provider are asked for before anything is made. A start that fails is tried again,
-// three times in all. The caller closes the gateway, also when a panic ends it. It opens it after the sandboxes that the
-// run recorded were stopped, since one of them holds the old network, and before the first sandbox that joins the new
-// one.
-func Open(ctx context.Context, o Options) (*Gateway, error) {
-	if !o.Needed {
-		return nil, nil //nolint:nilnil // a run with no such role has no gateway, and every method takes nil
-	}
+// Open starts a gateway for each endpoint of at, in their order, and returns once each listens and the network was looked
+// at. First it sets the core limit of this process to 0, which what starts afterwards inherits, and removes what a killed
+// ygg left of the run; a gateway of the run that goes on running is another ygg's, and Open refuses. The credentials and
+// the addresses of all endpoints are asked for before anything is made. A start that fails is tried again, three times in
+// all; one that cannot be started ends them all. The caller closes each, also when a panic ends it. It opens them after
+// the sandboxes that the run recorded were stopped, since one of them holds the old network, and before the first sandbox
+// that joins the new one.
+func Open(ctx context.Context, o Options, at ...Endpoint) ([]*Gateway, error) {
 	o = o.withDefaults()
 	if !runID.MatchString(o.Run) {
 		return nil, fmt.Errorf("%q is not a run id", o.Run)
@@ -192,54 +213,117 @@ func Open(ctx context.Context, o Options) (*Gateway, error) {
 	}) {
 		return nil, errors.New("the gateway needs an engine: its environment has no CONTAINER_HOST")
 	}
+	if len(at) == 0 {
+		return nil, errors.New("no endpoint needs a gateway")
+	}
+	all := make([]*Gateway, len(at))
+	for i, e := range at {
+		if slices.ContainsFunc(at[:i], func(b Endpoint) bool { return b.Name == e.Name }) {
+			return nil, fmt.Errorf("endpoints.%s has two gateways", e.Name)
+		}
+		known, isKnown := schema.KnownEndpoint(e.Name)
+		if isKnown { // the program has its address
+			e.Config.URL = known.URL
+		}
+		where, err := whereOf(e.Config)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("endpoints.%s: %w", e.Name, err)
+		case where.socket != (e.Socket != ""):
+			return nil, fmt.Errorf("endpoints.%s: a server on this machine is reached through a socket, and no other one is", e.Name)
+		case isKnown && e.Token == nil:
+			return nil, fmt.Errorf("endpoints.%s needs its credential", e.Name)
+		}
+		all[i] = &Gateway{o: o, at: e, where: where, rejected: make(chan struct{}), givenUp: make(chan struct{}),
+			stop: make(chan struct{}), sessions: map[string]*Session{}, stuck: map[string]*process{},
+			slots: make(chan struct{}, o.Sessions), asking: make(chan struct{}, 1)}
+	}
 	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
-		return nil, fmt.Errorf("the core limit cannot be set to 0, so the token is not asked for: %w", err)
+		return nil, fmt.Errorf("the core limit cannot be set to 0, so no token is asked for: %w", err)
 	}
 	if err := removeLeft(ctx, o); err != nil {
-		return nil, fmt.Errorf("removing what is left of the run's gateway: %w", err)
+		return nil, fmt.Errorf("removing what is left of the run's gateways: %w", err)
 	}
-	token, err := o.Token(ctx)
-	if err != nil {
-		return nil, err
-	}
-	// The gateway's own rule (R9), checked before anything is started. The message gives neither value nor length.
-	if len(token) < 20 || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return nil, errors.New("endpoints.claude: its credential is not a token: it needs at least 20 printable ASCII characters and no space")
-	}
-	addresses, err := resolve(ctx, o.lookup)
-	if err != nil {
-		return nil, err
-	}
-	log, err := openJournal(o.Log, o.now, token)
-	if err != nil {
-		return nil, err
-	}
-
-	g := &Gateway{o: o, network: "ygg-gw-" + o.Run, log: log, rejected: make(chan struct{}), givenUp: make(chan struct{}),
-		stop: make(chan struct{}), sessions: map[string]*Session{}, stuck: map[string]*process{}, addresses: addresses, slots: make(chan struct{}, o.Sessions)}
-	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx)) // the gateway lives as long as the run, not as ctx
-	if _, err := o.podman(ctx, "network", "create", "--internal", "--label", gleipnir.Label+"="+o.Run, g.network); err != nil {
-		g.cancel()
-		err = errors.Join(err, log.close())
-		if ctx.Err() != nil {
-			// The engine may have made the network although the call was cancelled.
-			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.ending)
-			defer cancel()
-			err = errors.Join(err, removeLeft(after, o))
+	tokens := make([]string, len(all)) // "" for none
+	for i, g := range all {
+		var err error
+		if tokens[i], err = g.at.token(ctx); err != nil {
+			return nil, err
 		}
+	}
+	for _, g := range all {
+		if g.where.socket {
+			continue
+		}
+		var err error
+		if g.addresses, err = o.lookUp(ctx, g.at.Name, g.where.name, ""); err != nil {
+			o.sayDetail(err)
+			return nil, err
+		}
+	}
+	log, err := openLog(o.Log, o.now, tokens)
+	if err != nil {
 		return nil, err
 	}
-	if err := g.run(ctx, token); err != nil {
-		return nil, errors.Join(err, g.Close())
+	network, err := makeNetwork(ctx, o, log, len(all))
+	if err != nil {
+		return nil, err
 	}
-	return g, nil
+	for _, g := range all {
+		g.network, g.log = network, log.of(g.at.Name)
+		g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx)) // the gateway lives as long as the run, not as ctx
+	}
+	for i, g := range all {
+		if err := g.run(ctx, tokens[i]); err != nil {
+			return nil, errors.Join(err, CloseAll(all))
+		}
+	}
+	return all, nil
+}
+
+// CloseAll closes the gateways side by side, so that one whose engine or client hangs holds up no other.
+func CloseAll[G interface{ Close() error }](all []G) error {
+	errs := make([]error, len(all))
+	var each sync.WaitGroup
+	for i, g := range all {
+		each.Go(func() { errs[i] = g.Close() })
+	}
+	each.Wait()
+	return errors.Join(errs...)
+}
+
+// token asks for the credential, and holds it to the gateway's own rule (R9) before anything is started. The message
+// gives neither value nor length.
+func (e Endpoint) token(ctx context.Context) (string, error) {
+	if e.Token == nil {
+		return "", nil
+	}
+	token, err := e.Token(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(token) < 20 || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return "", fmt.Errorf("endpoints.%s: its credential is not a token: it needs at least 20 printable ASCII characters and no space", e.Name)
+	}
+	return token, nil
 }
 
 // run starts the gateway on its network and feeds it.
 func (g *Gateway) run(ctx context.Context, token string) error {
 	// Looked at before the token goes to anything on it.
-	if err := lookAt(ctx, g.o.podman, g.network); err != nil {
+	if err := g.network.look(ctx); err != nil {
 		return err
+	}
+	// The addresses were judged before the network was made, and the engine can have given it a subnet that holds one.
+	if !g.where.socket {
+		addresses := make([]netip.Addr, len(g.addresses))
+		for i, a := range g.addresses {
+			addresses[i] = netip.MustParseAddr(a)
+		}
+		if err := g.o.judge(ctx, g.at.Name, g.where.name, addresses, g.network.name); err != nil {
+			g.o.sayDetail(err)
+			return err
+		}
 	}
 	g.working.Add(1)
 	go g.feed()
@@ -252,22 +336,24 @@ func (g *Gateway) run(ctx context.Context, token string) error {
 	return nil
 }
 
-// resolve returns the provider's IPv4 addresses.
-func resolve(ctx context.Context, lookup func(context.Context, string) ([]netip.Addr, error)) ([]string, error) {
-	all, err := lookup(ctx, provider)
-	var out []string
-	for _, a := range all {
-		if a = a.Unmap(); a.Is4() {
-			out = append(out, a.String())
-		}
+// opening returns the first lines for a gateway: its endpoint, and the addresses of one without a socket.
+func (g *Gateway) opening(token string, addresses []string) []command {
+	e := &endpointLine{Kind: agent.KindOf(g.at.Name), Strict: g.o.Strict}
+	if token != "" {
+		e.Credential = &token
 	}
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("looking up %s: %w", provider, err)
-	case len(out) == 0:
-		return nil, fmt.Errorf("%s has no IPv4 address", provider)
+	switch _, known := schema.KnownEndpoint(g.at.Name); {
+	case known:
+	case g.where.socket:
+		e.Socket = &socketLine{Path: g.where.path}
+	default:
+		e.Address = &addressLine{Scheme: g.where.scheme, Name: g.where.name, Port: g.where.port, Path: g.where.path}
 	}
-	return out, nil
+	out := []command{{Endpoint: e}}
+	if !g.where.socket {
+		out = append(out, command{Addresses: addresses})
+	}
+	return out
 }
 
 // write writes one line to the gateway that runs, when there is one.
@@ -305,23 +391,33 @@ func (g *Gateway) broke(gen *generation, why error) {
 	}
 }
 
-// feed beats for the gateway, which ends without it, and looks up the provider's addresses again from time to time. A
-// look-up that fails keeps those of before. A gateway that starts gets no beat before its begins are written, since
-// g.in is held for its first lines.
+// feed beats for the gateway, which ends without it, and looks up the endpoint's addresses again from time to time. A
+// look-up that fails or is refused keeps those of before. A gateway that starts gets no beat before its begins are
+// written, since g.in is held for its first lines.
 func (g *Gateway) feed() {
 	defer g.working.Done()
 	beat, refresh := time.NewTicker(g.o.beat), time.NewTicker(g.o.refresh)
 	defer beat.Stop()
 	defer refresh.Stop()
+	if g.where.socket { // the only way to its endpoint
+		refresh.Stop()
+	}
 	// By itself, so that a slow look-up never holds a beat back.
 	found := make(chan []string, 1)
 	g.working.Add(1)
 	go func() {
 		defer g.working.Done()
+		said := false // a refusal is shown once, until a look-up is good again
 		for {
 			select {
 			case <-refresh.C:
-				if a, err := resolve(g.ctx, g.o.lookup); err == nil {
+				a, err := g.o.lookUp(g.ctx, g.at.Name, g.where.name, g.network.name)
+				if e := (*lookUpError)(nil); errors.As(err, &e) && e.refused && !said && g.o.Say != nil {
+					said = true
+					g.o.Say("the gateway of " + g.at.Name + " keeps the addresses of before: " + e.text + " (" + e.detail + ")")
+				}
+				if err == nil {
+					said = false
 					select {
 					case found <- a:
 					case <-g.stop:
@@ -380,8 +476,16 @@ func (g *Gateway) read(gen *generation) {
 				g.ran = true
 				s.begunOnce.Do(func() { close(s.begun) })
 			})
-		case l.Answered != nil && l.Answered.Status == 401:
-			g.of(l.Answered.Name, func(s *Session) { s.unauthorized.Store(true) })
+		case l.Answered != nil && l.Answered.Status == 401, l.Cut != nil && l.Cut.Status == 401: // cut: the 401 came, and broke
+			g.of(cmp.Or(l.Answered, l.Cut).Name, func(s *Session) { s.unauthorized.Store(true) })
+		case l.Small != nil && !l.Small.Confirms:
+			g.mu.Lock()
+			// The answer to a request that nobody waits for any more can come while ygg waits for the next one.
+			if g.answer != nil && g.asked == (smallLine{Model: l.Small.Model, Program: l.Small.Program, Effort: l.Small.Effort}) {
+				g.answer <- l.Small // it holds one, and the next line finds none
+				g.answer = nil
+			}
+			g.mu.Unlock()
 		case l.Ended != nil:
 			g.of(l.Ended.Name, func(s *Session) {
 				select {
@@ -417,18 +521,16 @@ func (g *Gateway) of(name string, do func(*Session)) {
 	}
 }
 
-// Sandbox is the gateway as a sandbox that can hold a session is told of it, or nil.
-func (g *Gateway) Sandbox() *gungnir.Gateway {
-	if g == nil {
-		return nil
-	}
-	return &gungnir.Gateway{Network: g.network, Name: name, Port: port}
+// Sandbox is the gateway as a sandbox that can hold a session is told of it.
+func (g *Gateway) Sandbox() gungnir.Gateway {
+	return gungnir.Gateway{Network: g.network.name, Name: Host(g.at.Name), Port: port}
 }
 
 // Session is one try of a session, from its begin to its end.
 type Session struct {
 	g                  *Gateway
 	name, placeholder  string
+	program            string
 	models             []string
 	restarted          bool // the gateway ended while it was live, under g.mu
 	begun              chan struct{}
@@ -440,14 +542,14 @@ type Session struct {
 
 // Begin gives a session a name and a placeholder of its own, tells the gateway, and returns once the gateway accepts
 // the placeholder. The session starts after that, and End follows it whatever way it ends. With Sessions of them live it
-// waits for one to end, and while the gateway is down it waits for the next one.
-func (g *Gateway) Begin(ctx context.Context, models []string) (*Session, error) {
-	if g == nil {
-		return nil, errors.New("this run has no gateway")
+// waits for one to end, and while the gateway is down it waits for the next one. program is the session's program, as
+// agent.Spec names it. A session at any endpoint but claude may ask for one model alone.
+func (g *Gateway) Begin(ctx context.Context, program string, models []string) (*Session, error) {
+	if len(models) == 0 || slices.ContainsFunc(models, func(m string) bool { return !isName(m) }) {
+		return nil, fmt.Errorf("a session of the gateway needs its models, each with a name of at most %d bytes", MaxName)
 	}
-	// The program ends the gateway, for every session, at a begin that names no model.
-	if len(models) == 0 || slices.Contains(models, "") {
-		return nil, errors.New("a session of the gateway needs its models, each with a name")
+	if !g.serves(program) || g.at.Name != schema.EndpointClaude && len(models) != 1 {
+		return nil, fmt.Errorf("the endpoint %s serves no session of the program %q with %d models", g.at.Name, program, len(models))
 	}
 	var random [16]byte
 	_, _ = rand.Read(random[:])
@@ -460,8 +562,8 @@ func (g *Gateway) Begin(ctx context.Context, models []string) (*Session, error) 
 	case <-ctx.Done():
 		return nil, fmt.Errorf("the gateway did not begin the session: %w", ctx.Err())
 	}
-	s := &Session{g: g, placeholder: base64.RawURLEncoding.EncodeToString(random[:]), models: slices.Clone(models),
-		begun: make(chan struct{}), ended: make(chan *Ended, 1)}
+	s := &Session{g: g, placeholder: base64.RawURLEncoding.EncodeToString(random[:]), program: program,
+		models: slices.Clone(models), begun: make(chan struct{}), ended: make(chan *Ended, 1)}
 	g.log.secret(s.placeholder)
 	if err := g.add(s); err != nil {
 		<-g.slots
@@ -498,6 +600,74 @@ func (g *Gateway) Begin(ctx context.Context, models []string) (*Session, error) 
 	}
 }
 
+// MaxName is how many bytes the name of a model may have, as the endpoint gets it. The gateway ends, for every session, at a
+// line with a longer one (ruling 73).
+const MaxName = 200
+
+func isName(model string) bool {
+	return model != "" && len(model) <= MaxName && utf8.ValidString(model) // a byte that is not valid would be written as three
+}
+
+// efforts are the words that the config has for a server, as the server gets them.
+var efforts = []string{"", "none", "low", "medium", "high"}
+
+// serves says whether program can speak to the endpoint. The gateway ends, for every session, at a line with another one.
+func (g *Gateway) serves(program string) bool {
+	if g.at.Name == schema.EndpointClaude {
+		return program == "claude-code"
+	}
+	return program == "opencode" || program == "pi"
+}
+
+// Small has the gateway send one small request of its own (change model-endpoints, R20): model is its name at the
+// endpoint, and effort the config's word, "" for none. It can take five minutes, since a server may load the model first.
+// The error is that of a gateway that gave no answer; what the endpoint said is in Small.
+func (g *Gateway) Small(ctx context.Context, program, model, effort string) (*Small, error) {
+	if effort == "off" {
+		effort = "none" // as the server gets it
+	}
+	if !isName(model) || !g.serves(program) || !slices.Contains(efforts, effort) {
+		return nil, fmt.Errorf("the endpoint %s takes no small request for the model %.250q of the program %q with the effort %q", g.at.Name, model, program, effort)
+	}
+	select {
+	case g.asking <- struct{}{}:
+		defer func() { <-g.asking }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting for another small request: %w", ctx.Err())
+	}
+	answer, line := make(chan *Small, 1), smallLine{Model: model, Program: program, Effort: effort}
+	expect := func(c chan *Small) { g.mu.Lock(); defer g.mu.Unlock(); g.asked, g.answer = line, c }
+	expect(answer)
+	defer expect(nil)
+	g.in.Lock()
+	gen := g.gen
+	g.send(gen, command{Small: &line})
+	g.in.Unlock()
+	limit := time.NewTimer(g.o.smallWait)
+	defer limit.Stop()
+	var why error
+	select {
+	case a := <-answer:
+		return a, nil
+	case <-g.givenUp:
+		why = g.lost
+	case <-gen.gone:
+		why = gen.why
+	case <-g.stop:
+		why = errClosed
+	case <-limit.C:
+		why = fmt.Errorf("the gateway did not answer for the small request within %s", g.o.smallWait)
+	case <-ctx.Done():
+		why = fmt.Errorf("waiting for the small request: %w", ctx.Err())
+	}
+	select {
+	case a := <-answer: // it came at the same moment
+		return a, nil
+	default:
+		return nil, why
+	}
+}
+
 // add names a session and writes its begin, both under g.in, so that a gateway that is starting gets the begin once.
 func (g *Gateway) add(s *Session) error {
 	g.in.Lock()
@@ -519,7 +689,7 @@ func (g *Gateway) add(s *Session) error {
 }
 
 func (s *Session) begin() command {
-	return command{Begin: &beginLine{Placeholder: s.placeholder, Name: s.name, Models: s.models}}
+	return command{Begin: &beginLine{Placeholder: s.placeholder, Name: s.name, Program: s.program, Models: s.models}}
 }
 
 func (g *Gateway) forget(s *Session) {
@@ -535,7 +705,7 @@ func (g *Gateway) forget(s *Session) {
 
 // Gateway is what the session is given: the gateway's address and its placeholder.
 func (s *Session) Gateway() *gungnir.SessionGateway {
-	return &gungnir.SessionGateway{URL: "http://" + net.JoinHostPort(name, strconv.Itoa(port)), Placeholder: s.placeholder}
+	return &gungnir.SessionGateway{URL: "http://" + net.JoinHostPort(Host(s.g.at.Name), strconv.Itoa(port)), Placeholder: s.placeholder}
 }
 
 // End takes the session's placeholder and returns the gateway's report. It waits 10 seconds for it, and 20 for a
@@ -588,12 +758,9 @@ func (s *Session) End(ctx context.Context) (*Ended, error) {
 	}
 }
 
-// Close ends the gateway and removes its container and its network. The sandboxes that joined the network are stopped
-// before. It does its work also when the run's context has ended. A second Close returns what the first did.
+// Close ends the gateway and removes its container, and with the last one of the run their network. The sandboxes that
+// joined the network are stopped before. It does its work also when the run's context has ended. A second Close returns what the first did.
 func (g *Gateway) Close() error {
-	if g == nil {
-		return nil
-	}
 	g.closed.Do(func() { g.closeErr = g.shut() })
 	return g.closeErr
 }
@@ -627,14 +794,22 @@ func (g *Gateway) shut() error {
 	case <-ctx.Done():
 		errs = append(errs, errors.New("the gateway's client did not end"))
 	}
-	errs = append(errs, g.log.close())
-	after, done := context.WithTimeout(context.Background(), g.o.closing)
-	defer done()
-	return errors.Join(append(errs, removeNetwork(after, g.o.podman, g.network))...)
+	g.log.end()
+	return errors.Join(append(errs, g.network.leave())...)
 }
 
 // GivenUp is closed when the gateway cannot be started again (R21): every live session then ends.
 func (g *Gateway) GivenUp() <-chan struct{} { return g.givenUp }
+
+// Lost is why the gateway cannot be started again, and nil while it can.
+func (g *Gateway) Lost() error {
+	select {
+	case <-g.givenUp:
+		return g.lost
+	default:
+		return nil
+	}
+}
 
 // Rejected is closed when the gateway reports that the provider rejected the token (R12).
 func (g *Gateway) Rejected() <-chan struct{} { return g.rejected }
@@ -650,6 +825,7 @@ type Report struct {
 	Asked                        bool  // the session sent a request, HEAD /api/hello aside
 	Cut                          bool  // a connection to the provider broke, and no later answer of the session followed
 	Stranger                     bool  // a request with no live placeholder came while the session ran
+	Signed                       bool  // an answer held signed reasoning that its program does not send back
 	Rejected                     bool  // the token was rejected
 	NoReport                     bool  // the gateway lives, and its report did not come in time
 	Gone                         error // why the gateway ended or does not know the session
@@ -676,6 +852,10 @@ func bounded(kept []Answer, left int, a Answer) ([]Answer, int) {
 func (g *Gateway) keep(l Line) {
 	if l.Rejected != nil {
 		g.rejectedOnce.Do(func() { close(g.rejected) })
+		return
+	}
+	if l.Signed != nil {
+		g.of(l.Signed.Name, func(s *Session) { s.seen.Signed = true })
 		return
 	}
 	g.log.line(l)

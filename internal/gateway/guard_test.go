@@ -18,9 +18,9 @@ import (
 )
 
 // refusedOpen opens with o, which must be refused, and returns the message.
-func refusedOpen(t *testing.T, ctx context.Context, o Options) string {
+func refusedOpen(t *testing.T, ctx context.Context, o oneOptions) string {
 	t.Helper()
-	g, err := Open(ctx, o)
+	g, err := openOne(ctx, o)
 	if err == nil {
 		_ = g.Close()
 		t.Fatal("Open succeeded")
@@ -112,7 +112,7 @@ func TestAWriteThatBlocks(t *testing.T) {
 	time.Sleep(50 * time.Millisecond) // a beat is taken, and the next one blocks
 	done := make(chan error, 1)
 	go func() {
-		_, err := g.Begin(context.Background(), []string{"claude-sonnet-5"})
+		_, err := g.Begin(context.Background(), "claude-code", []string{"claude-sonnet-5"})
 		done <- err
 	}()
 	select {
@@ -133,7 +133,7 @@ func TestAWriteThatBlocks(t *testing.T) {
 		t.Fatal("the input was not closed, or the gateway not started again")
 	}
 	w.up(t, 2)
-	if _, err := g.Begin(context.Background(), []string{"claude-sonnet-5"}); err != nil {
+	if _, err := g.Begin(context.Background(), "claude-code", []string{"claude-sonnet-5"}); err != nil {
 		t.Errorf("Begin() after it = %v", err)
 	}
 }
@@ -149,7 +149,7 @@ func TestBeginHasALimitOfItsOwn(t *testing.T) {
 	o := w.options()
 	o.beginWait = 200 * time.Millisecond
 	g := open(t, o)
-	if _, err := g.Begin(context.Background(), []string{"claude-sonnet-5"}); err == nil || !strings.Contains(err.Error(), "within 200ms") {
+	if _, err := g.Begin(context.Background(), "claude-code", []string{"claude-sonnet-5"}); err == nil || !strings.Contains(err.Error(), "within 200ms") {
 		t.Errorf("Begin() = %v", err)
 	}
 	waitFor(t, "the end of a session that never began", func() bool { return slices.Contains(w.keys(), "end") })
@@ -159,7 +159,7 @@ func TestBeginHasALimitOfItsOwn(t *testing.T) {
 	w2 := newWorld()
 	w2.reply = w.reply
 	g2 := open(t, w2.options())
-	if _, err := g2.Begin(ctx, []string{"claude-sonnet-5"}); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := g2.Begin(ctx, "claude-code", []string{"claude-sonnet-5"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Begin() = %v", err)
 	}
 	waitFor(t, "the end of a cancelled begin", func() bool {
@@ -173,7 +173,7 @@ func TestBeginRefusesNoModel(t *testing.T) {
 	w := newWorld()
 	g := open(t, w.options())
 	for _, models := range [][]string{nil, {}, {""}, {"claude-sonnet-5", ""}} {
-		if _, err := g.Begin(context.Background(), models); err == nil {
+		if _, err := g.Begin(context.Background(), "claude-code", models); err == nil {
 			t.Errorf("Begin(%q) succeeded", models)
 		}
 	}
@@ -232,7 +232,7 @@ func TestALineTooLong(t *testing.T) {
 		good(w, key, value, say)
 	}
 	g := open(t, w.options())
-	if _, err := g.Begin(context.Background(), []string{"claude-sonnet-5"}); err == nil || !strings.Contains(err.Error(), "too long") {
+	if _, err := g.Begin(context.Background(), "claude-code", []string{"claude-sonnet-5"}); err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Errorf("Begin() = %v", err)
 	}
 }
@@ -286,7 +286,7 @@ func TestWhatTheStartIsGiven(t *testing.T) {
 	open(t, o)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	want := gleipnir.Spec{Run: o.Run, Network: "ygg-gw-" + o.Run, Name: "ygg-gateway", Port: 8443, Sessions: 5}
+	want := gleipnir.Spec{Run: o.Run, Network: "ygg-gw-" + o.Run, Name: "ygg-gateway-claude", Port: 8443, Sessions: 5}
 	if len(w.starts) != 1 || w.starts[0] != want {
 		t.Errorf("starts %+v, want %+v", w.starts, want)
 	}
@@ -393,7 +393,7 @@ func TestBeginIsEndedByClose(t *testing.T) {
 	g := open(t, w.options())
 	done := make(chan error, 1)
 	go func() {
-		_, err := g.Begin(context.Background(), []string{"claude-sonnet-5"})
+		_, err := g.Begin(context.Background(), "claude-code", []string{"claude-sonnet-5"})
 		done <- err
 	}()
 	waitFor(t, "the begin", func() bool { return slices.Contains(w.keys(), "begin") })
@@ -445,7 +445,7 @@ func TestTheFeedGoesOnAfterOpen(t *testing.T) {
 		return lookup(ctx, host)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err := Open(ctx, o)
+	g, err := openOne(ctx, o)
 	if err != nil {
 		t.Fatal(err)
 	}

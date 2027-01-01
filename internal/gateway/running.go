@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"fmt"
 	"os"
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
@@ -10,12 +9,6 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 )
-
-// Host is the name a sandbox reaches the gateway by, which no service and no model server may have.
-const Host = name
-
-// Provider is the provider's host, which no sandbox of a run with a gateway may reach by itself.
-const Provider = provider
 
 // Try is one try of a session at the gateway.
 type Try interface {
@@ -25,26 +18,31 @@ type Try interface {
 	Finish(ctx context.Context) Report
 }
 
-// Running is the gateway of a run that goes, as the run uses it.
+// Running is the gateway of an endpoint, as the run uses it.
 type Running interface {
-	Begin(ctx context.Context, models []string) (Try, error)
+	// Begin starts a session of program (agent.Spec.Program) that may ask for models.
+	Begin(ctx context.Context, program string, models []string) (Try, error)
+	// Small has the gateway send one small request of its own, and says what it came to.
+	Small(ctx context.Context, program, model, effort string) (*Small, error)
 	Rejected() <-chan struct{}
 	GivenUp() <-chan struct{}
+	// Lost is why the gateway cannot be started again, once GivenUp is closed, and nil before.
+	Lost() error
 	// Sandbox is what a sandbox that can hold a session is told of the gateway.
-	Sandbox() *gungnir.Gateway
+	Sandbox() gungnir.Gateway
 	Close() error
 }
 
-// Engines is what a run asks of the container engine for its gateway. A run's own is Podman; tests replace it, as
+// Engines is what a run asks of the container engine for its gateways. A run's own is Podman; tests replace it, as
 // they replace the sandbox.
 type Engines interface {
 	// Serves says whether a gateway can serve an endpoint of the kind (agent.KindOf).
 	Serves(kind string) bool
 	// HasImage says whether engine holds the gateway's image.
 	HasImage(ctx context.Context, engine string, cfg sandbox.Config) (bool, error)
-	// Open opens the gateway of a run on engine, as the function Open does; dir is where its calls may write, and
+	// Open opens the gateways of a run on engine, as the function Open does; dir is where its calls may write, and
 	// o.Engine is set from them.
-	Open(ctx context.Context, engine string, cfg sandbox.Config, dir string, o Options) (Running, error)
+	Open(ctx context.Context, engine string, cfg sandbox.Config, dir string, o Options, at ...Endpoint) ([]Running, error)
 }
 
 // Podman is the engine that factory.yaml names, reached as the run's sandbox driver reaches it.
@@ -68,7 +66,7 @@ func (Podman) HasImage(ctx context.Context, engine string, cfg sandbox.Config) (
 }
 
 // Open implements Engines.
-func (Podman) Open(ctx context.Context, engine string, cfg sandbox.Config, dir string, o Options) (Running, error) {
+func (Podman) Open(ctx context.Context, engine string, cfg sandbox.Config, dir string, o Options, at ...Endpoint) ([]Running, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -77,21 +75,22 @@ func (Podman) Open(ctx context.Context, engine string, cfg sandbox.Config, dir s
 		return nil, err
 	}
 	o.Engine = EngineOf(d, dir)
-	g, err := Open(ctx, o)
+	all, err := Open(ctx, o, at...)
 	if err != nil {
 		return nil, err
 	}
-	if g == nil {
-		return nil, fmt.Errorf("run %s: a gateway was asked for and none is needed", o.Run)
+	out := make([]Running, len(all))
+	for i, g := range all {
+		out[i] = running{g}
 	}
-	return running{g}, nil
+	return out, nil
 }
 
 // running is a Gateway as Running: its Begin returns the interface.
 type running struct{ *Gateway }
 
-func (r running) Begin(ctx context.Context, models []string) (Try, error) {
-	s, err := r.Gateway.Begin(ctx, models)
+func (r running) Begin(ctx context.Context, program string, models []string) (Try, error) {
+	s, err := r.Gateway.Begin(ctx, program, models)
 	if err != nil {
 		return nil, err
 	}

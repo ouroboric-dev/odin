@@ -928,7 +928,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     effort, refuses the run: the next one may be in the cloud.
   - Refused too are an entry for a step that the graph lacks or that asks no model; an own endpoint without the operator's
     word in a strict run; and a name in `as` that the gateway would refuse (`openrouter/…` at `openrouter`; and `auto`,
-    `openrouter/auto`, `:online` or `@preset/` anywhere). A leading `~`, which marks a name that moves, is dropped first.
+    `openrouter/auto`, `:online` or `@preset/` anywhere), or that has more than 200 bytes. A leading `~`, which marks a name
+    that moves, is dropped first.
   - A `--serve` for a config that did not load when the credentials were taken is refused, also when it loads since.
   - The session's task has the endpoint's own name of the model, and the endpoint's path in `Task.Gateway.URL`. The ledger
     and `run.json` have the common name.
@@ -953,7 +954,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   credential's variable. `ReadsImages` comes from the same specs, and so do the warnings of `ygg doctor` (an
   `ANTHROPIC_API_KEY` that a claude-code session never receives), which names each role that no endpoint serves; the loader of factory.yaml (`cli.loadFactory`) takes the registry too. The `inactivity` of the endpoint, else of the role (a Go duration
   from 30s to 1h; gungnir checks it when factory.yaml loads) is the time a session may print no event before the adapter
-  ends it, for opencode and for claude-code. Unset keeps the adapter's default: 5 minutes for opencode, none for
+  ends it. Unset keeps the adapter's default: 5 minutes for opencode and pi, none for
   claude-code; a scripted role ignores it.
 - Gives a UI design stage the product's earlier designs (change screen-model, spec §4.2,
   `internal/engine/earlierui.go`). The input `earlier_ui` is a scratch agent's only, and a graph that declares it
@@ -1798,39 +1799,75 @@ process comes to stay.
 
 ## Gateway
 
-The package `internal/gateway` runs the gateway of a run (change credential-gateway-claude-code): the container of
-Gleipnir's `gateway` that holds Claude Code's token outside the sandboxes. A run whose graph has a `claude-code` role
-has one: its sessions get the gateway's address and a placeholder, never the token, and their sandboxes open no host of
-the provider.
+The package `internal/gateway` runs the gateways of a run (changes credential-gateway-claude-code and model-endpoints,
+R23): containers of Gleipnir's `gateway`, each of which holds the credential of one endpoint outside the sandboxes. A run
+has one for each endpoint that serves a step of its graph, and none for an endpoint that is only in the config. A session
+gets the address of its endpoint's gateway and a placeholder that this one alone knows, never the credential, and its
+sandbox opens no host of a provider.
 
-- **Who gets it.** The sandboxes that can hold a session: a leaf's, a reviewer's and a scratch one. A snapshot and a
-  drawing get none.
+- **Who gets which.** The sandboxes that can hold a session: a leaf's, a reviewer's and a scratch one. Each is told the
+  gateways of the steps whose sessions it can hold, and no other: a leaf's those of the steps that work in the leaf, a
+  task's among them, a reviewer's those of that reviewer. A snapshot and a drawing get none.
+- **The names.** A sandbox reaches the gateway of the endpoint `rack` as `ygg-gateway-rack`. No service may have a name
+  that begins with `ygg-gateway`.
 - **Refused before a session starts,** and before the credential's command runs: a role whose model the gateway's lists
-  lack (the message names the role, the known models and what to change in `factory.yaml`), a realm that opens `api.anthropic.com` to a sandbox, a
-  service named `ygg-gateway`, no sandbox section, and an engine without the gateway's image (the
+  lack (the message names the role, the known models and what to change in `factory.yaml`), a realm that opens
+  the host of an endpoint to a sandbox, a service with the name of such a host or of a gateway, no sandbox section, a
+  runtime folder that cannot hold the socket to a server on this machine, and an engine without the gateway's image (the
   message names `ygg sandbox build`). `ygg doctor` reports each role with a model that the lists lack. A paused run goes
   on after the model is changed in `factory.yaml`, since a resume takes a changed config.
+  The hosts are those of `claude`, of `openrouter` and of every endpoint of the config, also of one that serves no step, at
+  any port, for each realm of the run and the services of each umbrella. A message names the operator's own server as
+  `endpoints.<name>`, never by its address. It is the name that is compared: another name of the same machine is not seen.
 
-- **One for each `ygg` that works on the run, and only when a role needs it.** Without such a role nothing is looked up
-  and the engine is not asked.
+- **For each `ygg` that works on the run, and only when a step needs one.** Without such a step nothing is looked up and
+  the engine is not asked. `gateway.Open` opens all of them in one call, before the first sandbox that can hold a
+  session: the credentials and the addresses of all are there before anything is made, and one that cannot be started
+  ends the others too. Two endpoints at one server have two gateways.
 - **Before the engine**, a run id that is none is refused: an empty one would match the gateway of every run.
-- **Before the token**, `ygg` sets its own core limit to 0, which what it starts afterwards inherits, and removes what a
+- **Before a token**, `ygg` sets its own core limit to 0, which what it starts afterwards inherits, and removes what a
   killed `ygg` left of the run: the containers with the label `dev.ouroboric.ygg.gateway` and the run's id, then the
   networks with it. Nothing is removed by force. A container that has ended is removed at once. Any other is waited for
   10 seconds, since a gateway whose `ygg` is dead ends by itself after 8, and one that never ran, which a client killed
   during the start leaves, may be another `ygg`'s that is starting. After that one that never ran is removed. One that
   runs or is paused belongs, it may be, to another `ygg`, such as one in a copy of the project, whose lock is another
-  file: the run is refused, with the container's name, its state and `podman rm -f NAME` for when there is none.
-  A network that a sandbox is still on stops the run with a message that names `ygg doctor` and `ygg run clean`, so
-  `ygg` opens the gateway after it stopped the sandboxes that the run recorded. A token with fewer than 20 characters,
-  or with a space or a character that is not printable ASCII, stops the run with a message that names
-  the endpoint `claude`.
-- **The addresses.** `ygg` looks up `api.anthropic.com` on the host and takes the IPv4 addresses alone, and again every
+  file: the run is refused, with the container's name, its state and `podman rm -f NAME` for when there is none. A
+  network that a sandbox is still on stops the run with a message that names `ygg doctor` and `ygg run clean`, so `ygg`
+  opens the gateway after it stopped the sandboxes that the run recorded. A token with fewer than 20 characters, or with
+  a space or a character that is not printable ASCII, stops the run with a message that names the endpoint. A
+  credential's command runs once, and its answer goes to the standard input of the endpoint's own gateway.
+- **The endpoint** of a gateway is one of the config (`gateway.Endpoint`: its name, its `url`,
+  the socket for a server on this machine, and what gives its credential, or nothing). A `url` that no gateway serves, a
+  server on this machine without a socket, and `claude` or `openrouter` without a credential are refused before the
+  credential's command runs. `ygg` opens a gateway for `claude` alone today.
+- **The addresses.** `ygg` looks up the name of the endpoint, `api.anthropic.com` for `claude`, on the host and takes the IPv4 addresses alone, and again every
   five minutes. A first look-up that gives none stops the run. A later one keeps those of before.
-- **The network** `ygg-gw-<run>` is internal and has no IPv6. `ygg` asks the engine about it before the gateway starts,
-  and again once the gateway is ready, before a sandbox joins it: it then holds the gateway alone, among containers in
-  every state. Anything else stops the run.
-- **Feeding.** The token goes on the gateway's standard input, then the addresses, then a beat every second. Each try of
+- **An address that is refused** (`address.go`; change model-endpoints, R14). At each look-up `ygg` refuses an address
+  of this machine (`127.0.0.0/8`, `0.0.0.0/8`, `::1`, `::`, what its interfaces have at that moment, and what the kernel
+  takes as its own by a route), a link-local one, one in a network of the container engine, the run's own among them,
+  and one that is no single machine's (multicast, broadcast and reserved). An IPv6 address counts too, and so does an
+  IPv4 address inside one (mapped, compatible, translated, NAT64 and 6to4). One such address refuses them all. Only a
+  link-local IPv6 address beside an IPv4 one is passed over: a machine of a home network can have both, and no gateway
+  dials IPv6. The gateway itself judges no address, so this is the only place. The first look-up comes before the run's
+  network is made, so its addresses are judged again after that. A first refusal stops the run. A later one is shown
+  once in the terminal, and the gateway keeps the addresses of before. When the interfaces or the engine's networks
+  cannot be read, or the kernel answers the question for a route with anything but "none", the look-up has failed. A network of the engine that hangs on the operator's own (`macvlan`, `ipvlan`,
+  or a bridge with `mode=unmanaged`) is left out. For any other the message says to publish the server's port and to use
+  it with `localhost`; at `claude` and `openrouter`, whose names never lead to one, it says to look at the resolver of
+  this machine. An address of 100.64.0.0/10 passes, since home networks with Tailscale use it. `localhost` and
+  `127.0.0.1` in an endpoint's `url` mean the socket and are not looked up. Any other name or address of this machine is
+  refused.
+- **What a run keeps of a look-up that failed** names the endpoint as the config does, and says why. The host, the
+  address and the resolver's words are on the terminal alone, since no record of a run holds an address of an endpoint.
+- **The network** `ygg-gw-<run>` is one for all gateways of the run, is internal and has no IPv6. `ygg` asks the engine
+  about it before each gateway starts, and again once that one is ready, before a sandbox joins it: it then holds the
+  run's gateways alone, among containers in every state. Anything else stops the run. A look waits for a start that is
+  under way, since the engine can show a container before `ygg` has its name. The last gateway that ends removes the
+  network.
+- **Feeding.** The first line on the gateway's standard input is the endpoint: its kind, its credential or `null`,
+  whether the run is strict, and for a server of the operator's own its address, or the path that it has behind the
+  socket. Then come the addresses, which an endpoint with a socket has none of, and a beat every second. Each `begin`
+  names the session's program (`agent.Spec.Program`) and its models, one alone but at `claude`. Each try of
   a session has a name and a placeholder of 128 random bits of its own. It starts after the gateway said `begun` for it,
   and `ygg` sends `end` when it is over. The report `ended` is waited for 10 seconds, and 20 seconds for a session that
   had a 401. A line that `ygg` does not know, or one that it cannot read, ends the gateway.
@@ -1838,34 +1875,74 @@ the provider.
   run at once. No more than that number are live at the gateway: one more waits until one has ended.
 - **Nothing blocks for ever.** A write that the gateway does not take for 10 seconds closes its input, and the gateway's
   end says that it took none. A `begun` is
-  waited for 30 seconds. A session with no model is not begun, since the gateway would end for every session.
+  waited for 30 seconds. A session with no model, with several where one is allowed, or of a program that the endpoint
+  does not serve is not begun, since the gateway would end for every session.
+- **What the reports say more** at an endpoint that is not `claude`: the size of a request, and the tokens and the cost
+  that the endpoint gave. Each is `null` when it is unknown, and never 0 for that. An answer with no size was never sent
+  and cost nothing. A line `signed-reasoning` says that an answer held reasoning which the program would not send back
+  (`Report.Signed`). Nothing judges a session by these yet.
+- **The small request** (`Gateway.Small`; change model-endpoints, R20) is one of the gateway's own, for a program, a model and
+  an effort; `off` goes as `none`. `ygg` asks for one at a time and waits six minutes, since the gateway gives it five. A
+  small request that the gateway sent by itself after a 401 is not the answer to it. Nothing asks for one yet.
 - **The engine's client** runs in a process group of its own, so an interrupt of the terminal does not end a removal.
-- **A gateway that ends** while its `ygg` lives is started again at the same address, so the firewall's rules stay
-  right. Its first lines are the token, the addresses and a `begin` for each live session, and only then a beat, since it
-  listens at the first beat. `ygg` keeps the token in its memory for this, so the credential's command runs once. A
-  session that begins while it is down waits for it. A session that ends then has no report. Each restart is one line in
-  the terminal and in the log. A session that ran on the gateway has met its end unless an answer of it follows.
+- **A gateway that ends** while its `ygg` lives is started again alone, and the sessions at the others go on. It comes
+  back at the same address, so the firewall's rules stay right. Its first lines are the endpoint, its addresses and a
+  `begin` for each live session, and only then a beat, since it listens at the first beat. `ygg` keeps the token in its
+  memory for this, so the credential's command runs once. A session that begins while it is down waits for it. A session
+  that ends then has no report. Each restart is one line in the terminal and in the log. A session that ran on the
+  gateway has met its end unless an answer of it follows.
 - **A start that fails** is one whose engine call fails, that is not ready within a minute, or whose gateway ends before
   `ygg` has its address. After it `ygg` waits 1 second, after the next one in a row 2, and then 4, and an interrupt or the
   run's end ends the wait. No wait follows a gateway that had been ready.
 - **When `ygg` gives up:** at the fourth end within ten minutes, at the tenth end of the gateway's life, and after three
   first starts that fail. A start that fails counts as an end. These counts are of one `ygg`: they start again at a
-  resume. The live sessions end, and the run stops with `the gateway ended N times in M minutes (last: <reason>). This is
-  a fault of the factory, and no attempt was spent. Until the resume, a leaf may hold uncommitted work of its session.
-  Run: ygg doctor. Then: <command>`, where the sentence about the leaf is there only when a session ran, and the command
-  is the run's own `ygg run resume`, with no other hint under it and nothing after it.
-- **The end.** The container and the network are removed when the run ends, is interrupted or panics. A container that
-  could not be removed earlier is tried again then, and one that is still there is named. At the end, each wait for the
-  engine or for its client ends after 30 seconds, so one that does not answer holds `ygg` up and never for ever.
+  resume. The live sessions end, and the run stops with `the gateway of <endpoint> ended N times in M minutes (last:
+  <reason>). This is a fault of the factory, and no attempt was spent. Until the resume, a leaf may hold uncommitted
+  work of its session. Run: ygg doctor. Then: <command>`, where the sentence about the leaf is there only when a session
+  ran, and the command is the run's own `ygg run resume`, with no other hint under it and nothing after it. The sessions
+  at the other gateways go on to their end, and no new one of the run begins.
+- **The end.** The containers, the network and then the sockets are removed when the run ends, is interrupted or panics.
+  A container that could not be removed earlier is tried again then, and one that is still there is named. At the end,
+  each wait for the engine or for its client ends after 30 seconds, so one that does not answer holds `ygg` up and never
+  for ever.
+- **The socket for a server on this machine** (change model-endpoints, R22; `internal/relay`). A
+  container cannot reach a model server that listens on `127.0.0.1` of the host. So `ygg` listens on a Unix socket, and
+  passes the bytes of each connection to the one address of the endpoint: an IP address and a port of this machine,
+  given at the start, never a name. It looks at no byte.
+  - The folder is `ygg-relay-<run>-<8 random hex digits>` below `XDG_RUNTIME_DIR`, one for each endpoint, with mode
+    0700. `socket` in it has mode 0666, since the container's user is not `ygg`'s, and gets its name once it has its
+    mode. The socket is what is mounted, never the folder. A runtime folder that is not set, is a link, is another
+    user's or can be written in by others is refused, and so is a path above 107 bytes, before anything is made. So is
+    what the gateway would refuse later: a link above that folder, one above that another user can change (the sticky
+    bit, as in `/tmp`, is enough), and a comma, a quote or a control character in the path. The message names
+    `XDG_RUNTIME_DIR` and what to change.
+  - When one side ends, both are closed, also when it only sends no more. What the server sent before arrives first: when
+    it ended while the session was still sending, `ygg` reads and drops the rest for at most a second, since a client
+    whose write fails can lose an answer such as a 401. While a server reads nothing, `ygg` looks once a second whether
+    the session is still there. A server that is not there closes the connection, and the socket stays. A silence has no
+    limit here.
+  - At most 128 connections are open at once, so that a container cannot use up the open files of `ygg`. More wait.
+  - At its end `ygg` closes every connection and removes the folder. A `ygg` that goes on with a run, with the run's lock
+    held, removes the folders that a dead one left of it. `ygg` also locks each folder, and the kernel ends that lock
+    with the process, so the folder of a living `ygg`, such as one in a copy of the project, stays and is named. Only the
+    socket and the empty folder are removed, and no link is followed.
+  - No message holds the address or the path of the socket.
+- **The sockets of a run** are made before the gateways open, one for each endpoint on this machine, so one that cannot
+  be made stops the run with no gateway. Before the first, with the run's lock held, the folders go that a dead `ygg`
+  left of the run. A gateway that is started again keeps its socket.
+- **No session ends the gateway of the others.** The program ends at a line that it does not take, so `ygg` writes none:
+  `Begin` and `Small` refuse a model's name of more than 200 bytes, another program and another word of effort first. A
+  test writes each value that comes from a config, a graph or a session at its limit, and beyond it.
 - **Known limits.** A gateway that hangs without ending is not started again. `Begin` gives up on it after 30 seconds,
   and a role with no silence limit and no time cap could stand still in a session of it.
-- **The log** `gateway.jsonl`, in the run's folder, holds one JSON object a line: a session's counts by path, model and
-  status, its refusals, the value of `anthropic-ratelimit-unified-status` of a 429, each restart, and the end of a gateway
-  that `ygg` gave up on. A session has at most 200 lines of refusals and header values, then one that says how many were
-  left out; its counts are beside them. Of the refusals with no live placeholder the first 100 are written, and then lines
-  that count the rest, at most one a minute and one when the gateway ends. The token and the placeholders are taken out of
-  every value, and an error type or a header value that is not of the gateway's own form (`a` to `z` and `_`, at most 64
-  and 32) is written as `other`.
+- **The log** `gateway.jsonl`, in the run's folder, is one for all gateways and holds one JSON object a line, each with
+  its `endpoint`, since each gateway counts its sessions from `s1`: a session's counts by path, model and status, its
+  refusals, the value of `anthropic-ratelimit-unified-status` of a 429, each restart, and the end of a gateway that
+  `ygg` gave up on. A session has at most 200 lines of refusals and header values, then one that says how many were left
+  out; its counts are beside them. Of the refusals with no live placeholder the first 100 are written, and then lines
+  that count the rest, at most one a minute and one when the gateway ends. The token and the placeholders are taken out
+  of every value, and an error type or a header value that is not of the gateway's own form (`a` to `z` and `_`, at most
+  64 and 32) is written as `other`.
 - **The token** is in no file, argument, variable, message or log of `ygg`, and neither is a placeholder.
   A session may quote its placeholder: `ygg` cuts it out of what the session hands back, its error and the gateway's
   refusals before it records them, and writes `[placeholder]`. The transcript is what the agent wrote, and is left as it
@@ -1873,19 +1950,22 @@ the provider.
   is a fixed name inside the run's network.
 - **`ygg sandbox build`** builds the gateway's image, once for all realms, and prints its tag. It builds it after the
   stacks and the services, so a failure takes none of them, and leaves an image that is there.
-- **`ygg doctor`** says, when a role needs a gateway, whether the engine has that image, and else the command that builds
-  it. It names the gateway containers and networks that are left, found by the label
-  `dev.ouroboric.ygg.gateway`. The label alone does not decide: the run is a run id, and the names are
-  `ygg-gateway-<run>-…` and `ygg-gw-<run>`. A label's text is printed with no control character.
+- **`ygg doctor`** says, when a role needs a gateway, whether the engine has that image, and else the command that
+  builds it. It names the gateway containers and networks that are left, found by the label `dev.ouroboric.ygg.gateway`.
+  The label alone does not decide: the run is a run id, and the names are `ygg-gateway-<run>-…` and `ygg-gw-<run>`. A
+  label's text is printed with no control character. It also names the socket folders that are left of the project's
+  runs. It names none of a run that the project's folder holds no record of: there is no secret in one, and that run's
+  next resume removes it.
 - **`ygg run clean`** removes the gateway container and network of a run of the project that no `ygg` works on, whatever
   status the run records, never by force. It reads the run's lock again before it removes a network. It leaves and says:
   one of a run that the project's folder holds no record of, with the engine's command for when no folder has the run;
   one of a run for which it cannot tell; and a container that runs or is paused, with its network. A gateway whose `ygg`
   is gone ends by itself after eight seconds, unless it is paused: that one holds the token until a person removes it. A
-  live run's stays without a word.
-- **`ygg run rm`** removes them with the other leftovers. It removes nothing of a project, neither a container nor a
-  folder, while a gateway of a run that goes runs or is paused, or cannot be told: the folder is what ties a gateway to
-  its run.
+  live run's stays without a word. The socket folders of such a run go too, after its network, and the lock is read again
+  before each.
+- **`ygg run rm`** removes all of these with the other leftovers. It removes nothing of a project, neither a container
+  nor a folder, while a gateway of a run that goes runs or is paused, or cannot be told: the folder is what ties a
+  gateway to its run.
 
 ### How a failed session is judged
 
@@ -1895,7 +1975,7 @@ interrupted. A session without a gateway is judged by its adapter alone. The fir
 
 | What happened | Kind | The run |
 | --- | --- | --- |
-| the gateway reported `rejected`, for any session | fault of the factory | stops at once with every live session, also one of a role that needs no gateway, exit code 1 |
+| a gateway reported `rejected`, for any session; the message names the endpoint and where its credential comes from | fault of the factory | stops at once with every live session, also one of a role that needs no gateway, exit code 1 |
 | the session reached its cap on turns, tokens or time, or its silence limit | as the adapter says | as without a gateway |
 | its last answer was the provider's 403, or a 401 that nothing confirmed | fault of the factory | the sessions beside it go on to their end; then the run stops, exit code 1 |
 | its last answer was the provider's 429, and `anthropic-ratelimit-unified-status` does not begin with `allowed` | quota | pauses at once, exit code 4 |
@@ -1923,8 +2003,8 @@ interrupted. A session without a gateway is judged by its adapter alone. The fir
 - **The silence limit** is read from the words of Gleipnir's runner, the one place where words decide; a test runs
   that runner and pins them. They count only at the end of the error, since the error of another failure ends with what
   the program wrote on standard error.
-- **Who gives the gateway.** `run` opens it before the first sandbox that gets it, on a resume too, and closes it with
-  the run. A gateway that did not start fails the node with that reason, and this `ygg` does not try again. The engine
+- **Who gives the gateways.** `run` opens them before the first sandbox that gets one, on a resume too, and closes them
+  with the run. One that did not start fails the node with that reason, and this `ygg` does not try again. The engine
   asks the run's `Gateway` for each try and ends it afterwards.
 
 ## Metrics

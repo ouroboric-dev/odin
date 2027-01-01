@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -121,11 +120,11 @@ func removeNetwork(ctx context.Context, podman func(context.Context, ...string) 
 	return err
 }
 
-// lookAt asks the engine about the run's network: it is internal, has no IPv6, and holds the containers want alone.
-func lookAt(ctx context.Context, podman func(context.Context, ...string) (string, error), network string, want ...string) error {
+// lookAt returns the names of the containers on the run's network, once the engine said that it is internal and has no IPv6.
+func lookAt(ctx context.Context, podman func(context.Context, ...string) (string, error), network string) ([]string, error) {
 	out, err := podman(ctx, "network", "inspect", "--format", "json", network)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Pointers: an engine that does not say is not taken at its word.
 	var said []struct {
@@ -133,28 +132,18 @@ func lookAt(ctx context.Context, podman func(context.Context, ...string) (string
 		IPv6     *bool `json:"ipv6_enabled"`
 	}
 	if err := json.Unmarshal([]byte(out), &said); err != nil || len(said) != 1 || said[0].Internal == nil || said[0].IPv6 == nil {
-		return fmt.Errorf("the gateway's network %s: the engine does not say whether it is internal and has IPv6", network)
+		return nil, fmt.Errorf("the gateway's network %s: the engine does not say whether it is internal and has IPv6", network)
 	}
 	if !*said[0].Internal {
-		return fmt.Errorf("the gateway's network %s is not internal", network)
+		return nil, fmt.Errorf("the gateway's network %s is not internal", network)
 	}
 	if *said[0].IPv6 {
-		return fmt.Errorf("the gateway's network %s has IPv6", network)
+		return nil, fmt.Errorf("the gateway's network %s has IPv6", network)
 	}
 	// Containers in every state: the engine's inspect of a network leaves out those that do not run.
 	names, err := podman(ctx, "ps", "-a", "--filter", "network="+network, "--format", "{{.Names}}")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, name := range strings.Fields(names) {
-		if !slices.Contains(want, name) {
-			return fmt.Errorf("the gateway's network %s holds %s beside the gateway", network, name)
-		}
-	}
-	for _, name := range want {
-		if !slices.Contains(strings.Fields(names), name) {
-			return fmt.Errorf("the gateway's network %s does not hold the gateway", network)
-		}
-	}
-	return nil
+	return strings.Fields(names), nil
 }

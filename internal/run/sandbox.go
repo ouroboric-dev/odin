@@ -62,12 +62,14 @@ func (r *Run) Runner(ctx context.Context, repo string) (gungnir.Runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	gw, err := r.sessionGateway(ctx, egress, services)
+	gw, err := r.sessionGateways(ctx, egress, services, func(st Step) bool {
+		return !st.Scratch && st.Reviewer == "" && (st.Repo == repo || st.Repo == "")
+	})
 	if err != nil {
 		return nil, err
 	}
 	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: repo, Parent: parent.Dir, Leaf: leaf.Dir,
-		GitDir: leaf.GitDir, Egress: egress, Stack: stack, Services: services, Gateway: gw})
+		GitDir: leaf.GitDir, Egress: egress, Stack: stack, Services: services, Gateways: gw})
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +111,9 @@ func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string, wait func
 	parent, leaf := nodes[len(nodes)-2], nodes[len(nodes)-1]
 	spec := gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: parent.Dir, Leaf: leaf.Dir, GitDir: leaf.GitDir,
 		ReadOnly: true}
-	if spec.Gateway, err = r.sessionGateway(ctx, nil, nil); err != nil {
+	if spec.Gateways, err = r.sessionGateways(ctx, nil, nil, func(st Step) bool {
+		return st.Reviewer == reviewer && (st.Repo == repo || st.Repo == "")
+	}); err != nil {
 		return nil, err
 	}
 	var env gungnir.Env
@@ -146,11 +150,11 @@ func ReviewSandbox(repo, reviewer string) string { return "review/" + repo + "/"
 func (r *Run) ScratchDir(node string) string { return filepath.Join(r.Dir, "scratch", node) }
 
 // ScratchRunner returns what runs commands in the sandbox of node's scratch workspace, starting it the
-// first time. It returns nil when the run has no sandbox: a scripted-only run works on the host. The
+// first time. step is the step of the graph whose sessions run there. It returns nil when the run has no sandbox: a scripted-only run works on the host. The
 // sandbox holds the workspace and nothing else: a workspace that is not there yet is made, empty. It has no stack,
 // so it starts on the factory layer, and it opens no host. It is recorded under
 // the node's scratch name so that Advance, a resume and doctor stop it like a leaf's.
-func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, error) {
+func (r *Run) ScratchRunner(ctx context.Context, node, step string) (gungnir.Runner, error) {
 	if r.Sandbox == nil {
 		return nil, nil
 	}
@@ -164,12 +168,12 @@ func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, e
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	gw, err := r.sessionGateway(ctx, nil, nil)
+	gw, err := r.sessionGateways(ctx, nil, nil, func(st Step) bool { return st.Name == step })
 	if err != nil {
 		return nil, err
 	}
 	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: r.Dir, Leaf: dir, Scratch: true,
-		Gateway: gw})
+		Gateways: gw})
 	if err != nil {
 		return nil, err
 	}

@@ -314,7 +314,7 @@ func TestAScreenThatTouchesTheWindowIsAskedAgain(t *testing.T) {
 	}
 	up := c.sandbox.Ups[slices.IndexFunc(c.sandbox.Ups, func(u gungnir.SandboxSpec) bool { return u.Name == "render/ui-design/midgard-react" })]
 	if !up.Scratch || !strings.Contains(up.Stack, "golang:1.26.7") || up.Leaf != filepath.Join(r.Dir, "render", "ui-design") ||
-		len(up.Egress) != 0 || len(up.Services) != 0 || up.Models != nil || up.GitDir != "" {
+		len(up.Egress) != 0 || len(up.Services) != 0 || len(up.Gateways) != 0 || up.GitDir != "" {
 		t.Errorf("the sandbox of the drawing is %+v, want a scratch one on the realm's stack with no egress", up)
 	}
 

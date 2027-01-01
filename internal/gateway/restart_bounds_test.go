@@ -42,7 +42,7 @@ func (w *world) released(t *testing.T) {
 }
 
 // short gives a gateway limits that a test can wait for.
-func short(o Options) Options {
+func short(o oneOptions) oneOptions {
 	o.startWait, o.closing, o.ending = 100*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond
 	return o
 }
@@ -57,7 +57,7 @@ func TestAClientThatNeverEnds(t *testing.T) {
 		w.mute, w.hangs = always, always
 		w.released(t)
 		inTime(t, "Open", func() {
-			_, err := Open(t.Context(), short(w.options()))
+			_, err := openOne(t.Context(), short(w.options()))
 			if !errors.Is(err, ErrGivenUp) || !strings.Contains(err.Error(), "not ready within 100ms") {
 				t.Errorf("Open() = %v", err)
 			}
@@ -74,7 +74,7 @@ func TestAClientThatNeverEnds(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 		defer cancel()
 		inTime(t, "Open", func() {
-			if _, err := Open(ctx, short(w.options())); !errors.Is(err, context.DeadlineExceeded) {
+			if _, err := openOne(ctx, short(w.options())); !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("Open() = %v", err)
 			}
 		})
@@ -204,7 +204,7 @@ func TestAGatewayThatDiesBeforeItsAddress(t *testing.T) {
 
 	w = newWorld()
 	w.addr = func(int) (string, error) { return "", errors.New("\x1b[31m" + raw + "\nof two lines\u202e") }
-	_, err := Open(t.Context(), w.options())
+	_, err := openOne(t.Context(), w.options())
 	// The engine's words are there, as one line that no terminal acts on.
 	const cleaned = "the engine gave no address for it: [31m" + raw + " of two lines)"
 	if !errors.Is(err, ErrGivenUp) || !strings.Contains(err.Error(), cleaned) {
@@ -227,7 +227,7 @@ func TestASessionOfTheNewGatewayDidNotMeetTheEnd(t *testing.T) {
 	g := open(t, w.options())
 	got := make(chan *Session, 1)
 	go func() {
-		s, err := g.Begin(context.Background(), []string{"m"})
+		s, err := g.Begin(context.Background(), "claude-code", []string{"m"})
 		if err != nil {
 			t.Error(err)
 		}
@@ -282,7 +282,7 @@ func TestTheWaitAfterAStartThatFailed(t *testing.T) {
 	w.starter = fail
 	o := w.options()
 	o.retryWait = 100 * time.Millisecond
-	_, _ = Open(t.Context(), o)
+	_, _ = openOne(t.Context(), o)
 	if d := gaps(w); len(d) != 2 || d[0] < 100*time.Millisecond || d[1] < 200*time.Millisecond {
 		t.Errorf("between the first starts: %s", d)
 	}
@@ -299,7 +299,7 @@ func TestTheWaitAfterAStartThatFailed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	inTime(t, "Open", func() {
-		if _, err := Open(ctx, o); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := openOne(ctx, o); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("Open() interrupted in a wait = %v", err)
 		}
 	})
@@ -332,7 +332,7 @@ func TestOpenNeedsTheResumeCommand(t *testing.T) {
 	w := newWorld()
 	o := w.options()
 	o.Resume = ""
-	if g, err := Open(t.Context(), o); err == nil {
+	if g, err := openOne(t.Context(), o); err == nil {
 		_ = g.Close()
 		t.Error("Open() took no command to resume with")
 	}
@@ -369,7 +369,7 @@ func TestGuardsOfARestart(t *testing.T) {
 		begin(t, g)
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
-		if _, err := g.Begin(ctx, []string{"m"}); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := g.Begin(ctx, "claude-code", []string{"m"}); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("a third session beside two: %v", err)
 		}
 	})
@@ -496,7 +496,7 @@ func TestTheLogSaysThatItGaveUp(t *testing.T) {
 	w.starter = func(int) error { return errors.New("made-up engine failure") }
 	o := w.options()
 	o.Log = filepath.Join(t.TempDir(), "gateway.jsonl")
-	_, _ = Open(t.Context(), o)
+	_, _ = openOne(t.Context(), o)
 	lines, _ := logged(t, o.Log)
 	if l := of(lines, "gave-up", ""); len(l) != 1 || l[0]["n"] != 3.0 || l[0]["reason"] != "made-up engine failure" {
 		t.Errorf("the log: %v", lines)

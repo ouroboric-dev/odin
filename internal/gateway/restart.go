@@ -43,14 +43,14 @@ type givenUpError struct{ text string }
 func (e *givenUpError) Error() string        { return e.text }
 func (e *givenUpError) Is(target error) bool { return target == ErrGivenUp }
 
-// spawn starts a gateway at address, "" for any, and writes its first lines: the token, the addresses, a begin for each
+// spawn starts a gateway at address, "" for any, and writes its first lines: the endpoint, its addresses, a begin for each
 // live session, and only then a beat, since the gateway listens at the first beat.
 func (g *Gateway) spawn(ctx context.Context, address, token string) *generation {
 	gen := &generation{ready: make(chan struct{}), gone: make(chan struct{})}
 	// The limit is for the engine's calls of the start: the gateway lives on past it.
 	limit, cancel := context.WithTimeout(ctx, g.o.startWait)
-	proc, err := g.o.start(limit, g.o.Engine, gleipnir.Spec{Run: g.o.Run, Network: g.network, Name: name, Port: port,
-		Sessions: g.o.Sessions, Address: address})
+	proc, err := g.network.start(limit, gleipnir.Spec{Run: g.o.Run, Network: g.network.name, Name: Host(g.at.Name), Port: port,
+		Sessions: g.o.Sessions, Address: address, Socket: g.at.Socket})
 	cancel()
 	if err != nil {
 		gen.why, gen.reason = err, err.Error()
@@ -91,8 +91,9 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 	}
 	g.working.Add(1)
 	go g.read(gen)
-	g.send(gen, command{Token: token})
-	g.send(gen, command{Addresses: addresses})
+	for _, c := range g.opening(token, addresses) {
+		g.send(gen, c)
+	}
 	for _, s := range live {
 		g.send(gen, s.begin())
 	}
@@ -210,7 +211,7 @@ func (g *Gateway) pause(ctx context.Context, failed int) error {
 	}
 }
 
-// first starts the run's gateway, three times at most, and takes its address.
+// first starts the gateway, three times at most, and takes its address.
 func (g *Gateway) first(ctx context.Context, token string) (*generation, error) {
 	g.born = g.o.now()
 	for try := 1; ; try++ {
@@ -255,7 +256,7 @@ func (g *Gateway) join(ctx context.Context, gen *generation) (failed string, err
 		}
 		return false
 	}
-	if err := lookAt(ctx, g.o.podman, g.network, gen.proc.name); err != nil {
+	if err := g.network.look(ctx, gen.proc.name); err != nil {
 		if ended() {
 			return failed, nil
 		}
@@ -305,7 +306,7 @@ func (g *Gateway) supervise(gen *generation, token string) {
 		_ = g.remove(g.ctx, gen) // it is gone, or going; its address must be free
 		reason, _ := g.whyEnded(gen)
 		if g.o.Say != nil {
-			g.o.Say(fmt.Sprintf("the gateway ended (%s); ygg starts it again (restart %d)", reason, restart))
+			g.o.Say(fmt.Sprintf("the gateway of %s ended (%s); ygg starts it again (restart %d)", g.at.Name, reason, restart))
 		}
 		g.log.restart(restart, reason)
 		if failed > 0 && g.pause(g.ctx, failed) != nil {
@@ -371,8 +372,8 @@ func (g *Gateway) giveUp(times int, span time.Duration, last string) error {
 	}
 	g.log.gaveUp(times, last)
 	// The command ends the message, with nothing after it: it can end in a path.
-	g.lost = &givenUpError{fmt.Sprintf("the gateway ended %d times in %d %s (last: %s). This is a fault of the factory, "+
-		"and no attempt was spent. %sRun: ygg doctor. Then: %s", times, minutes, unit, last, held, g.o.Resume)}
+	g.lost = &givenUpError{fmt.Sprintf("the gateway of %s ended %d times in %d %s (last: %s). This is a fault of the factory, "+
+		"and no attempt was spent. %sRun: ygg doctor. Then: %s", g.at.Name, times, minutes, unit, last, held, g.o.Resume)}
 	close(g.givenUp)
 	return g.lost
 }

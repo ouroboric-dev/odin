@@ -6,29 +6,37 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/gateway"
+	"github.com/ouroboric-dev/odin/internal/relay"
 	"github.com/ouroboric-dev/odin/internal/services"
 	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
-// Gateway is the run's gateway as the sessions know it (change credential-gateway-claude-code, R18). A run with none,
-// which is a run with no role that needs one, judges its sessions by the adapters alone.
+// Gateway is the gateways of a run as the sessions know them (changes credential-gateway-claude-code, R18, and
+// model-endpoints, R23): one for each endpoint that serves a step. A run with none, which is a run with no step that needs
+// one, judges its sessions by the adapters alone.
 type Gateway interface {
-	// Begin starts one try of the session key, which is of step. It returns nil and no error for a step that needs no
-	// gateway.
+	// Begin starts one try of the session key, which is of step, at the gateway of the step's endpoint. It returns nil and
+	// no error for a step that needs no gateway.
 	Begin(ctx context.Context, key, step string) (GatewaySession, error)
-	// Rejected is closed when the provider has rejected the token.
+	// Rejected is closed when an endpoint has rejected its credential, and RejectedAt is then the endpoint.
 	Rejected() <-chan struct{}
-	// GivenUp is closed when the gateway cannot be started again: its live sessions then end.
-	GivenUp() <-chan struct{}
+	RejectedAt() string
+	// GivenUp is closed when the gateway of step cannot be started again: its live sessions then end. Those at the others
+	// go on, and no session of the run begins any more.
+	GivenUp(step string) <-chan struct{}
 }
 
 // GatewaySession is one try of a session at the gateway.
@@ -48,8 +56,8 @@ func gatewayModels(st Step) ([]string, error) {
 
 // checkGateway makes the refusals of R18, for a run that goes on to start sessions: before the credential's command
 // runs, so that nobody is asked to unlock a tool for a run that is refused. It also says whether the run needs a
-// gateway, and if it does sets the core limit of this process to 0 before anything is asked for its token: the
-// command of the credential inherits the limit. resumed says that the run goes on, with the realms and the graph that
+// gateway, and if it does sets the core limit of this process to 0 before anything is asked for a credential, whatever
+// the kind of its endpoint: the command of the credential inherits the limit. resumed says that the run goes on, with the realms and the graph that
 // it kept.
 func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	s.needsGateway = len(s.Endpoints()) > 0
@@ -64,7 +72,7 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Realms.Realms)) {
 		if p := s.Realms.Realms[name].Pack.Sandbox; p != nil {
-			if err := noProvider("the realm "+name, p.Egress); err != nil {
+			if err := noModelHost(s.Config.Endpoints, "the realm "+name, p.Egress); err != nil {
 				return orNewRun(err, resumed)
 			}
 		}
@@ -76,8 +84,15 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 		if err != nil && !errors.As(err, &unmet) {
 			return u.names(err)
 		}
-		if err := noGatewayName(svcs); err != nil {
+		if err := noTakenName(s.Config.Endpoints, svcs); err != nil {
 			return u.names(err)
+		}
+	}
+	for _, name := range s.Endpoints() {
+		if s.Config.Endpoints[name].OnThisMachine() {
+			if err := relay.Check(runtimeFolder(), aRunID); err != nil {
+				return fmt.Errorf("endpoints.%s: %w", name, err)
+			}
 		}
 	}
 	has, err := s.gateways.HasImage(ctx, s.Sandbox.Engine, s.Sandbox.Config)
@@ -92,6 +107,12 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	}
 	return nil
 }
+
+// runtimeFolder is where the sockets to the servers of this machine are.
+func runtimeFolder() string { return os.Getenv("XDG_RUNTIME_DIR") }
+
+// aRunID has the length of every run's id, which a new run has not got yet.
+const aRunID = "20260101-000000-000000"
 
 // buildCommand is the command that builds the gateway's image with those of the realms: all of the config's folder of
 // realms, else the folder of each of the run's realms that has a stack.
@@ -112,13 +133,40 @@ func (s *Setup) buildCommand() string {
 	return shell.Line(append(words, "--config", s.ConfigPath)...)
 }
 
-// noProvider refuses hosts that name the gateway's provider: a sandbox reaches it through the gateway alone.
-func noProvider(whose string, hosts []string) error {
-	for _, h := range hosts {
-		if strings.EqualFold(strings.TrimSuffix(h, "."), gateway.Provider) {
-			return fmt.Errorf("%s opens %s to a sandbox, which a run with a gateway reaches through the gateway alone: take the host out",
-				whose, gateway.Provider)
+// hostOf is the endpoint whose server is at host, "" for none: one that ygg knows, or any other of the config, whether or
+// not a step is there.
+func hostOf(endpoints map[string]schema.Endpoint, host string) string {
+	host = strings.TrimSuffix(host, ".")
+	is := func(e schema.Endpoint) bool {
+		u, err := url.Parse(e.URL)
+		return err == nil && strings.EqualFold(host, u.Hostname())
+	}
+	for _, name := range []string{schema.EndpointClaude, schema.EndpointOpenRouter} {
+		if known, _ := schema.KnownEndpoint(name); is(known) {
+			return name
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(endpoints)) {
+		if is(endpoints[name]) {
+			return name
+		}
+	}
+	return ""
+}
+
+// noModelHost refuses the hosts of the endpoints: a sandbox reaches one through its gateway alone. The error, which a
+// run may keep, names the operator's own server by its endpoint and never by its address.
+func noModelHost(endpoints map[string]schema.Endpoint, whose string, hosts []string) error {
+	for _, h := range hosts {
+		name := hostOf(endpoints, h)
+		if name == "" {
+			continue
+		}
+		what := "the host of endpoints." + name
+		if _, known := schema.KnownEndpoint(name); known {
+			what = h
+		}
+		return fmt.Errorf("%s opens %s to a sandbox, which a run with a gateway reaches through the gateway alone: take the host out", whose, what)
 	}
 	return nil
 }
@@ -131,10 +179,15 @@ func orNewRun(err error, resumed bool) error {
 	return fmt.Errorf("%w, and start a new run: this one goes on with what it kept", err)
 }
 
-func noGatewayName(svcs []gungnir.Service) error {
+// noTakenName refuses a service with the name of a gateway, or with that of the host of an endpoint, which would stand for
+// the model server inside the sandbox.
+func noTakenName(endpoints map[string]schema.Endpoint, svcs []gungnir.Service) error {
 	for _, v := range svcs {
-		if strings.EqualFold(v.Name, gateway.Host) {
-			return fmt.Errorf("a service is named %s, the name of the gateway: give it another", v.Name)
+		if name := hostOf(endpoints, v.Name); name != "" {
+			return fmt.Errorf("a service has the name of the host of endpoints.%s, which a sandbox reaches through the gateway alone: give it another", name)
+		}
+		if gateway.IsHost(v.Name) {
+			return fmt.Errorf("a service is named %s, and names that begin so are those of the run's gateways: give it another", v.Name)
 		}
 	}
 	return nil
@@ -150,27 +203,25 @@ func sessionsAtOnce(nodes []schema.Node) int {
 	return most
 }
 
-// sessionGateway is what a sandbox that can hold a session is told of the run's gateway, which it opens the first
-// time: before the first such sandbox, after those that an earlier ygg left were stopped. It is nil for a run with no
-// role that needs one. The hosts and the services are the sandbox's: a realm that was added since the start is
-// held to the same rules. A gateway that could not be opened is not tried again by this ygg.
-func (r *Run) sessionGateway(ctx context.Context, hosts []string, svcs []gungnir.Service) (*gungnir.Gateway, error) {
+// sessionGateways is what a sandbox whose sessions are of the steps in is told of the run's gateways: those of the
+// endpoints of these steps, and of no other. The first time it opens all that the run needs: before the first sandbox that
+// can hold a session, after those that an earlier ygg left were stopped. It is nil for a run with no step that needs one.
+// The hosts and the services are the sandbox's: a realm that was added since the start is held to the same rules.
+// Gateways that could not be opened are not tried again by this ygg.
+func (r *Run) sessionGateways(ctx context.Context, hosts []string, svcs []gungnir.Service, in func(Step) bool) ([]gungnir.Gateway, error) {
 	s := r.Setup
 	if !s.needsGateway {
-		return nil, nil //nolint:nilnil // no role needs one
+		return nil, nil // no step needs one
 	}
 	// A realm is recorded by the run before its sandbox starts, so taking the host out does not let this run go on.
-	if err := errors.Join(orNewRun(noProvider("this sandbox's realm", hosts), true), noGatewayName(svcs)); err != nil {
+	if err := errors.Join(orNewRun(noModelHost(s.Config.Endpoints, "this sandbox's realm", hosts), true), noTakenName(s.Config.Endpoints, svcs)); err != nil {
 		return nil, err
 	}
-	if r.gateway == nil {
+	if r.gateways == nil {
 		if r.gatewayErr != nil {
 			return nil, r.gatewayErr
 		}
-		g, err := s.gateways.Open(ctx, s.Sandbox.Engine, s.Sandbox.Config, filepath.Join(r.Dir, "gateway"), gateway.Options{
-			Run: r.State.ID, Sessions: sessionsAtOnce(s.Graph.All()), Needed: true, Token: s.gatewayToken,
-			Say: r.say, Log: filepath.Join(r.Dir, "gateway.jsonl"), Resume: r.State.Command("run resume"),
-		})
+		g, err := r.openGateways(ctx)
 		if err != nil {
 			err = &GatewayStartError{err}
 			if ctx.Err() == nil {
@@ -178,9 +229,56 @@ func (r *Run) sessionGateway(ctx context.Context, hosts []string, svcs []gungnir
 			}
 			return nil, err
 		}
-		r.gateway, r.Gateway = g, &sessions{g, s}
+		r.gateways, r.Gateway = g, g
 	}
-	return r.gateway.Sandbox(), nil
+	var out []gungnir.Gateway
+	for _, name := range r.gateways.names {
+		if slices.ContainsFunc(s.Steps, func(st Step) bool { return st.Endpoint == name && in(st) }) {
+			out = append(out, r.gateways.at[name].Sandbox())
+		}
+	}
+	return out, nil
+}
+
+// openGateways opens a gateway for each endpoint of the run, and first a socket for each that is a server on this machine,
+// so that a socket that cannot be made is refused before a gateway asks for its credential.
+func (r *Run) openGateways(ctx context.Context) (*gateways, error) {
+	s := r.Setup
+	// The run's lock is held, so what is there is of a ygg that is dead.
+	if err := relay.RemoveLeft(runtimeFolder(), r.State.ID); err != nil {
+		return nil, err
+	}
+	g := &gateways{setup: s, names: s.Endpoints(), at: map[string]gateway.Running{}, rejected: make(chan struct{}), closed: make(chan struct{})}
+	var at []gateway.Endpoint
+	for _, name := range g.names {
+		e := gateway.Endpoint{Name: name, Config: s.Config.Endpoints[name]}
+		if command, variable := credentials.SourceOf(s.Config, name); len(command) > 0 || variable != "" {
+			e.Token = func(ctx context.Context) (string, error) { return s.gatewayToken(ctx, name) }
+		}
+		address, here, err := gateway.OnThisMachine(e.Config)
+		if here && err == nil {
+			var socket *relay.Relay
+			if socket, err = relay.Start(runtimeFolder(), r.State.ID, address); err == nil {
+				g.relays, e.Socket = append(g.relays, socket), socket.Path()
+			}
+		}
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("endpoints.%s: %w", name, err), g.close())
+		}
+		at = append(at, e)
+	}
+	all, err := s.gateways.Open(ctx, s.Sandbox.Engine, s.Sandbox.Config, filepath.Join(r.Dir, "gateway"), gateway.Options{
+		Run: r.State.ID, Sessions: sessionsAtOnce(s.Graph.All()), Strict: s.Config.Privacy == "strict",
+		Say: r.say, Log: filepath.Join(r.Dir, "gateway.jsonl"), Resume: r.State.Command("run resume"),
+	}, at...)
+	if err != nil {
+		return nil, errors.Join(err, g.close())
+	}
+	for i, one := range all {
+		g.at[at[i].Name] = one
+		go g.watch(one)
+	}
+	return g, nil
 }
 
 // SayOnce shows line on the terminal, the first time that it is asked to.
@@ -195,15 +293,15 @@ func (r *Run) say(line string) {
 	}
 }
 
-// gatewayToken gives the gateway the token, as the holder has it at that moment. Its error holds nothing that the
+// gatewayToken gives the gateway of an endpoint its credential, as the holder has it at that moment. Its error holds nothing that the
 // holder, or the credential's command, wrote.
-func (s *Setup) gatewayToken(ctx context.Context) (string, error) {
-	token, err := s.credentials.Get(ctx, schema.EndpointClaude)
+func (s *Setup) gatewayToken(ctx context.Context, endpoint string) (string, error) {
+	token, err := s.credentials.Get(ctx, endpoint)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("the credential of the endpoint %s could not be had from its command or its variable", schema.EndpointClaude)
+		return "", fmt.Errorf("the credential of the endpoint %s could not be had from its command or its variable", endpoint)
 	}
 	return token, nil
 }
@@ -216,26 +314,80 @@ func (e *GatewayStartError) Error() string {
 }
 func (e *GatewayStartError) Unwrap() error { return e.Err }
 
-// sessions is the gateway of a run as the engine asks it, by step.
-type sessions struct {
-	gateway.Running
-	setup *Setup
+// gateways are those of a run, by endpoint, with the sockets to the servers of this machine.
+type gateways struct {
+	setup  *Setup
+	names  []string // of the endpoints, sorted
+	at     map[string]gateway.Running
+	relays []*relay.Relay
+
+	rejected chan struct{} // closed when one of them says so
+	once     sync.Once
+	closed   chan struct{}
 }
 
-func (g *sessions) Begin(ctx context.Context, _, step string) (GatewaySession, error) {
+// watch tells the run when the endpoint of one rejects its credential.
+func (g *gateways) watch(one gateway.Running) {
+	select {
+	case <-one.Rejected():
+		g.once.Do(func() { close(g.rejected) })
+	case <-g.closed:
+	}
+}
+
+func (g *gateways) Rejected() <-chan struct{} { return g.rejected }
+
+// RejectedAt asks the gateways themselves: a session can have the report of its own before watch has seen it.
+func (g *gateways) RejectedAt() string {
+	for _, name := range g.names {
+		select {
+		case <-g.at[name].Rejected():
+			return name
+		default:
+		}
+	}
+	return ""
+}
+
+func (g *gateways) GivenUp(step string) <-chan struct{} {
+	st, _ := g.setup.Step(step)
+	if one := g.at[st.Endpoint]; one != nil {
+		return one.GivenUp()
+	}
+	return nil
+}
+
+func (g *gateways) Begin(ctx context.Context, _, step string) (GatewaySession, error) {
 	st, ok := g.setup.Step(step)
 	if !ok { // an error of Odin's own
 		return nil, fmt.Errorf("the graph lacks the step %q", step)
+	}
+	// The run cannot end well without any of them, so it stops here and not where the first step of the lost one begins.
+	for _, name := range g.names {
+		if err := g.at[name].Lost(); err != nil {
+			return nil, err
+		}
 	}
 	names, err := gatewayModels(st)
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
-	try, err := g.Running.Begin(ctx, names)
+	spec, _ := adapters.All.Find(st.Choice.Agent) // a step with an endpoint has an agent that is known
+	try, err := g.at[st.Endpoint].Begin(ctx, spec.Program, names)
 	if err != nil {
 		return nil, err
 	}
 	return pathed{try, g.setup.path(st)}, nil
+}
+
+// close ends the gateways, and then the sockets that they used.
+func (g *gateways) close() error {
+	close(g.closed)
+	errs := []error{gateway.CloseAll(slices.Collect(maps.Values(g.at)))}
+	for _, r := range g.relays {
+		errs = append(errs, r.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // pathed is a try whose session is told the endpoint's path too.

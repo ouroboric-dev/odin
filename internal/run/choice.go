@@ -16,12 +16,17 @@ import (
 // Step is one step of a graph as it is run, and who does it: an agent or a loop node, or a reviewer of a loop. A step of
 // a foreach or of a fanout runs many sessions, with one choice for all of them.
 type Step struct {
-	Name    string // the node's id, or <node>-<reviewer> for a reviewer, as a run file names it
-	Role    string
-	Screens bool // its sessions declare the input screens, so they may get pictures
-	AtOnce  int  // how many of its sessions may run side by side: more than one in a fanout alone
-	Choice  schema.Choice
-	Graph   string // the graph that chose, or that replace took the choice from; "" when roles of the config did
+	Name string // the node's id, or <node>-<reviewer> for a reviewer, as a run file names it
+	Role string
+	// Where its sessions run: in the sandbox of the leaf Repo ("" for the leaf of each task of a foreach), in that of
+	// the loop's reviewer Reviewer on it, or in a scratch one.
+	Repo     string
+	Reviewer string
+	Scratch  bool
+	Screens  bool // its sessions declare the input screens, so they may get pictures
+	AtOnce   int  // how many of its sessions may run side by side: more than one in a fanout alone
+	Choice   schema.Choice
+	Graph    string // the graph that chose, or that replace took the choice from; "" when roles of the config did
 	// Replaced says that replace of the config chose. Was is then what it took the place of, nil for nothing.
 	Replaced bool
 	Was      *schema.Choice
@@ -71,8 +76,9 @@ func (st Step) byEntry() bool { return st.Graph == "" && !st.Replaced }
 // stepsOf lists the steps of g in its order, each with the choice of a graph, if one made it.
 func stepsOf(g *schema.Graph) []Step {
 	var steps []Step
-	add := func(name, role string, input []string, atOnce int, by *schema.Chosen) {
-		st := Step{Name: name, Role: role, AtOnce: atOnce, Screens: slices.Contains(input, schema.SourceScreens)}
+	add := func(n schema.Node, name, role, reviewer string, input []string, atOnce int, by *schema.Chosen) {
+		st := Step{Name: name, Role: role, AtOnce: atOnce, Screens: slices.Contains(input, schema.SourceScreens),
+			Repo: n.Repo, Reviewer: reviewer, Scratch: n.Scratch}
 		if by != nil {
 			st.Choice, st.Graph = by.Choice, by.Graph
 		}
@@ -82,9 +88,9 @@ func stepsOf(g *schema.Graph) []Step {
 		if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
 			continue
 		}
-		add(n.ID, n.Role, n.Input, max(1, n.Parallel), n.Choice)
+		add(n, n.ID, n.Role, "", n.Input, max(1, n.Parallel), n.Choice)
 		for _, rv := range n.Reviewers {
-			add(n.SessionKey(rv), rv.Role, rv.Input, 1, rv.Choice)
+			add(n, n.SessionKey(rv), rv.Role, rv.ID, rv.Input, 1, rv.Choice)
 		}
 	}
 	return steps

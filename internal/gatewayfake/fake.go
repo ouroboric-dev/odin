@@ -21,17 +21,23 @@ type Engines struct {
 	OpenErr error
 	// OnOpen, if set, runs while a gateway is opened; what it returns is what Open returns.
 	OnOpen func() error
+	// OnClose, if set, runs while a gateway is closed.
+	OnClose func()
 	// Status, when not 0, is the status of the provider's last answer to each session; 401 also rejects the token.
 	Status int
 	// OnBegin, if set, sees each session that begins.
 	OnBegin func()
 
 	mu       sync.Mutex
-	Images   int               // the calls of HasImage
-	Opened   []gateway.Options // of each Open
-	Tokens   []string          // what each Open's Token gave
-	Sessions [][]string        // the models of each session that began
+	Images   int                // the calls of HasImage
+	Opened   []gateway.Options  // of each Open
+	At       []gateway.Endpoint // of each gateway that was opened
+	Tokens   []string           // what the Token of each gave; "" for an endpoint that needs none
+	Programs []string           // of each session that began
+	Places   []string           // the endpoint of each
+	Sessions [][]string         // the models of each session that began
 	Closed   int
+	running  []*running
 }
 
 var _ gateway.Engines = (*Engines)(nil)
@@ -47,8 +53,8 @@ func (e *Engines) HasImage(context.Context, string, sandbox.Config) (bool, error
 	return !e.NoImage, nil
 }
 
-// Open implements gateway.Engines: it asks for the token as the real one does.
-func (e *Engines) Open(ctx context.Context, _ string, _ sandbox.Config, _ string, o gateway.Options) (gateway.Running, error) {
+// Open implements gateway.Engines: it asks for the tokens as the real one does.
+func (e *Engines) Open(ctx context.Context, _ string, _ sandbox.Config, _ string, o gateway.Options, at ...gateway.Endpoint) ([]gateway.Running, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.Opened = append(e.Opened, o)
@@ -60,31 +66,63 @@ func (e *Engines) Open(ctx context.Context, _ string, _ sandbox.Config, _ string
 			return nil, err
 		}
 	}
-	token, err := o.Token(ctx)
-	if err != nil {
-		return nil, err
+	var out []gateway.Running
+	for _, one := range at {
+		token := ""
+		if one.Token != nil {
+			var err error
+			if token, err = one.Token(ctx); err != nil {
+				return nil, err
+			}
+		}
+		g := &running{e: e, name: one.Name, rejected: make(chan struct{}), givenUp: make(chan struct{})}
+		e.At, e.Tokens, e.running = append(e.At, one), append(e.Tokens, token), append(e.running, g)
+		out = append(out, g)
 	}
-	e.Tokens = append(e.Tokens, token)
-	return &running{e: e, rejected: make(chan struct{}), givenUp: make(chan struct{})}, nil
+	return out, nil
 }
 
 // Count returns how many gateways were opened and closed.
 func (e *Engines) Count() (opened, closed int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return len(e.Opened), e.Closed
+	return len(e.At), e.Closed
+}
+
+// GiveUp has the gateway of the endpoint end for good.
+func (e *Engines) GiveUp(endpoint string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, g := range e.running {
+		if g.name == endpoint {
+			close(g.givenUp)
+		}
+	}
+}
+
+// Reject has the endpoint reject its credential.
+func (e *Engines) Reject(endpoint string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, g := range e.running {
+		if g.name == endpoint {
+			g.reject()
+		}
+	}
 }
 
 type running struct {
 	e        *Engines
+	name     string
 	rejected chan struct{}
 	once     sync.Once
 	givenUp  chan struct{}
 }
 
-func (r *running) Begin(_ context.Context, models []string) (gateway.Try, error) {
+func (r *running) Begin(_ context.Context, program string, models []string) (gateway.Try, error) {
 	r.e.mu.Lock()
 	r.e.Sessions = append(r.e.Sessions, slices.Clone(models))
+	r.e.Programs, r.e.Places = append(r.e.Programs, program), append(r.e.Places, r.name)
 	n, hook := len(r.e.Sessions), r.e.OnBegin
 	r.e.mu.Unlock()
 	if hook != nil {
@@ -93,17 +131,42 @@ func (r *running) Begin(_ context.Context, models []string) (gateway.Try, error)
 	return &try{r: r, placeholder: "made-up-placeholder-" + strconv.Itoa(n)}, nil
 }
 
+// Small implements gateway.Running: every small request passes.
+func (r *running) Small(_ context.Context, program, model, effort string) (*gateway.Small, error) {
+	return &gateway.Small{Model: model, Program: program, Effort: effort, Passed: true, Status: 200}, nil
+}
+
 func (r *running) Rejected() <-chan struct{} { return r.rejected }
 func (r *running) GivenUp() <-chan struct{}  { return r.givenUp }
 
-func (r *running) Sandbox() *gungnir.Gateway {
-	return &gungnir.Gateway{Network: "ygg-gw-fake", Name: gateway.Host, Port: 8443}
+// Lost implements gateway.Running.
+func (r *running) Lost() error {
+	select {
+	case <-r.givenUp:
+		return lost(r.name)
+	default:
+		return nil
+	}
+}
+
+type lost string
+
+func (l lost) Error() string        { return "made up: the gateway of " + string(l) + " is lost" }
+func (l lost) Is(target error) bool { return target == gateway.ErrGivenUp }
+
+func (r *running) reject() { r.once.Do(func() { close(r.rejected) }) }
+
+func (r *running) Sandbox() gungnir.Gateway {
+	return gungnir.Gateway{Network: "ygg-gw-fake", Name: gateway.Host(r.name), Port: 8443}
 }
 
 func (r *running) Close() error {
 	r.e.mu.Lock()
 	defer r.e.mu.Unlock()
 	r.e.Closed++
+	if r.e.OnClose != nil {
+		r.e.OnClose()
+	}
 	return nil
 }
 
@@ -113,7 +176,7 @@ type try struct {
 }
 
 func (t *try) Gateway() *gungnir.SessionGateway {
-	return &gungnir.SessionGateway{URL: "http://" + gateway.Host + ":8443", Placeholder: t.placeholder}
+	return &gungnir.SessionGateway{URL: "http://" + gateway.Host(t.r.name) + ":8443", Placeholder: t.placeholder}
 }
 
 func (t *try) Finish(context.Context) gateway.Report {
@@ -124,7 +187,7 @@ func (t *try) Finish(context.Context) gateway.Report {
 	last := &gateway.Answer{Path: "/v1/messages", Status: status}
 	rep := gateway.Report{Ended: &gateway.Ended{Last: last}, Last: last}
 	if status == 401 {
-		t.r.once.Do(func() { close(t.r.rejected) })
+		t.r.reject()
 		rep.Rejected = true
 	}
 	return rep

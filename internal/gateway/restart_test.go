@@ -95,8 +95,8 @@ func TestARestart(t *testing.T) {
 	}
 	w.restart(t, 1)
 	again := w.sent(2)
-	want := []string{`{"token":"` + madeUp + `"}`, `{"addresses":["192.0.2.7"]}`,
-		`{"begin":{"placeholder":"` + live.placeholder + `","name":"` + live.name + `","models":["claude-sonnet-5"]}}`, `{"beat":true}`}
+	want := []string{firstLine, `{"addresses":["192.0.2.7"]}`,
+		`{"begin":{"placeholder":"` + live.placeholder + `","name":"` + live.name + `","program":"claude-code","models":["claude-sonnet-5"]}}`, `{"beat":true}`}
 	if !slices.Equal(again, want) {
 		t.Errorf("the new gateway got %q, want %q", again, want)
 	}
@@ -154,7 +154,7 @@ func TestWhileItIsDown(t *testing.T) {
 	}
 	got := make(chan *Session, 1)
 	go func() {
-		s, err := g.Begin(ctx, []string{"m"})
+		s, err := g.Begin(ctx, "claude-code", []string{"m"})
 		if err != nil {
 			t.Error(err)
 		}
@@ -196,7 +196,7 @@ func TestItGivesUp(t *testing.T) {
 		until(t, "it gives up", func() bool { return closed(g.GivenUp()) })
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		_, err := g.Begin(ctx, []string{"m"})
+		_, err := g.Begin(ctx, "claude-code", []string{"m"})
 		if !errors.Is(err, ErrGivenUp) || err.Error() != message {
 			t.Errorf("Begin() after it gave up = %v\nwant %s", err, message)
 		}
@@ -218,7 +218,7 @@ func TestItGivesUp(t *testing.T) {
 			c.pass(time.Minute)
 		}
 		w.end(4)
-		gaveUp(t, w, g, 4, "the gateway ended 4 times in 10 minutes (last: no line for too long, exit code 1)"+tail)
+		gaveUp(t, w, g, 4, "the gateway of claude ended 4 times in 10 minutes (last: no line for too long, exit code 1)"+tail)
 		if r := s.Finish(t.Context()); !errors.Is(r.Gone, ErrGivenUp) {
 			t.Errorf("the live session: %+v", r)
 		}
@@ -239,15 +239,15 @@ func TestItGivesUp(t *testing.T) {
 			t.Fatal("it gave up before its tenth end")
 		}
 		w.end(10)
-		gaveUp(t, w, g, 10, "the gateway ended 10 times in 40 minutes (last: no line for too long, exit code 1)"+fault+then)
+		gaveUp(t, w, g, 10, "the gateway of claude ended 10 times in 40 minutes (last: no line for too long, exit code 1)"+fault+then)
 	})
 
 	t.Run("three failed first starts", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld()
 		w.starter = func(int) error { return errors.New("made-up engine failure") }
-		_, err := Open(t.Context(), w.options())
-		want := "the gateway ended 3 times in 1 minute (last: made-up engine failure)" + fault + then
+		_, err := openOne(t.Context(), w.options())
+		want := "the gateway of claude ended 3 times in 1 minute (last: made-up engine failure)" + fault + then
 		if !errors.Is(err, ErrGivenUp) || err.Error() != want {
 			t.Errorf("Open() = %v\nwant %s", err, want)
 		}
@@ -262,7 +262,7 @@ func TestItGivesUp(t *testing.T) {
 		w.starter = func(int) error { return errors.New("made-up engine failure") }
 		o := w.options()
 		o.Resume = "ygg run resume 20261225-100000-abc123 --project /made/up"
-		if _, err := Open(t.Context(), o); err == nil || !strings.HasSuffix(err.Error(), "Then: "+o.Resume) {
+		if _, err := openOne(t.Context(), o); err == nil || !strings.HasSuffix(err.Error(), "Then: "+o.Resume) {
 			t.Errorf("Open() = %v", err)
 		}
 	})
@@ -278,7 +278,7 @@ func TestItGivesUp(t *testing.T) {
 		}
 		g := open(t, w.options())
 		w.end(1)
-		gaveUp(t, w, g, 4, "the gateway ended 4 times in 10 minutes (last: made-up engine failure)"+fault+then)
+		gaveUp(t, w, g, 4, "the gateway of claude ended 4 times in 10 minutes (last: made-up engine failure)"+fault+then)
 	})
 
 	t.Run("a third first start that works", func(t *testing.T) {
@@ -317,12 +317,12 @@ func TestTheMemory(t *testing.T) {
 	w.mu.Unlock()
 	short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := g.Begin(short, []string{"m"}); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := g.Begin(short, "claude-code", []string{"m"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a third session at once: %v", err)
 	}
 	third := make(chan error, 1)
 	go func() {
-		_, err := g.Begin(context.Background(), []string{"m"})
+		_, err := g.Begin(context.Background(), "claude-code", []string{"m"})
 		third <- err
 	}()
 	select {
@@ -342,7 +342,7 @@ func TestTheMemory(t *testing.T) {
 
 	o = newWorld().options()
 	o.Sessions = 0
-	if _, err := Open(t.Context(), o); err == nil {
+	if _, err := openOne(t.Context(), o); err == nil {
 		t.Error("Open() with no session succeeded")
 	}
 }

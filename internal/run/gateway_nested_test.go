@@ -68,6 +68,7 @@ func TestALeafBelowGetsTheGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { r.Close() })
+	r.Setup.Steps = append(r.Setup.Steps, at("claude", Step{Name: "tasks-build"}), at("claude", Step{Name: "tasks-build-spec", Reviewer: "spec"}))
 	leaves := []string{"products/shop/repos/web", "products/site"}
 	for _, leaf := range leaves {
 		if _, err := r.Runner(ctx, leaf); err != nil {
@@ -81,7 +82,7 @@ func TestALeafBelowGetsTheGateway(t *testing.T) {
 		t.Fatalf("%d sandboxes", len(box.Ups))
 	}
 	for _, up := range box.Ups {
-		if up.Gateway == nil {
+		if len(up.Gateways) == 0 {
 			t.Errorf("the sandbox %s names no gateway", up.Name)
 		}
 	}
@@ -97,15 +98,24 @@ func TestTheGatewayRefusesARealmOfAProjectBelow(t *testing.T) {
 		edits map[string][]string
 		want  []string
 	}{
-		"a service with the gateway's name": {map[string][]string{"api": {"needs: [postgres]\n", "needs: [postgres]\n" + service(gateway.Host)}},
-			[]string{"products/shop: ", "a service is named " + gateway.Host}},
-		"the same in the project": {map[string][]string{"web": {"checks:\n", service(gateway.Host) + "checks:\n"}},
-			[]string{"a service is named " + gateway.Host}},
-		"the provider's host": {map[string][]string{"api": {"egress: [", "egress: [api.anthropic.com, "}}, []string{"the realm api", "api.anthropic.com"}},
+		"a service with the gateway's name": {map[string][]string{"api": {"needs: [postgres]\n", "needs: [postgres]\n" + service(gateway.Host("claude"))}},
+			[]string{"products/shop: ", "a service is named " + gateway.Host("claude")}},
+		"the same in the project": {map[string][]string{"web": {"checks:\n", service(gateway.Host("claude")) + "checks:\n"}},
+			[]string{"a service is named " + gateway.Host("claude")}},
+		"the provider's host":     {map[string][]string{"api": {"egress: [", "egress: [api.anthropic.com, "}}, []string{"the realm api", "api.anthropic.com"}},
+		"the host of an endpoint": {map[string][]string{"api": {"egress: [", "egress: [models.example, "}}, []string{"the realm api", "endpoints.home"}},
+		"a service with the host of an endpoint": {map[string][]string{"api": {"needs: [postgres]\n", "needs: [postgres]\n" + service("rack")}},
+			[]string{"products/shop: ", "endpoints.rack"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			o, box, engines := gatewayStudio(t, c.edits)
+			models := "paid: false, models: { glimmer: { context: 32768, output: 4096 } } }\n"
+			config := strings.Replace(string(mustRead(t, o.Config)), "  claude: {}\n", "  claude: {}\n  home: { url: 'https://models.example/v1', "+models+
+				"  rack: { url: 'http://rack:8000/v1', "+models, 1)
+			if err := os.WriteFile(o.Config, []byte(config), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			r, err := Start(ctx, o)
 			if err == nil {
 				r.Close()
@@ -132,6 +142,8 @@ func TestAResumeStopsWhatALeafBelowLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	const web = "products/shop/repos/web"
+	inLeaves := at("claude", Step{Name: "tasks-build"})
+	r.Setup.Steps = append(r.Setup.Steps, inLeaves)
 	if _, err := r.Runner(ctx, web); err != nil {
 		t.Fatal(err)
 	}
@@ -145,11 +157,12 @@ func TestAResumeStopsWhatALeafBelowLeft(t *testing.T) {
 	if len(box.Downs) != 1 || box.Downs[0].Name != left.Name || len(r.State.Sandboxes) != 0 {
 		t.Errorf("stopped %+v, want %+v; still recorded: %v", box.Downs, left, r.State.Sandboxes)
 	}
+	r.Setup.Steps = append(r.Setup.Steps, inLeaves)
 	if _, err := r.Runner(ctx, web); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := engines.Count(); n != 2 || len(box.Ups) != 2 || box.Ups[1].Gateway == nil {
-		t.Errorf("%d gateways and %d sandboxes; the second names %+v", n, len(box.Ups), box.Ups[len(box.Ups)-1].Gateway)
+	if n, _ := engines.Count(); n != 2 || len(box.Ups) != 2 || len(box.Ups[1].Gateways) == 0 {
+		t.Errorf("%d gateways and %d sandboxes; the second names %+v", n, len(box.Ups), box.Ups[len(box.Ups)-1].Gateways)
 	}
 }
 
@@ -163,9 +176,9 @@ func TestARealmThatJoinedMayNotHaveTheGatewaysName(t *testing.T) {
 	}
 	t.Cleanup(func() { r.Close() })
 	// The start did not see this service, as it does not see the realm of a leaf that the run adds.
-	r.Setup.Realms.Realms["api"].Pack.Services = map[string]schema.PackService{gateway.Host: {Image: pgImage, Ports: []int{5432}}}
+	r.Setup.Realms.Realms["api"].Pack.Services = map[string]schema.PackService{gateway.Host("claude"): {Image: pgImage, Ports: []int{5432}}}
 	_, err = r.Runner(ctx, "products/shop/repos/web")
-	if want := "a service is named " + gateway.Host; err == nil || !strings.Contains(err.Error(), want) {
+	if want := "a service is named " + gateway.Host("claude"); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("Runner() = %v, want %q", err, want)
 	}
 	if n, _ := engines.Count(); n != 0 || len(box.Ups) != 0 {

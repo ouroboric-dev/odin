@@ -76,7 +76,7 @@ func networkJSON(runs ...string) string {
 	return "[" + strings.Join(out, ",") + "]"
 }
 
-// serial: sets YGG_HOME and PATH.
+// serial: sets YGG_HOME, PATH and XDG_RUNTIME_DIR.
 func TestDoctorAndTheGateway(t *testing.T) {
 	log := stubEngine(t)
 	project, _ := project(t, "script.yaml", "")
@@ -111,11 +111,17 @@ func TestDoctorAndTheGateway(t *testing.T) {
 	stubSays(t, log, "gateways", gatewayJSON([3]string{"ygg-gateway-" + rmC + "-aa", rmC, "exited"}))
 	stubSays(t, log, "gateway-networks", networkJSON(rmC))
 
+	ownRuntime(t)
+	socket := socketLeft(t, rmC, "00000001", true)
 	w := newRmWorld(t)
 	w.add(t, project, rmRun{id: rmC, config: config})
 	wants(t, "with leftovers of this project", doctor(),
 		"run "+rmC+" left the gateway container ygg-gateway-"+rmC+"-aa (exited); run: ygg run clean",
-		"run "+rmC+" left the gateway network ygg-gw-"+rmC+"; run: ygg run clean")
+		"run "+rmC+" left the gateway network ygg-gw-"+rmC+"; run: ygg run clean",
+		"run "+rmC+" left the socket folder "+filepath.Base(socket)+" in that of XDG_RUNTIME_DIR; run: ygg run clean")
+	if gone(t, socket) {
+		t.Error("doctor removed the socket's folder")
+	}
 
 	// A run whose lock cannot be told may be live (as on btrfs, with a signal that cannot be read): its gateway is not
 	// called left, and no removal is offered.

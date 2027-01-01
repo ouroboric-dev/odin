@@ -3,6 +3,7 @@ package gateway
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -31,6 +32,7 @@ import (
 	"time"
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
+	"github.com/ouroboric-dev/gungnir/schema"
 )
 
 // standIn takes the provider's place on 127.0.0.1, under the provider's name with a certificate of its own. status
@@ -77,19 +79,32 @@ func standIn(t *testing.T, status *atomic.Int32) (port, authority string) {
 	return port, base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}))
 }
 
-// What ygg writes is taken by the program that Gleipnir's sources build, and what that program writes is read whole:
-// each line, read into Odin's types and written again, says what it said. The program runs here on 127.0.0.1, with a
-// test's link-time values, and the provider is a stand-in. No engine.
-func TestTheLinesAreTheProgramS(t *testing.T) {
-	var status atomic.Int32
-	providerPort, authority := standIn(t, &status)
+// toThisMachine puts the address of the stand-in into the lines for the program: ygg itself gives no gateway an
+// address of this machine.
+type toThisMachine struct{ io.WriteCloser }
+
+func (w toThisMachine) Write(b []byte) (int, error) {
+	_, err := w.WriteCloser.Write(bytes.ReplaceAll(b, []byte("192.0.2.7"), []byte("127.0.0.1")))
+	return len(b), err
+}
+
+// real is the program that Gleipnir's sources build, on 127.0.0.1, as a gateway that ygg starts. No engine.
+type real struct {
+	listens string // its port
+	mu      sync.Mutex
+	raw     []string // what it wrote
+	lines   []Line   // and what ygg read of it
+}
+
+// program has o start the program, built with the flags for the linker and with the lists of those names.
+func (w *world) program(t *testing.T, o *oneOptions, flags string, lists ...string) *real {
+	t.Helper()
 	module, err := exec.CommandContext(t.Context(), "go", "list", "-f", "{{.Dir}}", "github.com/ouroboric-dev/gleipnir/gateway").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	program := filepath.Join(t.TempDir(), "ygg-gateway")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", program, //nolint:gosec // the test's own paths
-		"-ldflags", "-X main.portOverride="+providerPort+" -X main.authorityOverride="+authority,
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", program, "-ldflags", flags, //nolint:gosec // the test's own paths
 		"github.com/ouroboric-dev/gleipnir/gateway/program")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -98,18 +113,16 @@ func TestTheLinesAreTheProgramS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, listens, _ := net.SplitHostPort(free.Addr().String())
+	r := &real{}
+	_, r.listens, _ = net.SplitHostPort(free.Addr().String())
 	_ = free.Close()
-
-	var mu sync.Mutex
-	var raw []string
-	w := newWorld()
-	w.addresses = []netip.Addr{netip.MustParseAddr("127.0.0.1")}
-	o := w.options()
+	args := []string{"-network", "127.0.0.0/8", "-port", r.listens}
+	for _, l := range lists {
+		args = append(args, "-lists", filepath.Join(strings.TrimSpace(string(module)), "lists", l+".json"))
+	}
 	o.beat = 200 * time.Millisecond
-	o.start = func(ctx context.Context, _ gleipnir.Engine, spec gleipnir.Spec) (*process, error) {
-		cmd := exec.CommandContext(context.WithoutCancel(ctx), program, "-network", "127.0.0.0/8", "-port", listens,
-			"-lists", filepath.Join(strings.TrimSpace(string(module)), "lists", "claude-code.json"))
+	o.start = func(ctx context.Context, _ gleipnir.Engine, _ gleipnir.Spec) (*process, error) {
+		cmd := exec.CommandContext(context.WithoutCancel(ctx), program, args...)
 		var reason bytes.Buffer
 		cmd.Stderr = &reason
 		stdin, err := cmd.StdinPipe()
@@ -126,9 +139,9 @@ func TestTheLinesAreTheProgramS(t *testing.T) {
 		reader, writer := io.Pipe()
 		go func() {
 			for s := bufio.NewScanner(stdout); s.Scan(); {
-				mu.Lock()
-				raw = append(raw, s.Text())
-				mu.Unlock()
+				r.mu.Lock()
+				r.raw = append(r.raw, s.Text())
+				r.mu.Unlock()
 				_, _ = io.WriteString(writer, s.Text()+"\n")
 			}
 			_ = writer.Close()
@@ -137,7 +150,7 @@ func TestTheLinesAreTheProgramS(t *testing.T) {
 		w.mu.Lock()
 		w.running["real"] = true
 		w.mu.Unlock()
-		return &process{name: "real", stdin: stdin, stdout: reader,
+		return &process{name: "real", stdin: toThisMachine{stdin}, stdout: reader,
 			address: func(context.Context) (string, error) { return "127.0.0.1", nil },
 			wait: func() (int, string) {
 				_ = cmd.Wait()
@@ -146,25 +159,74 @@ func TestTheLinesAreTheProgramS(t *testing.T) {
 			remove: func(context.Context) error { w.mu.Lock(); delete(w.running, "real"); w.mu.Unlock(); return nil },
 		}, nil
 	}
-	var lines []Line
-	o.Observe = func(l Line) { mu.Lock(); lines = append(lines, l); mu.Unlock() }
+	o.Observe = func(l Line) { r.mu.Lock(); defer r.mu.Unlock(); r.lines = append(r.lines, l) }
+	return r
+}
+
+func (r *real) ask(t *testing.T, placeholder, path, body string, headers map[string]string) {
+	t.Helper()
+	q, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:"+r.listens+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Header.Set("authorization", "Bearer "+placeholder)
+	q.Header.Set("content-type", "application/json")
+	for k, v := range headers {
+		q.Header.Set(k, v)
+	}
+	if a, err := http.DefaultClient.Do(q); err == nil {
+		_, _ = io.Copy(io.Discard, a.Body)
+		_ = a.Body.Close()
+	}
+}
+
+func (r *real) seen(what func(Line) bool) func() bool {
+	return func() bool { r.mu.Lock(); defer r.mu.Unlock(); return slices.ContainsFunc(r.lines, what) }
+}
+
+// readWhole says that each line of the program, read into Odin's types and written again, says what it said.
+func (r *real) readWhole(t *testing.T, least int) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, line := range r.raw {
+		l, err := parse([]byte(line))
+		if err != nil {
+			t.Errorf("%s: %v", line, err)
+			continue
+		}
+		again, err := json.Marshal(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a, b any
+		if json.Unmarshal([]byte(line), &a) != nil || json.Unmarshal(again, &b) != nil {
+			t.Fatal(line)
+		}
+		if !reflect.DeepEqual(withoutNulls(a), withoutNulls(b)) {
+			t.Errorf("the program says %s, and ygg reads %s", line, again)
+		}
+	}
+	if len(r.raw) < least {
+		t.Errorf("%d lines: %s", len(r.raw), strconv.Quote(strings.Join(r.raw, "\n")))
+	}
+}
+
+// What ygg writes is taken by the program that Gleipnir's sources build, and what that program writes is read whole:
+// each line, read into Odin's types and written again, says what it said. The program runs here on 127.0.0.1, with a
+// test's link-time values, and the provider is a stand-in. No engine.
+func TestTheLinesAreTheProgramS(t *testing.T) {
+	var status atomic.Int32
+	providerPort, authority := standIn(t, &status)
+	w := newWorld()
+	o := w.options()
+	real := w.program(t, &o, "-X main.portOverride="+providerPort+" -X main.authorityOverride="+authority, "claude-code")
 	g := open(t, o)
 
 	ask := func(placeholder, path string) {
 		t.Helper()
-		r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:"+listens+path,
-			strings.NewReader(`{"model":"claude-sonnet-5","max_tokens":1,"messages":[{"role":"user","content":"made up"}]}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for k, v := range map[string]string{"authorization": "Bearer " + placeholder, "content-type": "application/json",
-			"anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20"} {
-			r.Header.Set(k, v)
-		}
-		if a, err := http.DefaultClient.Do(r); err == nil {
-			_, _ = io.Copy(io.Discard, a.Body)
-			_ = a.Body.Close()
-		}
+		real.ask(t, placeholder, path, `{"model":"claude-sonnet-5","max_tokens":1,"messages":[{"role":"user","content":"made up"}]}`,
+			map[string]string{"anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20"})
 	}
 	s := begin(t, g)
 	p := s.Gateway().Placeholder
@@ -177,9 +239,7 @@ func TestTheLinesAreTheProgramS(t *testing.T) {
 	ask("made-up-unknown", messages) // refused: no live placeholder
 	status.Store(401)
 	ask(p, messages) // and the gateway asks about the token itself, which is rejected too
-	seen := func(what func(Line) bool) func() bool {
-		return func() bool { mu.Lock(); defer mu.Unlock(); return slices.ContainsFunc(lines, what) }
-	}
+	seen := real.seen
 	waitFor(t, "rejected", seen(func(l Line) bool { return l.Rejected != nil }))
 	if !s.unauthorized.Load() {
 		t.Error("the session's 401 was not seen")
@@ -221,29 +281,7 @@ func TestTheLinesAreTheProgramS(t *testing.T) {
 	if g.gen.why.Error() != "the gateway ended: ygg-gateway: standard input closed (exit code 0)" {
 		t.Errorf("it ended: %v", g.gen.why)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	for _, line := range raw {
-		l, err := parse([]byte(line))
-		if err != nil {
-			t.Errorf("%s: %v", line, err)
-			continue
-		}
-		again, err := json.Marshal(l)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var a, b any
-		if json.Unmarshal([]byte(line), &a) != nil || json.Unmarshal(again, &b) != nil {
-			t.Fatal(line)
-		}
-		if !reflect.DeepEqual(withoutNulls(a), withoutNulls(b)) {
-			t.Errorf("the program says %s, and ygg reads %s", line, again)
-		}
-	}
-	if len(raw) < 10 {
-		t.Errorf("%d lines: %s", len(raw), strconv.Quote(strings.Join(raw, "\n")))
-	}
+	real.readWhole(t, 10)
 }
 
 func withoutNulls(v any) any {
@@ -258,4 +296,204 @@ func withoutNulls(v any) any {
 		}
 	}
 	return out
+}
+
+// The same at an endpoint of the operator's own: a session of OpenCode, and the small requests.
+func TestTheLinesAtAnEndpointOfOnesOwn(t *testing.T) {
+	const usage = `"usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":4},"cost":0.25}`
+	const good = `{"choices":[{"index":0,"message":{"role":"assistant","content":"made up"},"finish_reason":"stop"}],` + usage + `}`
+	const signed = `{"choices":[{"index":0,"message":{"role":"assistant","content":"","reasoning_details":[{"type":"reasoning.text","signature":"bWFkZXVw"}]},"finish_reason":"stop"}]}`
+	var status atomic.Int32
+	var body atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("the server was asked for %s", r.URL.Path)
+		}
+		if status.Load() == 0 {
+			panic(http.ErrAbortHandler)
+		}
+		w.Header().Set("content-type", "application/json")
+		w.WriteHeader(int(status.Load()))
+		_, _ = io.WriteString(w, body.Load().(string))
+	}))
+	t.Cleanup(server.Close)
+	answers := func(code int32, with string) { status.Store(code); body.Store(with) }
+	_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
+	w := newWorld()
+	o := w.options()
+	o.Name, o.Config, o.Token = "home", schema.Endpoint{URL: "http://models.example:" + port + "/v1"}, nil
+	real := w.program(t, &o, "", "opencode-own", "pi-own")
+	g := open(t, o)
+
+	answers(200, good)
+	cost := 0.25
+	spent := &Spent{Tokens: &Tokens{Input: 10, Cached: 4, Output: 5}, Cost: &cost}
+	for program, effort := range map[string]string{"opencode": "", "pi": "low"} {
+		a, err := g.Small(t.Context(), program, "qwen", effort)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !a.Passed || a.Status != 200 || a.Size == 0 || a.Program != program || a.Model != "qwen" || a.Effort != effort || !reflect.DeepEqual(a.Spent, spent) {
+			t.Errorf("the small request came to %+v, spent %+v", a, a.Spent)
+		}
+	}
+	answers(400, `{"error":{"message":"made up"}}`)
+	if a, err := g.Small(t.Context(), "pi", "qwen", "off"); err != nil || a.Passed || a.Status != 400 || a.Effort != "none" {
+		t.Errorf("a refused small request came to %+v, %v", a, err)
+	}
+
+	answers(200, signed)
+	if a, err := g.Small(t.Context(), "opencode", "qwen", ""); err != nil || !a.Signed {
+		t.Errorf("a small request whose answer is signed came to %+v, %v", a, err)
+	}
+	if a, err := g.Small(t.Context(), "opencode", "openrouter/auto", ""); err != nil || a.Passed || a.Refused == "" || a.Size != 0 {
+		t.Errorf("a small request that is not sent came to %+v, %v", a, err)
+	}
+
+	s, err := g.Begin(t.Context(), "opencode", []string{"qwen"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(code int32, with string) {
+		t.Helper()
+		answers(code, with)
+		real.ask(t, s.Gateway().Placeholder, "/v1/chat/completions", `{"model":"qwen","max_tokens":9,"messages":[{"role":"user","content":"made up"}]}`, nil)
+	}
+	ask(200, good)
+	ask(200, `{"error":{"code":502,"message":"made up"}}`)
+	ask(0, "")
+	ask(401, `{"error":{"message":"made up"}}`)
+	confirmed := func(l Line) bool { return l.Small != nil && l.Small.Confirms && l.Small.Status == 401 }
+	waitFor(t, "the small request that follows a 401", real.seen(confirmed))
+	ask(200, signed)
+	r := s.Finish(t.Context())
+	if !r.Signed || !r.Rejected || !r.Asked || r.Ended == nil || r.Ended.Spent == nil {
+		t.Errorf("the report: %+v", r)
+	}
+	for what, is := range map[string]func(Line) bool{
+		"an answer with its cost": func(l Line) bool {
+			a := l.Answered
+			return a != nil && a.Status == 200 && a.Size > 0 && reflect.DeepEqual(a.Spent, spent)
+		},
+		"an error inside an answer": func(l Line) bool {
+			a := cmp.Or(l.Answered, l.Cut)
+			return a != nil && a.Failed != nil && a.Failed.Code != nil && *a.Failed.Code == 502
+		},
+		"a cut of a request that was sent": func(l Line) bool { return l.Cut != nil && l.Cut.Size > 0 },
+	} {
+		if !real.seen(is)() {
+			t.Errorf("no line that is %s: %q", what, real.raw)
+		}
+	}
+	if err := g.Close(); err != nil {
+		t.Errorf("Close() = %v", err)
+	}
+	real.readWhole(t, 10)
+}
+
+// A server on this machine is reached through a socket, and the gateway gets no address.
+func TestTheLinesThroughASocket(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := make(chan string, 1)
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.Host + r.URL.Path
+		_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"made up"},"finish_reason":"stop"}]}`)
+	})}
+	go func() { _ = server.Serve(l) }()
+	t.Cleanup(func() { _ = server.Close() })
+	w := newWorld()
+	o := w.options()
+	o.Name, o.Config, o.Socket, o.Token = "home", schema.Endpoint{URL: "http://localhost:8088/v1"}, socket, nil
+	real := w.program(t, &o, "-X main.socketOverride="+socket, "pi-own")
+	g := open(t, o)
+	a, err := g.Small(t.Context(), "pi", "qwen", "")
+	if err != nil || !a.Passed {
+		t.Fatalf("Small() = %+v, %v", a, err)
+	}
+	if got := <-paths; !strings.HasSuffix(got, "/v1/chat/completions") || !strings.HasPrefix(got, "localhost") {
+		t.Errorf("the server was asked for %s", got)
+	}
+	if a.Spent == nil || a.Spent.Tokens != nil || a.Spent.Cost != nil {
+		t.Errorf("an answer that says no cost has %+v", a.Spent)
+	}
+	if w.lookups != 0 {
+		t.Errorf("%d look-ups", w.lookups)
+	}
+	if err := g.Close(); err != nil {
+		t.Error(err)
+	}
+	real.readWhole(t, 2)
+}
+
+// The program ends, and with it every session at the endpoint, at a line that it does not take. So each value that comes
+// from a config, a graph or a session is written here at its limit and taken, and one beyond it is refused with no line
+// written (ruling 73).
+func TestNoValueEndsTheProgram(t *testing.T) {
+	label := strings.Repeat("a", 63)
+	host := strings.Join([]string{label, label, label, label[:61]}, ".") // 253 characters
+	long := "/" + strings.Repeat("Az09._~-", 500)
+	name := strings.Repeat("n", MaxName)
+	many := slices.Repeat([]netip.Addr{netip.MustParseAddr("192.0.2.7")}, 250) // which the program gets as 127.0.0.1
+	for what, c := range map[string]struct {
+		change  func(*oneOptions)
+		program string
+		models  [][]string // each a begin
+	}{
+		"claude": {func(*oneOptions) {}, "claude-code", [][]string{{name}, {name, "claude-sonnet-5", name[1:]}}},
+		"an own one": {func(o *oneOptions) {
+			o.Name, o.Config = strings.Repeat("e", 32), schema.Endpoint{URL: "https://" + host + ":65535" + long}
+		}, "pi", [][]string{{name}, {strings.Repeat("\u00e9", MaxName/2)}, {strings.Repeat("<&>\"\\", MaxName/5)}, {"/models/a b/c.gguf"}}},
+		"with no credential, at an address": {func(o *oneOptions) {
+			o.Name, o.Config, o.Token, o.Strict = "e", schema.Endpoint{URL: "http://255.255.255.255:1"}, nil, false
+		}, "opencode", [][]string{{name}}},
+		"on this machine": {func(o *oneOptions) {
+			o.Name, o.Config, o.Token, o.Socket = "e", schema.Endpoint{URL: "http://localhost:65535" + long}, nil, "/made/up/socket"
+		}, "opencode", [][]string{{name}}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld()
+			w.addresses = many
+			o := w.options()
+			o.Strict, o.Sessions = true, 9
+			o.Token = func(context.Context) (string, error) { return strings.Repeat("~", 64<<10), nil }
+			c.change(&o)
+			w.program(t, &o, "", map[string][]string{"claude-code": {"claude-code"}, "pi": {"pi-own"}, "opencode": {"opencode-own"}}[c.program]...)
+			g := open(t, o)
+			for _, models := range c.models {
+				if _, err := g.Begin(t.Context(), c.program, models); err != nil {
+					t.Errorf("a session of %d models, %d bytes the first: %v", len(models), len(models[0]), err)
+				}
+			}
+			before := len(w.lines())
+			for _, bad := range []string{"", name + "n", strings.Repeat("\u00e9", MaxName/2) + "n", strings.Repeat("\xff", 70)} {
+				if _, err := g.Begin(t.Context(), c.program, []string{bad}); err == nil {
+					t.Errorf("a session with a name of %d bytes was begun", len(bad))
+				}
+				if _, err := g.Small(t.Context(), c.program, bad, ""); err == nil {
+					t.Errorf("a small request with a name of %d bytes was asked for", len(bad))
+				}
+			}
+			for _, effort := range []string{"High", "very high", "x-high", strings.Repeat("h", 33)} {
+				if _, err := g.Small(t.Context(), c.program, name, effort); err == nil {
+					t.Errorf("a small request with the effort %q was asked for", effort)
+				}
+			}
+			if n := len(slices.DeleteFunc(w.lines()[before:], func(l string) bool { return strings.Contains(l, "beat") })); n != 0 {
+				t.Errorf("%d lines were written for what was refused", n)
+			}
+			for _, effort := range []string{"", "off", "low", "medium", "high"} {
+				if _, err := g.Small(t.Context(), c.program, name, effort); err != nil {
+					t.Errorf("a small request with the effort %q: %v", effort, err)
+				}
+			}
+			if n := len(slices.DeleteFunc(w.calls(), func(c string) bool { return c != "start" })); n != 1 || g.Lost() != nil {
+				t.Errorf("%d starts of the gateway, %v", n, g.Lost())
+			}
+		})
+	}
 }

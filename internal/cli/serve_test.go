@@ -2,12 +2,17 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/checks"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -38,12 +43,76 @@ func servedConfig(t *testing.T, mark string) string {
 // yggServed is ygg run with stand-ins for the sandbox and the gateway.
 func yggServed(t *testing.T, args ...string) (int, string, string, *sandboxfake.Sandbox) {
 	t.Helper()
-	box := &sandboxfake.Sandbox{}
-	var out, errOut bytes.Buffer
-	c := &command{ctx: t.Context(), out: &out, err: &errOut, hooks: run.Hooks{Gateways: &gatewayfake.Engines{},
+	box := &sandboxfake.Sandbox{Intercept: func(c gungnir.Cmd) (gungnir.ExecResult, bool) {
+		return gungnir.ExecResult{ExitCode: 1}, c.Argv[0] == "opencode"
+	}}
+	code, out, errOut := yggAt(t.Context(), box, &gatewayfake.Engines{}, args...)
+	return code, out, errOut, box
+}
+
+func yggAt(ctx context.Context, box *sandboxfake.Sandbox, engines *gatewayfake.Engines, args ...string) (code int, out, errOut string) {
+	var o, e bytes.Buffer
+	c := &command{ctx: ctx, out: &o, err: &e, hooks: run.Hooks{Gateways: engines,
 		NewSandbox: func(*run.SandboxSetup, string) (gungnir.Sandbox, error) { return box, nil }}}
-	code := c.runGroup(withSeen(args))
-	return code, out.String(), errOut.String(), box
+	code = c.runGroup(withSeen(args))
+	return code, o.String(), e.String()
+}
+
+// A session of OpenCode or pi gets the address of its endpoint's gateway and a placeholder, and the credential in nothing
+// that it is started with (Claude Code: TestARunHidesTheToken).
+//
+// serial: sets HOME and YGG_HOME.
+func TestNoSessionHoldsACredential(t *testing.T) {
+	for _, agent := range []string{"opencode", "pi"} {
+		t.Run(agent, func(t *testing.T) {
+			workFolder(t)
+			dir, _ := leafProject(t, nil)
+			config := servedConfig(t, filepath.Join(t.TempDir(), "asked"))
+			config = writeFile(t, "factory.yaml", strings.Replace(read(t, config), "agent: opencode", "agent: "+agent, 1))
+			engines := &gatewayfake.Engines{}
+			ctx, interrupt := context.WithCancel(t.Context())
+			defer interrupt()
+			var all []string
+			box := &sandboxfake.Sandbox{Intercept: func(c gungnir.Cmd) (gungnir.ExecResult, bool) {
+				if len(c.Env) == 0 || c.Env[checks.ResultEnv] != "" { // no session
+					return gungnir.ExecResult{}, false
+				}
+				given := strings.Join(c.Argv, " ")
+				for k, v := range c.Env {
+					given += "\n" + k + "=" + v
+				}
+				if c.Stdin != nil {
+					b, _ := io.ReadAll(c.Stdin)
+					given += "\n" + string(b)
+				}
+				all = append(all, given)
+				if strings.Contains(given, "made-up-placeholder") { // seen, and no other try is needed
+					interrupt()
+				}
+				return gungnir.ExecResult{ExitCode: 1}, true
+			}}
+			_, out, errOut := yggAt(ctx, box, engines, "--project", dir, "--config", config, "--graph", sandboxGraph(t), "--serve", "rack", "--disposable-clone")
+			if !slices.Equal(engines.Tokens, []string{"made-up-answer"}) || len(all) == 0 {
+				t.Fatalf("%d credentials were given to a gateway, and %d sessions ran:\n%s%s", len(engines.Tokens), len(all), out, errOut)
+			}
+			told := strings.Join(all, "\n")
+			for _, want := range []string{"http://ygg-gateway-rack:8443/v1", "made-up-placeholder-1"} {
+				if !strings.Contains(told, want) {
+					t.Errorf("no session was told %s:\n%s", want, told)
+				}
+			}
+			for where, text := range map[string]string{"a session": told, "the output": out + errOut} {
+				if strings.Contains(text, "made-up-answer") {
+					t.Errorf("the credential is in %s", where)
+				}
+			}
+			for _, up := range box.Ups {
+				if text := fmt.Sprintf("%+v", up); strings.Contains(text, "made-up-answer") || strings.Contains(text, "models.example") {
+					t.Errorf("the sandbox %s is told of the server or its credential", up.Name)
+				}
+			}
+		})
+	}
 }
 
 // serial: sets HOME and YGG_HOME, and changes the process folder.
@@ -182,5 +251,24 @@ func TestARefusedPlaceLeavesNothing(t *testing.T) {
 	// With a place, the same command does ask for the credential, of the endpoint that serves the step and of no other.
 	if _, _, errOut, _ := yggServed(t, "--project", dir, "--config", config, "--graph", graph, "--serve", "home", "--disposable-clone"); read(t, mark) != "asked\n" {
 		t.Errorf("the credential's commands ran %q times:\n%s", read(t, mark), errOut)
+	}
+}
+
+// A server that rejects its credential in the middle of a run stops it, and the message names that endpoint and its
+// command, not claude's.
+//
+// serial: sets HOME and YGG_HOME.
+func TestARejectedCredentialNamesItsOwnEndpoint(t *testing.T) {
+	workFolder(t)
+	dir, _ := leafProject(t, nil)
+	config := servedConfig(t, filepath.Join(t.TempDir(), "asked"))
+	engines := &gatewayfake.Engines{Status: 401}
+	box := &sandboxfake.Sandbox{Intercept: func(c gungnir.Cmd) (gungnir.ExecResult, bool) {
+		return gungnir.ExecResult{ExitCode: 1}, c.Argv[0] == "opencode"
+	}}
+	code, out, errOut := yggAt(t.Context(), box, engines, "--project", dir, "--config", config, "--graph", sandboxGraph(t), "--serve", "rack", "--disposable-clone")
+	if said := out + errOut; code != ExitFailed || len(engines.Sessions) != 1 || !strings.Contains(said, "endpoints.rack: the provider rejected the token (401), twice.") ||
+		!strings.Contains(said, "where the command sh gets it, then run: ygg run resume") || strings.Contains(said, "endpoints.claude") {
+		t.Errorf("exit %d after %d sessions:\n%s", code, len(engines.Sessions), said)
 	}
 }

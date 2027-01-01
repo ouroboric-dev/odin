@@ -25,6 +25,7 @@ const (
 type entry struct {
 	Time      string `json:"time"`
 	Event     string `json:"event"`
+	Endpoint  string `json:"endpoint"`
 	Session   string `json:"session,omitempty"`
 	Path      string `json:"path,omitempty"`
 	Model     string `json:"model,omitempty"`
@@ -37,21 +38,28 @@ type entry struct {
 	N         int    `json:"n,omitempty"`
 }
 
-// journal writes the log. A nil journal writes nothing, and every method takes it.
-type journal struct {
+// logFile is the one log of a run, which its gateways share. What a session writes to one gateway can hold what is another's,
+// so the secrets of all are taken out of every line. A nil one writes nothing, and so does a journal of it.
+type logFile struct {
 	mu      sync.Mutex
 	f       *os.File
 	now     func() time.Time
 	secrets []string
-	lines   map[string]int // by session
-	left    map[string]int // by session: the lines past its limit
-	alone   int            // the refusals with no live placeholder that have a line
-	rest    int            // and those since the last line that counted them
-	counted time.Time      // when that line was written, or the last refusal with a line of its own
-	failed  error          // of the first write that failed
+	failed  error // of the first write that failed
 }
 
-func openJournal(path string, now func() time.Time, token string) (*journal, error) {
+// journal is what the log keeps for the gateway of one endpoint. A nil journal writes nothing, and every method takes it.
+type journal struct {
+	*logFile
+	endpoint string
+	lines    map[string]int // by session
+	left     map[string]int // by session: the lines past its limit
+	alone    int            // the refusals with no live placeholder that have a line
+	rest     int            // and those since the last line that counted them
+	counted  time.Time      // when that line was written, or the last refusal with a line of its own
+}
+
+func openLog(path string, now func() time.Time, tokens []string) (*logFile, error) {
 	if path == "" {
 		return nil, nil //nolint:nilnil // no log
 	}
@@ -59,7 +67,24 @@ func openJournal(path string, now func() time.Time, token string) (*journal, err
 	if err != nil {
 		return nil, fmt.Errorf("the gateway's log: %w", err)
 	}
-	return &journal{f: f, now: now, secrets: []string{token}, lines: map[string]int{}, left: map[string]int{}}, nil
+	return &logFile{f: f, now: now, secrets: slices.DeleteFunc(slices.Clone(tokens), func(t string) bool { return t == "" })}, nil // an endpoint can need none
+}
+
+// of is the journal of the gateway of an endpoint.
+func (l *logFile) of(endpoint string) *journal {
+	if l == nil {
+		return nil
+	}
+	return &journal{logFile: l, endpoint: endpoint, lines: map[string]int{}, left: map[string]int{}}
+}
+
+func (l *logFile) close() error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return errors.Join(l.failed, l.f.Close())
 }
 
 // secret adds a value that no line may hold.
@@ -74,7 +99,7 @@ func (j *journal) secret(s string) {
 
 // write adds one line; the caller holds j.mu.
 func (j *journal) write(e entry) {
-	e.Time = j.now().UTC().Format(time.RFC3339)
+	e.Time, e.Endpoint = j.now().UTC().Format(time.RFC3339), j.endpoint
 	for _, v := range []*string{&e.Path, &e.Model, &e.Type, &e.Kind, &e.Refused, &e.Ratelimit, &e.Reason} {
 		for _, secret := range j.secrets {
 			*v = strings.ReplaceAll(*v, secret, "[removed]")
@@ -206,9 +231,10 @@ func (j *journal) flush() {
 	j.count()
 }
 
-func (j *journal) close() error {
+// end writes what is left to say when the gateway is closed.
+func (j *journal) end() {
 	if j == nil {
-		return nil
+		return
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -216,5 +242,4 @@ func (j *journal) close() error {
 		j.leftOut(s)
 	}
 	j.count()
-	return errors.Join(j.failed, j.f.Close())
 }

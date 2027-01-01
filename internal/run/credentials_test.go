@@ -88,7 +88,7 @@ func madeUpCredentials(t *testing.T) *credentials.Holder {
 // givenToken is what the run's gateway is given: no session is given a credential.
 func givenToken(t *testing.T, s *Setup) string {
 	t.Helper()
-	token, err := s.gatewayToken(context.Background())
+	token, err := s.gatewayToken(context.Background(), schema.EndpointClaude)
 	if err != nil {
 		t.Fatal(err)
 	}
