@@ -21,6 +21,7 @@ import (
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gleipnir/sandbox"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 )
 
 // The token of every test. It is made up.
@@ -739,7 +740,7 @@ func TestMain(m *testing.M) {
 		child.Env = append(os.Environ(), coreChild+"=1")
 		coreReport.out, coreReport.err = child.CombinedOutput()
 	}
-	os.Exit(m.Run())
+	os.Exit(programtest.Main(m.Run))
 }
 
 // The core limit is 0 before the credential's command runs, and the client of the gateway has it too. The client here
@@ -830,7 +831,7 @@ func TestNothingHoldsTheToken(t *testing.T) {
 		o := w.options()
 		o.Token = func(context.Context) (string, error) { return token, nil }
 		_, err := Open(t.Context(), o)
-		if err == nil || !strings.Contains(err.Error(), "credentials.claude") || strings.Contains(err.Error(), token) ||
+		if err == nil || !strings.Contains(err.Error(), "endpoints.claude") || strings.Contains(err.Error(), token) ||
 			strings.Contains(err.Error(), strconv.Itoa(len(token))) {
 			t.Errorf("%s: %v", what, err)
 		}

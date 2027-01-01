@@ -67,7 +67,7 @@ func (r *Run) Runner(ctx context.Context, repo string) (gungnir.Runner, error) {
 		return nil, err
 	}
 	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: repo, Parent: parent.Dir, Leaf: leaf.Dir,
-		GitDir: leaf.GitDir, Egress: egress, Stack: stack, Services: services, Models: r.Setup.Sandbox.Models, Gateway: gw})
+		GitDir: leaf.GitDir, Egress: egress, Stack: stack, Services: services, Gateway: gw})
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (r *Run) Runner(ctx context.Context, repo string) (gungnir.Runner, error) {
 // sandbox the first time (change reviewers-side-by-side). Each reviewer has its own, so the reviewers of an attempt
 // can run side by side: a command in a sandbox empties its HOME first and kills what is left after it, which would
 // end another session in the same one. The sandbox mounts the leaf read-only, starts on the factory layer with no
-// stack and no service, and opens only the model APIs of the run's roles, as a scratch sandbox does. It returns nil
+// stack and no service, and opens no host, as a scratch sandbox does. It returns nil
 // when the run has no sandbox, or repo is an umbrella, as Runner does. It is recorded under review/<repo>/<reviewer>,
 // so that Advance, a resume and doctor stop it like a leaf's. wait, when set, runs the sandbox's start: the engine lets
 // go of the lock of the reviewers that run side by side there, and starts their sandboxes one after another (B-369).
@@ -108,8 +108,8 @@ func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string, wait func
 	}
 	parent, leaf := nodes[len(nodes)-2], nodes[len(nodes)-1]
 	spec := gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: parent.Dir, Leaf: leaf.Dir, GitDir: leaf.GitDir,
-		ReadOnly: true, Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models}
-	if spec.Gateway, err = r.sessionGateway(ctx, spec.Egress, nil); err != nil {
+		ReadOnly: true}
+	if spec.Gateway, err = r.sessionGateway(ctx, nil, nil); err != nil {
 		return nil, err
 	}
 	var env gungnir.Env
@@ -148,7 +148,7 @@ func (r *Run) ScratchDir(node string) string { return filepath.Join(r.Dir, "scra
 // ScratchRunner returns what runs commands in the sandbox of node's scratch workspace, starting it the
 // first time. It returns nil when the run has no sandbox: a scripted-only run works on the host. The
 // sandbox holds the workspace and nothing else: a workspace that is not there yet is made, empty. It has no stack,
-// so it starts on the factory layer, and its only egress is the model APIs of the run's roles. It is recorded under
+// so it starts on the factory layer, and it opens no host. It is recorded under
 // the node's scratch name so that Advance, a resume and doctor stop it like a leaf's.
 func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, error) {
 	if r.Sandbox == nil {
@@ -164,12 +164,12 @@ func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, e
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	gw, err := r.sessionGateway(ctx, r.Setup.Sandbox.Hosts, nil)
+	gw, err := r.sessionGateway(ctx, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: r.Dir, Leaf: dir, Scratch: true,
-		Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models, Gateway: gw})
+		Gateway: gw})
 	if err != nil {
 		return nil, err
 	}
@@ -443,7 +443,7 @@ func (r *Run) RenderDir(fanout string) string { return filepath.Join(r.Dir, "ren
 // the stack of the UI realm rl, starting it the first time (change ui-design-quality, the measured check). It
 // returns nil when the run has no sandbox. The command it runs is the realm's, and the pages it opens are a
 // session's markup, so the sandbox is given the least there is: the run's render folder and nothing else of the
-// run, no git dir, no host to reach, no model API, no model server and no service. A realm with no stack has no
+// run, no git dir, no host to reach and no service. A realm with no stack has no
 // pinned browser, and no sandbox starts for it. It is recorded under its own name (render/<fanout>/<realm>) so that
 // Advance, a resume and doctor stop it like a leaf's.
 func (r *Run) RenderRunner(ctx context.Context, fanout string, rl *realm.Realm) (gungnir.Runner, error) {

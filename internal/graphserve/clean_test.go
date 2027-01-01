@@ -729,11 +729,24 @@ func TestCleanConfigRefusesACredentialCommandInsideARepository(t *testing.T) {
 	studio := t.TempDir()
 	config := filepath.Join(studio, "factory.yaml")
 	writeTo(t, filepath.Join(studio, ".git"), "gitdir: elsewhere\n")
-	writeTo(t, config, "credentials:\n  claude:\n    command: [op]\n"+sandboxFactory)
+	writeTo(t, config, "endpoints:\n  claude:\n    credential:\n      command: [op]\n"+sandboxFactory)
 	runDir := t.TempDir()
 	writeTo(t, filepath.Join(runDir, "run.json"), `{"schema":"ygg.run/v3","id":"20261224-000000-a1b2c3","status":"done","config_path":"`+config+`"}`)
 	got, engine, why, _ := cleanConfig(workspace.Entry{Name: "studio", Dir: studio}, runDir)
 	if got != "" || engine != "" || !strings.Contains(why, "a credential's command may only be named in a config outside every repository") {
 		t.Errorf("cleanConfig = %q, %q, %q; want the refusal", got, engine, why)
+	}
+}
+
+// The dashboard cleans up a run from before endpoints with the config of that time.
+func TestCleanConfigTakesAnOldConfig(t *testing.T) {
+	t.Parallel()
+	studio := t.TempDir()
+	config := filepath.Join(studio, "factory.yaml")
+	writeTo(t, config, "credentials:\n  claude: { command: [op] }\nmodels:\n  file: /srv/models.yaml\n"+sandboxFactory)
+	runDir := t.TempDir()
+	writeTo(t, filepath.Join(runDir, "run.json"), `{"schema":"ygg.run/v3","id":"20261224-000000-a1b2c3","status":"done","config_path":"`+config+`"}`)
+	if got, engine, why, _ := cleanConfig(workspace.Entry{Name: "studio", Dir: studio}, runDir); got != config || engine == "" || why != "" {
+		t.Errorf("cleanConfig = %q, %q, %q; want %s and its engine", got, engine, why, config)
 	}
 }

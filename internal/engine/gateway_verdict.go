@@ -140,11 +140,12 @@ func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped
 // where the token comes from: the config's command, or else the variable. also is said before the command to run, which
 // ends the message: a full stop after it follows the run's id alone, never the path of --project.
 func rejectedMessage(r *run.Run, also string) string {
-	from := "in the variable " + credentials.EnvVar(schema.CredentialClaude)
-	if c := r.Setup.Config.Credentials[schema.CredentialClaude].Command; len(c) > 0 {
-		from = "where the command " + filepath.Base(c[0]) + " gets it"
+	command, variable := credentials.SourceOf(r.Setup.Config, schema.EndpointClaude)
+	from := "in the variable " + variable
+	if len(command) > 0 {
+		from = "where the command " + filepath.Base(command[0]) + " gets it"
 	}
-	msg := "credentials.claude: the provider rejected the token (401), twice." + also + " Replace it " + from + ", then run: " +
+	msg := "endpoints.claude: the provider rejected the token (401), twice." + also + " Replace it " + from + ", then run: " +
 		r.State.Command("run resume")
 	if r.State.CommandProject == "" {
 		msg += "."

@@ -3,15 +3,16 @@ package cli
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// modelsSectionFixture is a host fixture whose config has a models: entry, a fake podman that lists the container
+// modelsSectionFixture is a host fixture with a model list at its default place, a fake podman that lists the container
 // names it is given, and a model list whose server answers on port.
-func modelsSectionFixture(t *testing.T, names, running, port string, roles string) *hostFixture {
+func modelsSectionFixture(t *testing.T, names, running, port string) *hostFixture {
 	t.Helper()
 	h := newHostFixture(t, "true")
 	tmp := filepath.Dir(h.config)
@@ -23,12 +24,8 @@ func modelsSectionFixture(t *testing.T, names, running, port string, roles strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	listFile := filepath.Join(tmp, "models.yaml")
+	listFile := filepath.Join(os.Getenv("YGG_HOME"), "models.yaml")
 	if err := os.WriteFile(listFile, []byte(strings.Replace(string(list), "host_port: 8088", "host_port: "+port, 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg := "sandbox:\n  engine: unix://" + h.sock + "\nmodels:\n  file: " + listFile + "\n" + roles
-	if err := os.WriteFile(h.config, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return h
@@ -53,32 +50,41 @@ func modelsServer(t *testing.T, body string) string {
 	return serverPort(t, srv)
 }
 
+func serverPort(t *testing.T, s *httptest.Server) string {
+	t.Helper()
+	u, err := url.Parse(s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Port()
+}
+
 // serial: sets the environment.
 func TestDoctorModelsSection(t *testing.T) {
 	t.Run("loaded", func(t *testing.T) {
 		port := modelsServer(t, `{"data":[{"id":"mtp-27b","status":{"value":"unloaded"}},{"id":"qwen3.8-27b","status":{"value":"loaded"}}]}`)
-		h := modelsSectionFixture(t, "other\\nygg-models\\n", "true", port, "")
+		h := modelsSectionFixture(t, "other\\nygg-models\\n", "true", port)
 		code, out := h.modelsSection()
 		if want := "OK    models: running on http://127.0.0.1:" + port + ", loaded: qwen3.8-27b\n"; code != ExitDone || out != want {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 	})
 	t.Run("no container", func(t *testing.T) {
-		h := modelsSectionFixture(t, "other\\n", "true", "1", "")
+		h := modelsSectionFixture(t, "other\\n", "true", "1")
 		code, out := h.modelsSection()
 		if code != ExitFailed || out != "ERROR models: not running\nfix: ygg models start\n" {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 	})
 	t.Run("name is not a prefix match", func(t *testing.T) {
-		h := modelsSectionFixture(t, "ygg-models-2\\n", "true", "1", "")
+		h := modelsSectionFixture(t, "ygg-models-2\\n", "true", "1")
 		_, out := h.modelsSection()
 		if !strings.Contains(out, "ERROR models: not running\n") {
 			t.Errorf("%s", out)
 		}
 	})
 	t.Run("stopped", func(t *testing.T) {
-		h := modelsSectionFixture(t, "ygg-models\\n", "false", "1", "")
+		h := modelsSectionFixture(t, "ygg-models\\n", "false", "1")
 		code, out := h.modelsSection()
 		if code != ExitFailed || out != "ERROR models: not running\nfix: ygg models start\n" {
 			t.Errorf("exit %d:\n%s", code, out)
@@ -86,23 +92,15 @@ func TestDoctorModelsSection(t *testing.T) {
 	})
 	t.Run("nothing loaded names the first model", func(t *testing.T) {
 		port := modelsServer(t, `{"data":[{"id":"mtp-27b","status":{"value":"unloaded"}}]}`)
-		h := modelsSectionFixture(t, "ygg-models\\n", "true", port, "")
+		h := modelsSectionFixture(t, "ygg-models\\n", "true", port)
 		code, out := h.modelsSection()
 		want := "ERROR models: running on http://127.0.0.1:" + port + ", loaded: none\nfix: ygg models load mtp-27b\n"
 		if code != ExitFailed || out != want {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 	})
-	t.Run("nothing loaded prefers a role's local model", func(t *testing.T) {
-		port := modelsServer(t, `{"data":[]}`)
-		h := modelsSectionFixture(t, "ygg-models\\n", "true", port, "roles:\n  a: { model: local/qwen3.8-27b }\n")
-		_, out := h.modelsSection()
-		if !strings.HasSuffix(out, "fix: ygg models load qwen3.8-27b\n") {
-			t.Errorf("%s", out)
-		}
-	})
 	t.Run("server does not answer", func(t *testing.T) {
-		h := modelsSectionFixture(t, "ygg-models\\n", "true", "1", "")
+		h := modelsSectionFixture(t, "ygg-models\\n", "true", "1")
 		code, out := h.modelsSection()
 		want := "ERROR models: running on http://127.0.0.1:1, but the server does not answer yet\nfix: wait for it to load, then run ygg doctor --models (its log: podman logs ygg-models)\n"
 		if code != ExitFailed || out != want {
@@ -110,7 +108,7 @@ func TestDoctorModelsSection(t *testing.T) {
 		}
 	})
 	t.Run("engine does not answer", func(t *testing.T) {
-		h := modelsSectionFixture(t, "", "true", "1", "")
+		h := modelsSectionFixture(t, "", "true", "1")
 		if err := os.WriteFile(filepath.Join(filepath.Dir(h.config), "bin", "podman"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -119,9 +117,9 @@ func TestDoctorModelsSection(t *testing.T) {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 	})
-	t.Run("no models entry", func(t *testing.T) {
-		h := modelsSectionFixture(t, "ygg-models\\n", "true", "1", "")
-		if err := os.WriteFile(h.config, []byte("sandbox:\n  engine: unix://"+h.sock+"\n"), 0o644); err != nil {
+	t.Run("no model list", func(t *testing.T) {
+		h := modelsSectionFixture(t, "ygg-models\\n", "true", "1")
+		if err := os.Remove(filepath.Join(os.Getenv("YGG_HOME"), "models.yaml")); err != nil {
 			t.Fatal(err)
 		}
 		code, out := h.modelsSection()

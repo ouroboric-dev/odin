@@ -81,23 +81,16 @@ func TestDoctorAndTheGateway(t *testing.T) {
 	log := stubEngine(t)
 	project, _ := project(t, "script.yaml", "")
 	config := filepath.Join(t.TempDir(), "factory.yaml")
-	roles := "roles:\n  builder: { agent: claude-code, model: sonnet }\n  reviewer: { agent: opencode, model: openrouter/a/b }\n"
-	rmWrite(t, config, roles+
-		"  local: { agent: opencode, model: local/q }\nmodels:\n  file: /made-up/models.yaml\n"+
+	rmWrite(t, config, claudeEndpoint+"roles:\n  builder: { agent: claude-code, model: sonnet }\n"+
 		"budget:\n  per_run: { usd: 1, tokens: 100000, turns: 100 }\n  per_day: { usd: 2, tokens: 200000, turns: 200 }\n"+
 		"sandbox:\n  engine: "+cleanEngine+"\n")
 	doctor := func() string {
 		_, out, _ := ygg(t, "doctor", "--project", project, "--config", config)
 		return out
 	}
-	const claude = "the session of the role builder is given this credential"
-	const router = "the session of the role reviewer is given this credential"
 
 	out := doctor()
-	wants(t, "with a gateway", out, router, "credentials.openrouter", gleipnir.Image()+" is there")
-	if strings.Contains(out, claude) || strings.Contains(out, "role local is given") {
-		t.Errorf("a role with a gateway, or a local one, is named:\n%s", out)
-	}
+	wants(t, "with a gateway", out, "endpoints.claude.credential", gleipnir.Image()+" is there")
 
 	stubSays(t, log, "no-gateway-image", "x")
 	out = doctor()
@@ -148,18 +141,13 @@ func TestDoctorAndTheGateway(t *testing.T) {
 		t.Errorf("the run id of a label:\n%q", out)
 	}
 
-	// A model that the gateway's lists lack is told with the role and the models that are known, and is no reason to say
-	// that the session gets the credential.
+	// A model that the gateway's lists lack is told with the role and the models that are known.
 	text, err := os.ReadFile(config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rmWrite(t, config, strings.Replace(string(text), "model: sonnet }", "model: haiku }", 1))
-	out = doctor()
-	wants(t, "with a refused model", out, "ERROR gateway: the role builder: ", "haiku", "sonnet", "opus", "claude-opus-5-5", "claude-sonnet-5-5")
-	if strings.Contains(out, claude) {
-		t.Errorf("a role whose model is refused is said to get the credential:\n%s", out)
-	}
+	wants(t, "with a refused model", doctor(), "ERROR role builder: claude-code with haiku.", "haiku", "sonnet", "opus", "claude-opus-5-5", "claude-sonnet-5-5")
 }
 
 // serial: sets YGG_HOME and PATH.

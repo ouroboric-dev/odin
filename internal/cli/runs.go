@@ -172,6 +172,7 @@ type rmOptions struct {
 // looked up in the index, and --project only picks, of the folders the index holds, those of that project, in place and in
 // copies. A run in a copy goes with its whole copy, unless the copy holds what is nowhere else (runclean).
 func (c *command) runsRm(args []string) int {
+	c.old = true
 	var o rmOptions
 	f, ids, ok := c.parse("run rm", args, -1, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&o.level, "level", "run", "how much goes: forget (the run's lines of the index), run (and its folder and containers; a run in a copy goes with its whole copy) or clone (and its disposable clone)")
@@ -474,7 +475,7 @@ func (c *command) recordedConfig(all []runindex.Ref, req runclean.Request, here 
 		path := filepath.Clean(s.ConfigPath)
 		done, err := run.KeptConfig(s)
 		if err == nil {
-			f, lerr := loadFactory(path)
+			f, lerr := loadOldFactory(path)
 			if lerr == nil && f.Sandbox != nil {
 				return path, done, "", nil
 			}
@@ -577,7 +578,7 @@ func runsConfig(path string, given, noContainers bool) (*schema.Factory, string,
 	ways := "the runs' containers are found through their folders, so ygg run rm removes no folder before it can stop them: " +
 		"--config <factory.yaml> names a factory config with a sandbox engine, --no-containers removes the folders and leaves the containers, " +
 		"and --level forget removes only the index's lines"
-	f, err := loadFactory(path)
+	f, err := loadOldFactory(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && !given:
 		return nil, "", fmt.Errorf("there is no %s here: %s", shown(path), ways)

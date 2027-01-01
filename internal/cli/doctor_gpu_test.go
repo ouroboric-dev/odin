@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// gpuFixture is a host fixture with a config that has models:, a fake nvidia-ctk, a CDI spec and a fake podman that
+// gpuFixture is a host fixture with a model list at its default place, a fake nvidia-ctk, a CDI spec and a fake podman that
 // logs each call.
 type gpuFixture struct {
 	*hostFixture
@@ -27,7 +27,7 @@ func newGPUFixture(t *testing.T) *gpuFixture {
 			t.Fatal(err)
 		}
 	}
-	write(h.config, "sandbox:\n  engine: unix://"+h.sock+"\nmodels:\n  presets: x\n", 0o644)
+	write(filepath.Join(os.Getenv("YGG_HOME"), "models.yaml"), "models: {}\n", 0o644) // that it is there is what counts
 	write(g.hostFile, "x", 0o644)
 	cdi := h.cmd.host.cdi[0]
 	if err := os.MkdirAll(cdi, 0o755); err != nil {
@@ -181,7 +181,8 @@ func TestDoctorGPUWithoutModelsCannotRun(t *testing.T) {
 	if err := os.WriteFile(g.ctk, []byte("#!/bin/sh\necho \"$*\" >> '"+ctkLog+"'\necho 'NVIDIA Container Toolkit CLI version 1.20.1'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(g.config, []byte("sandbox:\n  engine: unix://"+g.sock+"\n"), 0o644); err != nil {
+	list := filepath.Join(os.Getenv("YGG_HOME"), "models.yaml")
+	if err := os.Remove(list); err != nil {
 		t.Fatal(err)
 	}
 	const want = "ERROR gpu: cannot run: no models are configured\n"
@@ -202,15 +203,15 @@ func TestDoctorGPUWithoutModelsCannotRun(t *testing.T) {
 		t.Errorf("unreadable: exit %d:\n%s", code, g.out.String())
 	}
 
-	if err := os.WriteFile(g.config, []byte("models:\n  presets: x\nsandbox: {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	put(t, list, "models: {}\n")
+	put(t, g.config, "sandbox: {}\n")
 	code, out = g.gpu()
 	if code != ExitRefused || out != "ERROR gpu: cannot run: no sandbox engine is configured\n" {
 		t.Errorf("no engine: exit %d:\n%s", code, out)
 	}
 
-	if err := os.WriteFile(g.config, []byte("sandbox:\n  engine: unix://"+g.sock+"\n"), 0o644); err != nil {
+	put(t, g.config, "sandbox:\n  engine: unix://"+g.sock+"\n")
+	if err := os.Remove(list); err != nil {
 		t.Fatal(err)
 	}
 	g.out.Reset()
@@ -227,7 +228,7 @@ func TestDoctorPlainGPUWithoutModelsSkips(t *testing.T) {
 	if err := os.WriteFile(g.ctk, []byte("#!/bin/sh\necho \"$*\" >> '"+ctkLog+"'\necho 'NVIDIA Container Toolkit CLI version 1.20.1'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(g.config, []byte("sandbox:\n  engine: unix://"+g.sock+"\n"), 0o644); err != nil {
+	if err := os.Remove(filepath.Join(os.Getenv("YGG_HOME"), "models.yaml")); err != nil {
 		t.Fatal(err)
 	}
 	script := "#!/bin/sh\necho \"$*\" >> '" + g.log + "'\ncase \"$1\" in\n  run) echo 'NVIDIA RTX 4090, 24564 MiB' ;;\n  *) echo true ;;\nesac\n"

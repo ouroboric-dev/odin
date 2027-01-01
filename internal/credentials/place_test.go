@@ -15,9 +15,14 @@ import (
 	"github.com/ouroboric-dev/odin/internal/credentials"
 )
 
+const (
+	inRepository = "endpoints or a credential's command may only be named in a config outside every repository: move the file out of the repository, and name it with --config"
+	noPlace      = "endpoints or a credential's command may only be named in a config file whose place can be checked"
+)
+
 // naming is a config that names a credential's command.
 func naming() *schema.Factory {
-	return &schema.Factory{Credentials: map[string]schema.CredentialSource{schema.CredentialClaude: {Command: []string{"op"}}}}
+	return &schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {Credential: &schema.CredentialSource{Command: []string{"op"}}}}}
 }
 
 // outsideDir is a temporary folder that lies in no git work tree. TMPDIR may point into one, and then nothing here
@@ -67,7 +72,7 @@ func link(t *testing.T, target, path string) string {
 func refused(t *testing.T, path string, f *schema.Factory) {
 	t.Helper()
 	err := credentials.CheckPlace(path, f)
-	want := path + ": a credential's command may only be named in a config outside every repository"
+	want := path + ": " + inRepository
 	if err == nil || err.Error() != want {
 		t.Errorf("CheckPlace(%s) = %v, want %q", path, err, want)
 	}
@@ -97,6 +102,25 @@ func TestCheckPlace(t *testing.T) {
 		refused(t, file(t, filepath.Join(repo, "a", "b", "factory.yaml")), naming())
 		token := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "p", Token: &schema.CredentialSource{Command: []string{"op"}}}}}
 		refused(t, filepath.Join(repo, "factory.yaml"), token)
+	})
+
+	// An endpoint says where the prompts and a credential go, also one that names no command.
+	t.Run("endpoints with no command", func(t *testing.T) {
+		t.Parallel()
+		base, repo := outsideDir(t), t.TempDir()
+		mkdir(t, filepath.Join(repo, ".git"))
+		inside, out := file(t, filepath.Join(repo, "factory.yaml")), file(t, filepath.Join(base, "factory.yaml"))
+		for _, f := range []*schema.Factory{
+			{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {}}},
+			{Endpoints: map[string]schema.Endpoint{"home": {URL: "http://127.0.0.1:8080/v1"}}},
+		} {
+			refused(t, inside, f)
+			refused(t, link(t, inside, filepath.Join(t.TempDir(), "to-repo.yaml")), f)
+			refused(t, link(t, out, filepath.Join(mkdir(t, filepath.Join(repo, fmt.Sprint(len(f.Endpoints["home"].URL)))), "in-repo.yaml")), f)
+			if err := credentials.CheckPlace(out, f); err != nil {
+				t.Errorf("CheckPlace outside = %v, want nil", err)
+			}
+		}
 	})
 
 	t.Run("inside a linked work tree", func(t *testing.T) {
@@ -206,7 +230,7 @@ func TestCheckPlaceFromALinkedFolder(t *testing.T) {
 const factory = "roles:\n  planner: { agent: scripted, model: none, options: { script: s.yaml } }\n" +
 	"budget:\n  per_run: { tokens: 1, turns: 1 }\n  per_day: { tokens: 1, turns: 1 }\n"
 
-const withCommand = "credentials:\n  claude:\n    command: [op]\n" + factory
+const withCommand = "endpoints:\n  claude:\n    credential: {command: [op]}\n" + factory
 
 func TestLoad(t *testing.T) {
 	t.Parallel()
@@ -232,7 +256,7 @@ func TestLoad(t *testing.T) {
 	}
 	// The refusal names the path as it was given; the bytes come back, so a caller can still tell what it read.
 	f, data, err = credentials.Load(inLink, adapters.All)
-	want := inLink + ": a credential's command may only be named in a config outside every repository"
+	want := inLink + ": " + inRepository
 	if f != nil || string(data) != withCommand || err == nil || err.Error() != want {
 		t.Errorf("Load through a link in a repository = %v, %q, %v; want %q", f, data, err, want)
 	}
@@ -287,13 +311,21 @@ func TestLoadFromAPipe(t *testing.T) {
 		t.Parallel()
 		path := pipe(t, withCommand)
 		f, _, err := credentials.Load(path, adapters.All)
-		want := path + ": a credential's command may only be named in a config file whose place can be checked"
+		want := path + ": " + noPlace
 		if f != nil || err == nil || err.Error() != want || !errors.Is(err, credentials.ErrPlaceUnknown) {
 			t.Errorf("Load = %v, %v; want %q", f, err, want)
 		}
 		again := pipe(t, withCommand)
 		if err := credentials.CheckPlace(again, naming()); !errors.Is(err, credentials.ErrPlaceUnknown) {
 			t.Errorf("CheckPlace = %v, want ErrPlaceUnknown", err)
+		}
+	})
+
+	t.Run("endpoints with no command", func(t *testing.T) {
+		t.Parallel()
+		path := pipe(t, "endpoints: { claude: {} }\n"+factory)
+		if f, _, err := credentials.Load(path, adapters.All); f != nil || err == nil || err.Error() != path+": "+noPlace {
+			t.Errorf("Load = %v, %v; want %q", f, err, noPlace)
 		}
 	})
 
@@ -333,5 +365,66 @@ func TestLoadTakesOnlyTheBytesThatWereChecked(t *testing.T) {
 	write("mode: unattended\n")
 	if _, data, _ := credentials.Load(file, adapters.All); string(data) != "mode: unattended\n" {
 		t.Errorf("Load() after done = %q", data)
+	}
+}
+
+// LoadOld takes a config from before endpoints for a command that starts nothing from it. A tracker's token is still
+// asked for with its command, so that command keeps the rule of the place.
+func TestLoadOld(t *testing.T) {
+	t.Parallel()
+	base, repo := outsideDir(t), t.TempDir()
+	mkdir(t, filepath.Join(repo, ".git"))
+	old := "credentials:\n  claude: { command: [op] }\n" + factory
+	tracker := old + "trackers:\n  - { project: a/b, kind: command, command: none, scope: a/b, token: { command: [op] } }\n"
+	for _, c := range []struct {
+		dir, text string
+		refused   bool
+	}{{base, old, false}, {repo, old, false}, {base, tracker, false}, {repo, tracker, true}, {repo, withCommand, true}} {
+		path := filepath.Join(c.dir, "factory.yaml")
+		if err := os.WriteFile(path, []byte(c.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, data, err := credentials.LoadOld(path, adapters.All)
+		if c.refused != errors.Is(err, credentials.ErrInRepository) || c.refused != (f == nil) || string(data) != c.text {
+			t.Errorf("LoadOld of %q in %s = %v, %v; want it refused: %v", c.text, c.dir, f, err, c.refused)
+		}
+	}
+	path := filepath.Join(base, "factory.yaml")
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if f, _, err := credentials.Load(path, adapters.All); err == nil || f != nil {
+		t.Errorf("Load of an old config = %v, %v; want it refused", f, err)
+	}
+}
+
+// No gateway serves these addresses, so a config that names one starts nothing. A command that only cleans takes it.
+func TestLoadRefusesAnAddressThatNoGatewayServes(t *testing.T) {
+	t.Parallel()
+	for address, want := range map[string]string{
+		"https://localhost:8443/v1": "endpoints.home.url: a server on this machine is reached with http, not https",
+		"https://127.0.0.1/v1":      "endpoints.home.url: a server on this machine is reached with http, not https",
+		"http://[::1]:8080/v1":      "endpoints.home.url: an IPv6 address is not served: use the server's name, or its IPv4 address",
+		"https://[2001:db8::1]/v1":  "endpoints.home.url: an IPv6 address is not served: use the server's name, or its IPv4 address",
+		"http://localhost:8080/v1":  "",
+		"http://127.0.0.1:8080/v1":  "",
+		"https://models.example/v1": "",
+	} {
+		path := filepath.Join(outsideDir(t), "factory.yaml")
+		text := "endpoints:\n  home: { url: \"" + address + "\", paid: false, models: { made-up: { context: 32768, output: 4096 } } }\n" + factory
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, _, err := credentials.Load(path, adapters.All)
+		if want == "" {
+			if err != nil || f == nil {
+				t.Errorf("%s: Load = %v, want the config", address, err)
+			}
+		} else if f != nil || err == nil || err.Error() != path+": "+want {
+			t.Errorf("%s: Load = %v, want %q", address, err, want)
+		}
+		if f, _, err := credentials.LoadOld(path, adapters.All); err != nil || f == nil {
+			t.Errorf("%s: LoadOld = %v, want the config", address, err)
+		}
 	}
 }

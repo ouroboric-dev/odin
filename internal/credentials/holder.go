@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -41,19 +42,17 @@ var Timeout = 5 * time.Minute
 
 const maxOutput = 64 << 10
 
-// envVars names the variable of each credential that the config may hold.
-var envVars = map[string]string{
-	schema.CredentialClaude:     "CLAUDE_CODE_OAUTH_TOKEN",
-	schema.CredentialOpenRouter: "OPENROUTER_API_KEY",
+// usualVars names the variable from which the credential of each endpoint that ygg knows is read when its entry names no
+// source.
+var usualVars = map[string]string{
+	schema.EndpointClaude:     "CLAUDE_CODE_OAUTH_TOKEN",
+	schema.EndpointOpenRouter: "OPENROUTER_API_KEY",
 }
 
-// EnvVar is the variable a credential is read from when the config names no command.
-func EnvVar(name string) string { return envVars[name] }
-
-// Variables names the variables that hold a credential whatever a config says: the two credentials' and the one a
-// tracker's adapter is handed its token in. A config's token_env variables come on top of them.
+// Variables names the variables that hold a credential whatever a config says: those of the two endpoints that ygg
+// knows and the one a tracker's adapter is handed its token in. The variables that a config names come on top of them.
 func Variables() []string {
-	names := slices.AppendSeq([]string{gungnir.TrackerTokenEnv}, maps.Values(envVars))
+	names := slices.AppendSeq([]string{gungnir.TrackerTokenEnv}, maps.Values(usualVars))
 	slices.Sort(names)
 	return names
 }
@@ -70,7 +69,7 @@ func Unsetting(unset func(string) error) Option {
 
 // Holder serves the credentials of one ygg process. It is safe for use by several goroutines.
 type Holder struct {
-	sources  map[string]schema.CredentialSource // of the config the holder was made from
+	made     *schema.Factory // the config the holder was made from, whose endpoints Get answers for
 	environ  []string
 	stderr   io.Writer
 	terminal bool
@@ -115,7 +114,7 @@ func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool, o
 		stderr = &lockedWriter{w: stderr}
 	}
 	life, end := context.WithCancel(context.Background())
-	h := &Holder{sources: f.Credentials, environ: slices.Clone(environ), stderr: stderr, terminal: terminal,
+	h := &Holder{made: f, environ: slices.Clone(environ), stderr: stderr, terminal: terminal,
 		life: life, end: end, answers: map[string]*answer{}, secret: map[string]bool{}}
 	for _, opt := range opts {
 		opt(h)
@@ -155,22 +154,11 @@ func (h *Holder) Add(f *schema.Factory) error {
 	}
 	h.configs = append(h.configs, f)
 	var unsetErr error
-	for _, t := range f.Trackers {
-		if t.TokenEnv != "" && !h.secret[t.TokenEnv] {
-			h.secret[t.TokenEnv] = true
-			if h.unset != nil && SecretName(t.TokenEnv) {
-				unsetErr = errors.Join(unsetErr, h.unset(t.TokenEnv))
-			}
-		}
-		// An auth: env entry's names are credentials too: out of every other program's environment, as for a token.
-		if names, err := trackerEnvNames(t); err == nil {
-			for _, name := range names {
-				if !h.secret[name] {
-					h.secret[name] = true
-					if h.unset != nil && SecretName(name) {
-						unsetErr = errors.Join(unsetErr, h.unset(name))
-					}
-				}
+	for _, v := range variablesOf(f) {
+		if !h.secret[v.name] {
+			h.secret[v.name] = true
+			if h.unset != nil && SecretName(v.name) {
+				unsetErr = errors.Join(unsetErr, h.unset(v.name))
 			}
 		}
 	}
@@ -191,19 +179,44 @@ func (h *Holder) late(f *schema.Factory) error {
 	if f == nil || !h.started {
 		return nil
 	}
-	for _, t := range f.Trackers {
-		if t.TokenEnv != "" && !h.secret[t.TokenEnv] && h.set(t.TokenEnv) {
-			return fmt.Errorf("trackers.%s.token_env names %s: %w", t.Project, t.TokenEnv, ErrAddedLate)
-		}
-		if names, err := trackerEnvNames(t); err == nil {
-			for _, name := range names {
-				if !h.secret[name] && h.set(name) {
-					return fmt.Errorf("trackers.%s.env names %s: %w", t.Project, name, ErrAddedLate)
-				}
-			}
+	for _, v := range variablesOf(f) {
+		if !h.secret[v.name] && h.set(v.name) {
+			return fmt.Errorf("%s names %s: %w", v.key, v.name, ErrAddedLate)
 		}
 	}
 	return nil
+}
+
+// variable is a variable of the environment that a config names for a credential, and the key that names it.
+type variable struct{ key, name string }
+
+// variablesOf is every variable that f names for a credential: at its endpoints, by their names, and at its trackers.
+func variablesOf(f *schema.Factory) []variable {
+	var out []variable
+	for _, name := range slices.Sorted(maps.Keys(f.Endpoints)) {
+		if c := f.Endpoints[name].Credential; c != nil && c.Env != "" {
+			out = append(out, variable{key(name) + ".env", c.Env})
+		}
+	}
+	for _, t := range f.Trackers {
+		if t.TokenEnv != "" {
+			out = append(out, variable{"trackers." + t.Project + ".token_env", t.TokenEnv})
+		}
+		// An auth: env entry's names are credentials too: out of every other program's environment, as for a token.
+		if names, err := trackerEnvNames(t); err == nil {
+			for _, name := range names {
+				out = append(out, variable{"trackers." + t.Project + ".env", name})
+			}
+		}
+	}
+	return out
+}
+
+// IsSecret says whether name is a variable that holds a credential, whatever a config says or by one that the holder took.
+func (h *Holder) IsSecret(name string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.secret[name]
 }
 
 // set says whether the environment the holder was given has the variable name.
@@ -227,12 +240,12 @@ func (h *Holder) Seal() {
 // process that is about to leave its terminal calls both.
 func (h *Holder) Settle() { h.running.Wait() }
 
-// CanGive says whether the holder can take f and give everything that its roles and the tracker entries need with no
+// CanGive says whether the holder can take f and give the credentials of the endpoints and of the tracker entries with no
 // command run. It says no when Add would refuse f with ErrAddedLate, so that a caller has this one question to ask.
-// A role's source is the one of the config the holder was made from, and a tracker entry is wholly an entry of that
+// An endpoint's source is the one of the config the holder was made from, and a tracker entry is wholly an entry of that
 // config; its command has answered or its variable is set. A token_env variable that is set and empty passes, as for
 // Need. A nil f is no config, as for Add. It runs no command and waits for none.
-func (h *Holder) CanGive(f *schema.Factory, roles []string, trackers ...schema.FactoryTracker) bool {
+func (h *Holder) CanGive(f *schema.Factory, endpoints []string, trackers ...schema.FactoryTracker) bool {
 	if f == nil {
 		f = &schema.Factory{}
 	}
@@ -241,25 +254,23 @@ func (h *Holder) CanGive(f *schema.Factory, roles []string, trackers ...schema.F
 	if h.closed || h.late(f) != nil {
 		return false
 	}
-	answered := func(key string, command []string) bool {
-		a := h.answers[answerID(key, command)]
+	answered := func(at string, command []string) bool {
+		a := h.answers[answerID(at, command)]
 		return a != nil && a.ready() && a.err == nil
 	}
-	for _, role := range roles {
-		name := For(f.Roles[role])
-		if name == "" {
-			continue
-		}
-		command := f.Credentials[name].Command
-		if !slices.Equal(command, h.sources[name].Command) {
+	for _, name := range endpoints {
+		command, env := SourceOf(f, name)
+		if c, e := SourceOf(h.made, name); !slices.Equal(command, c) || env != e {
 			return false
 		}
 		if len(command) > 0 {
-			if !answered("credentials."+name, command) {
+			if !answered(key(name), command) {
 				return false
 			}
-		} else if _, err := h.variable(EnvVar(name)); err != nil {
-			return false
+		} else if env != "" {
+			if _, err := h.variable(env); err != nil {
+				return false
+			}
 		}
 	}
 	for _, t := range trackers {
@@ -306,27 +317,29 @@ func (h *Holder) isClosed() bool {
 	return h.closed
 }
 
-// Get returns the credential name: schema.CredentialClaude or schema.CredentialOpenRouter. An answer the command has
+// Get returns the credential of the endpoint name, "" when it needs none. An answer the command has
 // given is returned whatever ctx says. When ctx ends before the command has answered, Get returns the error of ctx;
 // the command runs on, and its answer serves the others. After Close, the error wraps ErrClosed; after Seal, a
 // command that never started gives an error that wraps ErrSealed.
 func (h *Holder) Get(ctx context.Context, name string) (string, error) {
-	variable := EnvVar(name)
-	if variable == "" {
-		return "", fmt.Errorf("credentials.%s: there is no such credential", name)
+	if _, ok := h.made.Endpoints[name]; !ok {
+		return "", fmt.Errorf("endpoints.%s: there is no such endpoint", name)
 	}
 	if h.isClosed() {
-		return "", fmt.Errorf("credentials.%s: %w", name, ErrClosed)
+		return "", fmt.Errorf("%s: %w", key(name), ErrClosed)
 	}
-	if command := h.sources[name].Command; len(command) > 0 {
-		return h.once(ctx, "credentials."+name, command)
+	command, env := SourceOf(h.made, name)
+	switch {
+	case len(command) > 0:
+		return h.once(ctx, key(name), command)
+	case env == "":
+		return "", nil
 	}
-	return h.variable(variable)
+	return h.variable(env)
 }
 
 // Tracker returns the token of a tracker entry; ok is false when the entry names none. It waits as Get does. The
-// errors of its command begin trackers.<project>.token, the key in the config, since a tracker has no name under
-// credentials; ok is true with an error too, so that a failure never passes for an entry with no token.
+// errors of its command begin trackers.<project>.token, the key in the config; ok is true with an error too, so that a failure never passes for an entry with no token.
 func (h *Holder) Tracker(ctx context.Context, t schema.FactoryTracker) (token string, ok bool, err error) {
 	switch {
 	case t.Token == nil && t.TokenEnv == "":
@@ -430,8 +443,9 @@ func (h *Holder) ValuesBut(ctx context.Context, may func(*schema.Factory, error)
 		return err
 	}
 	for _, f := range configs {
-		for _, name := range []string{schema.CredentialClaude, schema.CredentialOpenRouter} {
-			if err := ask(f, "credentials."+name, f.Credentials[name].Command); err != nil {
+		for _, name := range slices.Sorted(maps.Keys(f.Endpoints)) {
+			command, _ := SourceOf(f, name)
+			if err := ask(f, key(name), command); err != nil {
 				return nil, err
 			}
 		}
@@ -456,7 +470,7 @@ func (h *Holder) variable(name string) (string, error) {
 		}
 	}
 	if value == "" {
-		return "", fmt.Errorf("%s %w", name, ErrNotSet)
+		return "", fmt.Errorf("%s %w", Shown(name, false), ErrNotSet)
 	}
 	return value, nil
 }
@@ -475,7 +489,7 @@ func (h *Holder) once(ctx context.Context, key string, command []string) (string
 	}
 	if a == nil && h.sealed {
 		h.mu.Unlock()
-		return "", fmt.Errorf("%s: the command %s was not run: %w", key, command[0], ErrSealed)
+		return "", fmt.Errorf("%s: the command %s was not run: %w", key, shownProgram(command[0]), ErrSealed)
 	}
 	// A caller that has already ended starts nothing: no person is asked to unlock a tool for it.
 	if a == nil && ctx.Err() == nil {
@@ -496,7 +510,7 @@ func (h *Holder) once(ctx context.Context, key string, command []string) (string
 			return a.value, a.err
 		}
 	}
-	return "", fmt.Errorf("%s: the command %s was not waited for: %w%s", key, command[0], ctx.Err(), h.hint())
+	return "", fmt.Errorf("%s: the command %s was not waited for: %w%s", key, shownProgram(command[0]), ctx.Err(), h.hint())
 }
 
 func answerID(key string, command []string) string {
@@ -526,7 +540,7 @@ func (h *Holder) answer(a *answer, limit time.Duration, key string, command, env
 	defer close(a.done)
 	value, err := h.run(h.life, limit, command, env)
 	if err != nil {
-		a.err = fmt.Errorf("%s: the command %s %w%s", key, command[0], err, h.hint())
+		a.err = fmt.Errorf("%s: the command %s %w%s", key, shownProgram(command[0]), err, h.hint())
 		return
 	}
 	a.value = value
@@ -557,6 +571,12 @@ func (h *Holder) run(ctx context.Context, limit time.Duration, command, env []st
 	case err != nil && limited.Err() != nil:
 		return "", fmt.Errorf("did not end within %s", limit)
 	case err != nil:
+		// These two name the program, which only shownProgram may do.
+		if e := (*exec.Error)(nil); errors.As(err, &e) {
+			err = e.Err
+		} else if e := (*fs.PathError)(nil); errors.As(err, &e) {
+			err = e.Err
+		}
 		return "", fmt.Errorf("failed: %w", err)
 	}
 	value := out.buf.String()

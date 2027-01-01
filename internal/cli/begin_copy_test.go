@@ -17,7 +17,7 @@ import (
 
 // started is run.Start on what beginCopy gives, as ygg run is to call the two.
 func started(c *command, o run.Options) (*run.Run, []string, error) {
-	b, err := c.beginCopy(o, "")
+	b, err := c.beginCopy(o, "", nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -297,7 +297,7 @@ func TestNothingIsLeftOfARefusedStart(t *testing.T) {
 		workFolder(t)
 		dir, config := project(t, "script.yaml", "")
 		c := quietCommand(t.Context())
-		b, err := c.beginCopy(run.Options{Project: dir, Config: config, Graph: toyRealm(t)}, "")
+		b, err := c.beginCopy(run.Options{Project: dir, Config: config, Graph: toyRealm(t)}, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,7 +315,7 @@ func TestNothingIsLeftOfARefusedStart(t *testing.T) {
 	t.Run("a run with records keeps its copy", func(t *testing.T) {
 		workFolder(t)
 		dir, config := project(t, "script.yaml", "")
-		b, err := quietCommand(t.Context()).beginCopy(run.Options{Project: dir, Config: config, Graph: toyRealm(t)}, "")
+		b, err := quietCommand(t.Context()).beginCopy(run.Options{Project: dir, Config: config, Graph: toyRealm(t)}, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

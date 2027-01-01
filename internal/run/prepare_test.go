@@ -8,6 +8,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gleipnir/skills"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/skillfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -24,12 +25,20 @@ func toySandbox(t *testing.T) string {
 	return p
 }
 
-// sandboxConfig writes a factory.yaml with a sandbox section, a scripted planner and the given
+// withEndpoints adds the endpoint claude to the lines of a config that name no endpoint.
+func withEndpoints(lines string) string {
+	if strings.Contains(lines, "endpoints:\n") {
+		return lines
+	}
+	return "endpoints:\n  claude: {}\n" + lines
+}
+
+// sandboxConfig writes a factory.yaml with a sandbox section, the endpoint claude, a scripted planner and the given
 // implementer line.
 func sandboxConfig(t *testing.T, implementer, extra string) string {
 	t.Helper()
 	script := filepath.Join(toySandbox(t), "script.yaml")
-	body := "roles:\n  planner: { agent: scripted, model: none, options: { script: " + script + " } }\n  implementer: " + implementer + "\n" + fullCaps + sandboxSection + extra
+	body := "roles:\n  planner: { agent: scripted, model: none, options: { script: " + script + " } }\n  implementer: " + implementer + "\n" + fullCaps + sandboxSection + withEndpoints(extra)
 	p := filepath.Join(t.TempDir(), "factory.yaml")
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -49,11 +58,8 @@ func TestPrepareSetsUpTheSandboxFromTheConfigAndThePack(t *testing.T) {
 		s.Sandbox.Config.Images != sandbox.FactoryImages() || s.Sandbox.Config.Mounts[0].Engine != "/mnt/wsl/ygg-bind" {
 		t.Errorf("Sandbox = %+v", s.Sandbox)
 	}
-	// The scripted planner needs no host, and the claude-code implementer reaches the run's gateway and none, so a
-	// scratch session opens nothing; a leaf's sandbox adds its realm's registries, once each, sorted.
-	if got := strings.Join(s.Sandbox.Hosts, ","); got != "" {
-		t.Errorf("hosts = %s", got)
-	}
+	// A session reaches its model through the run's gateway, so a leaf's sandbox opens its realm's registries and no
+	// more, once each, sorted.
 	if _, egress, _, err := s.SandboxFor("repos/app"); err != nil || strings.Join(egress, ",") != "proxy.golang.org,sum.golang.org" {
 		t.Errorf("the leaf's egress = %v, %v", egress, err)
 	}
@@ -111,14 +117,6 @@ func TestPrepareRefusesWhatWouldRunOutsideTheSandbox(t *testing.T) {
 	noStack := variant(t, "pack.yaml", func(p string) string { return strings.SplitN(p, "sandbox:", 2)[0] })
 	if _, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: noStack}); err == nil || !strings.Contains(err.Error(), "names no sandbox stack") {
 		t.Errorf("a pack without a stack: %v", err)
-	}
-	// privacy: strict with a model the adapter can't tighten stops the run before it starts.
-	strict := sandboxConfig(t, "{ agent: opencode, model: anthropic/claude }", "privacy: strict\n")
-	b, _ := os.ReadFile(strict)
-	paid := strings.NewReplacer("turns: 100 }", "turns: 100, usd: 5 }", "turns: 200 }", "turns: 200, usd: 9 }").Replace(string(b))
-	os.WriteFile(strict, []byte(paid), 0o644)
-	if _, err := Prepare(ctx, Options{Project: project, Config: strict, Graph: toySandbox(t)}); err == nil || !strings.Contains(err.Error(), "openrouter") {
-		t.Errorf("strict privacy on a model the adapter can't tighten: %v; want the adapter's refusal", err)
 	}
 }
 
@@ -180,6 +178,39 @@ func TestRunJSONRecordsTheSkillSetAndAResumeNeedsTheSameSkills(t *testing.T) {
 	}
 }
 
+// A step that no endpoint serves, or that no gateway of this ygg reaches yet, stops the run before it starts and before
+// any credential's command runs. A role that the graph does not use stops nothing.
+func TestAStepThatNoEndpointServesIsRefused(t *testing.T) {
+	t.Parallel()
+	const openCode = "{ agent: opencode, model: made-up }"
+	mine := "\n  mine:\n    url: https://models.example/v1\n    paid: false\n    models: { made-up: { context: 32768, output: 4096 } }\n"
+	for name, c := range map[string]struct {
+		implementer, endpoints string
+		engines                gateway.Engines
+		want                   string
+	}{
+		"opencode, and a gateway for it": {openCode, "endpoints:\n  claude: {}" + mine, &gatewayfake.Engines{}, ""},
+		"opencode, and none yet": {openCode, "endpoints:\n  claude: { credential: { command: [sh, -c, 'exit 1'] } }" + mine, gateway.Podman{},
+			"the step build: this build of ygg cannot reach the endpoint mine for opencode yet: use claude-code"},
+		"no endpoint claude": {claudeRole, "endpoints:" + mine, &gatewayfake.Engines{},
+			"build: claude-code with sonnet. Only the endpoint claude serves claude-code, and FILE does not have it: add claude: {} under endpoints"},
+		"a spare role": {claudeRole + "\n  spare: " + openCode, "endpoints:\n  claude: {}\n", &gatewayfake.Engines{}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			config := sandboxConfig(t, c.implementer, c.endpoints)
+			o := Options{Project: treetest.Project(t, "repos/app"), Config: config, Graph: toySandbox(t),
+				Hooks: Hooks{Gateways: c.engines}, Credentials: holderOf(t, config, "CLAUDE_CODE_OAUTH_TOKEN=made-up")}
+			_, prepared := Prepare(ctx, o)
+			for who, err := range map[string]error{"Prepare": prepared, "CheckGraph": CheckGraph(o, nil)} {
+				if (err == nil) != (c.want == "") || err != nil && !strings.HasSuffix(err.Error(), strings.ReplaceAll(c.want, "FILE", config)) {
+					t.Errorf("%s() = %v, want %q", who, err, c.want)
+				}
+			}
+		})
+	}
+}
+
 func TestTheSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 	t.Parallel()
 	smoke, err := filepath.Abs("../../testdata/smoke")
@@ -198,9 +229,8 @@ func TestTheSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" ||
-		strings.Join(s.Sandbox.Hosts, ",") != "openrouter.ai" {
-		t.Errorf("agents %v, scratch egress %v (want the adapters' model APIs only)", s.Agents, s.Sandbox.Hosts)
+	if s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" {
+		t.Errorf("agents %v", s.Agents)
 	}
 }
 

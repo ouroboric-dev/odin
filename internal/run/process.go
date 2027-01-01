@@ -19,6 +19,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/credentials"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/library"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/shell"
@@ -347,24 +348,51 @@ func (s *Setup) writeProcessRecord(rec schema.Process) error {
 	return nil
 }
 
-// CheckGraph refuses for a new run what its graph and the roles of its config alone tell: a graph that is not there or does not
-// resolve, and a role that a node names and the config does not define. ygg run asks it before it copies the project; Prepare
+// CheckGraph refuses for a new run what its graph and its config alone tell: a graph that is not there or does not
+// resolve, and a step with no agent and model or no place (planSteps). ygg run asks it before it copies the project; Prepare
 // refuses the same later. u is the project file of the commit that the run starts from, which pins the libraries.
 func CheckGraph(o Options, u *schema.Umbrella) error {
-	cfg, _, lib, err := libraryRun(o)
+	c, err := readGraph(o, u)
 	if err != nil {
 		return err
 	}
+	return canRun(o.Hooks.Gateways, c.steps)
+}
+
+// canRun refuses steps that have their places, and that this ygg cannot run all the same yet.
+func canRun(engines gateway.Engines, steps []Step) error {
+	if err := checkReached(engines, steps); err != nil {
+		return err
+	}
+	_, err := agentsOf(steps)
+	return err
+}
+
+// checked is what a new run's config and graph alone tell: the name of the graph as it is run, and its steps with their
+// places (planSteps).
+type checked struct {
+	cfg   *schema.Factory
+	name  string
+	steps []Step
+	notes []string // of the libraries
+}
+
+func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
+	cfg, _, lib, err := libraryRun(o)
+	if err != nil {
+		return nil, err
+	}
+	var notes []string
 	name, graph := o.Graph, (*schema.Graph)(nil)
 	if lib {
 		rv, err := resolveProcess(o, cfg, u)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		graph = rv.res.Flat
+		graph, notes = rv.res.Flat, rv.notes
 	} else {
 		if cfg, _, err = readFactory(o.Config); err != nil {
-			return err
+			return nil, err
 		}
 		var graphs *realm.Store
 		if cfg.Graphs != nil {
@@ -372,38 +400,30 @@ func CheckGraph(o Options, u *schema.Umbrella) error {
 		}
 		dir, _, err := realm.Resolve(o.Graph, graphs, "graph")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		pack, err := realm.Load(dir)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if pack.Pack.Graph == "" {
-			return noGraph(pack)
+			return nil, noGraph(pack)
 		}
-		name = filepath.Join(pack.Dir, pack.Pack.Graph)
-		data, err := os.ReadFile(name)
+		name = pack.Name
+		file := filepath.Join(pack.Dir, pack.Pack.Graph)
+		data, err := os.ReadFile(file)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if graph, err = schema.ParseGraph(name, data); err != nil {
-			return err
-		}
-	}
-	for _, n := range graph.All() {
-		if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
-			continue
-		}
-		if err := checkRole(name, n.ID, n.Role, cfg, o.Config); err != nil {
-			return err
-		}
-		for _, rv := range n.Reviewers {
-			if err := checkRole(name, n.SessionKey(rv), rv.Role, cfg, o.Config); err != nil {
-				return err
-			}
+		if graph, err = schema.ParseGraph(file, data); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	steps, err := planSteps(cfg, o.Config, name, o.Serve, graph)
+	if err != nil {
+		return nil, err
+	}
+	return &checked{cfg, name, steps, notes}, nil
 }
 
 func noGraph(pack *realm.Realm) error {
@@ -423,6 +443,13 @@ func startProcess(ctx context.Context, o Options, cfg *schema.Factory, cfgData [
 	}
 	rv, err := resolveProcess(o, cfg, u)
 	if err != nil {
+		return nil, "", err
+	}
+	steps, err := planSteps(cfg, o.Config, o.Graph, o.Serve, rv.res.Flat) // Prepare asks it too, once the run has its folder
+	if err != nil {
+		return nil, "", err
+	}
+	if err := canRun(o.Hooks.Gateways, steps); err != nil {
 		return nil, "", err
 	}
 	id, err := newDir(ctx, where.Project, o.ID)

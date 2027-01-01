@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -14,15 +15,23 @@ import (
 // GraphChecks are the checks of Prepare that need the graph pack, factory.yaml and the skills library, and
 // nothing of a project (graph editor spec §3.4). pack is realm.Load's; cfgPath is for the messages.
 //
-// They are, in Prepare's order: for every node, that it names a repo when it works in one, and, for an agent, a
-// loop and each reviewer, that the graph pack holds its prompt file and factory.yaml defines its role; a grade
+// They are, in Prepare's order: that every step has an agent and a model (choose), and an endpoint that serves it; for every node, that it
+// names a repo when it works in one, and, for an agent, a loop and each reviewer, that the graph pack holds its prompt
+// file; a grade
 // node's need of the sandbox section; checkEarlierUI; checkPublish; checkPartsGate; checkScenarios; and that the libraries hold every skill the
 // graph names. A node of the realm "leaf" takes its prompt from the realm of the task's leaf, so no file is
 // looked for here: RealmChecks holds it to a realm. What Prepare checks beyond these needs a project or a run:
-// that the repo a node names is one of the project's, and the making of an agent from its role (agents.New),
+// that the repo a node names is one of the project's, which of several endpoints serves a step (place), and the making of an agent for its step (agents.New),
 // among others.
 func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *schema.Graph) error {
 	graphPath := filepath.Join(pack.Dir, pack.Pack.Graph)
+	steps, err := choose(cfg, cfgPath, pack.Name, g)
+	if err != nil {
+		return err
+	}
+	if err := checkServed(cfg, cfgPath, pack.Name, steps); err != nil {
+		return err
+	}
 	// sessions checks the sessions of n, an agent or a loop: its own, then its reviewers', each named by key.
 	sessions := func(n schema.Node, key func(schema.Reviewer) string) error {
 		if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
@@ -33,14 +42,8 @@ func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *sche
 				return err
 			}
 		}
-		if err := checkRole(graphPath, n.ID, n.Role, cfg, cfgPath); err != nil {
-			return err
-		}
 		for _, rv := range n.Reviewers {
 			if err := checkPrompt(graphPath, key(rv), pack, rv.Prompt); err != nil {
-				return err
-			}
-			if err := checkRole(graphPath, key(rv), rv.Role, cfg, cfgPath); err != nil {
 				return err
 			}
 		}
@@ -171,10 +174,17 @@ func checkPrompt(graphPath, node string, pack *realm.Realm, prompt string) error
 	return nil
 }
 
-// checkRole checks that factory.yaml defines the role of a session of node (a node, or a loop's reviewer).
-func checkRole(graphPath, node, role string, cfg *schema.Factory, cfgPath string) error {
-	if _, ok := cfg.Roles[role]; !ok {
-		return fmt.Errorf("%s: node %s uses role %s, which %s doesn't define", graphPath, node, role, cfgPath)
+// checkPrivacy refuses an endpoint of the operator's own in a strict run when nobody says that it is private, or when
+// others on the way could read the prompts. The gateway sees to the strict settings of the endpoints that ygg knows.
+func checkPrivacy(f *schema.Factory, endpoint string) error {
+	if _, known := schema.KnownEndpoint(endpoint); known || f.Privacy != "strict" {
+		return nil
+	}
+	switch e := f.Endpoints[endpoint]; {
+	case !e.Private:
+		return fmt.Errorf("endpoints.%s: privacy is strict, and the endpoint does not say private: true", endpoint)
+	case !strings.HasPrefix(e.URL, "https://") && !e.OnThisMachine():
+		return fmt.Errorf("endpoints.%s.url: privacy is strict, so the address must be https, or a server on this machine", endpoint)
 	}
 	return nil
 }

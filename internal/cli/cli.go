@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/layers"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -50,7 +49,7 @@ const usage = `usage:
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
   ygg layers     check [--children] [--parent <owner>/<repository>]
   ygg layers     show
-  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait]
+  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait] [--dry-run [--json]]
   ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
   ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
   ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
@@ -173,6 +172,7 @@ type command struct {
 	unset          func(string) error         // takes a variable out of the process's environment; nil leaves it
 	holder         *credentials.Holder        // the credentials of this process, made at their first use
 	learnt         map[string]*schema.Factory // the configs the holder has taken, by path
+	old            bool                       // the command starts nothing from a config, so one from before endpoints loads too
 
 	warned    map[string]bool // the warnings of projectRuns that were printed: one that every project shares is printed once
 	noFolders bool            // ygg view status leaves the project and the folder out: a person pastes the text
@@ -200,19 +200,19 @@ type command struct {
 
 // flags holds every flag; each command reads the ones it defines.
 type flags struct {
-	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design, resources string
-	overrule                                                                                                   string            // reject: --overrule
-	seen                                                                                                       string            // approve, reject: --seen, the code of the stop that the answer is to
-	part                                                                                                       engine.PartAnswer // approve: --live and --merged
-	ledger                                                                                                     string            // metrics: --ledger
-	realms, rollout                                                                                            []string          // sandbox build: every --realm given; deps bump: every --rollout given
-	all, host, gpu, models, json                                                                               bool              // sandbox build: --all; deps bump: --host; metrics: --json
-	repairPath                                                                                                 bool              // metrics: --repair-path
-	replace, dryRun                                                                                            bool              // starter: --replace, --dry-run
-	score                                                                                                      int               // score: --score
-	well, wrong                                                                                                string            // score: --well, --wrong
-	set                                                                                                        map[string]bool   // the flags given
-	wait, noWait                                                                                               bool              // run: --wait and --no-wait
+	project, config, graph, serve, realm, brief, mode, note, reason, decisions, root, task, canary, design, resources string
+	overrule                                                                                                          string            // reject: --overrule
+	seen                                                                                                              string            // approve, reject: --seen, the code of the stop that the answer is to
+	part                                                                                                              engine.PartAnswer // approve: --live and --merged
+	ledger                                                                                                            string            // metrics: --ledger
+	realms, rollout                                                                                                   []string          // sandbox build: every --realm given; deps bump: every --rollout given
+	all, host, gpu, models, json                                                                                      bool              // sandbox build: --all; deps bump: --host; metrics: --json
+	repairPath                                                                                                        bool              // metrics: --repair-path
+	replace, dryRun                                                                                                   bool              // starter: --replace, --dry-run; run: --dry-run
+	score                                                                                                             int               // score: --score
+	well, wrong                                                                                                       string            // score: --well, --wrong
+	set                                                                                                               map[string]bool   // the flags given
+	wait, noWait                                                                                                      bool              // run: --wait and --no-wait
 
 	stages                                 []string          // backlog list: every --stage given
 	title, bodyFile, comment, state, stage string            // backlog add and update
@@ -315,6 +315,21 @@ func (c *command) refuse(err error) int {
 	return ExitRefused
 }
 
+// serveOf reads --serve for the config of the run, nil when it is not given. A config that did not load when the
+// credentials were taken is refused here, also when it was mended since: run.Start would then start without --serve.
+func (c *command) serveOf(f *flags) (*schema.Serve, error) {
+	if !f.set["serve"] {
+		return nil, nil
+	}
+	if cfg := c.learnt[f.config]; cfg != nil {
+		return run.ReadServe(f.serve, cfg)
+	}
+	if _, err := loadFactory(f.config); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("%s loads only now, and did not a moment ago: give the command again", f.config)
+}
+
 // runStart runs ygg run start: it starts a run.
 func (c *command) runStart(args []string) int {
 	f, _, ok := c.parse("run", args, 0, func(fs *flag.FlagSet, f *flags) {
@@ -331,6 +346,9 @@ func (c *command) runStart(args []string) int {
 		fs.StringVar(&f.workspace, "workspace", "", "the run dashboard's `workspace` of the run, one of ygg dashboard workspace list; default the config's workspace:")
 		fs.BoolVar(&f.disposable, "disposable-clone", false, "the project is a clone made for this run: work in it, in place, make no copy and deliver nothing; the dashboard's delete may remove it with the run")
 		fs.StringVar(&f.from, "from", "", "the `commit` of the project that the run starts from: an id, a branch or a tag (default the head of the project's default branch)")
+		fs.StringVar(&f.serve, "serve", "", "which endpoints of the config serve the run: their `names` with commas between, where a step goes to the first that serves its model, or a run file (an argument with a / or ending in .yaml or .yml), which can name the endpoint of a step; it takes the place of the config's serve (default that, else the one endpoint that serves a model)")
+		fs.BoolVar(&f.dryRun, "dry-run", false, "print each step with its agent, its model and the endpoint that would serve it, and start nothing; the brief, the item, the realms and the credentials are not looked at")
+		fs.BoolVar(&f.json, "json", false, "with --dry-run: print the steps as JSON, with the other endpoints that could serve each and how many of its sessions may run side by side")
 		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
 			f.sets = append(f.sets, v)
 			return nil
@@ -360,6 +378,9 @@ func (c *command) runStart(args []string) int {
 	if f.graph == "" {
 		return c.refuse(errors.New("run needs --graph"))
 	}
+	if f.json && !f.dryRun {
+		return c.refuse(errors.New("--json goes with --dry-run alone: it prints the steps as data"))
+	}
 	if f.disposable && f.set["from"] {
 		return c.refuse(errors.New("give --from or --disposable-clone, not both: a run in a disposable clone starts from what is checked out there"))
 	}
@@ -388,7 +409,7 @@ func (c *command) runStart(args []string) int {
 	if c.second != nil {
 		absolutePaths(f) // the config and the project that were found
 	}
-	if c.waitsFor(f, "") {
+	if !f.dryRun && c.waitsFor(f, "") {
 		if code, done := c.toSecond(false); done {
 			return code
 		}
@@ -407,11 +428,17 @@ func (c *command) runStart(args []string) int {
 			return c.refuse(err)
 		}
 	}
-	if inPlace && c.learnt[f.config] != nil { // it loaded; run.Start refuses one that did not, in its own words
+	if inPlace && !f.dryRun && c.learnt[f.config] != nil { // it loaded; run.Start refuses one that did not, in its own words
 		shell.Tell(c.out, "project: %s\nconfig: %s\n", f.project, absolute(f.config))
 	}
 	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
 		CommandProject: f.named(), Set: f.sets, Libraries: f.libraries, Credentials: holder, Hooks: c.hooks}
+	if o.Serve, err = c.serveOf(f); err != nil {
+		return c.refuse(err)
+	}
+	if f.dryRun {
+		return c.dryRun(f, o, inPlace)
+	}
 	var tracker *itemTracker
 	refused := errors.New("the item is refused") // readItem has said why
 	if f.set["item"] {
@@ -430,7 +457,7 @@ func (c *command) runStart(args []string) int {
 	}
 	undo, root := func() {}, ""
 	if !inPlace {
-		b, err := c.beginCopy(o, f.from)
+		b, err := c.beginCopy(o, f.from, nil)
 		if err != nil {
 			return c.refuse(err)
 		}
@@ -485,7 +512,7 @@ func (c *command) runStart(args []string) int {
 	if f.place.InCopy() {
 		shell.Tell(c.out, "It works in a copy of the project: %s\n", f.place.Dir)
 	}
-	for _, n := range slices.Concat(r.Notes, engine.NoTaskBelow(r)) {
+	for _, n := range slices.Concat(r.Setup.Table().Lines(), r.Notes, engine.NoTaskBelow(r)) {
 		shell.Tell(c.out, "%s\n", n)
 	}
 	return c.advance(r)
@@ -1295,7 +1322,7 @@ func blockedTasks(s *run.State) []string {
 // capsLine says how much of the caps the run and the day have used, from the run's config as it is now.
 // It is empty when the config can't be read: status then says nothing about caps, rather than guess.
 func capsLine(s *run.State) string {
-	cfg, err := loadFactory(s.ConfigPath)
+	cfg, err := loadOldFactory(s.ConfigPath)
 	if err != nil {
 		return ""
 	}
@@ -1303,7 +1330,7 @@ func capsLine(s *run.State) string {
 	if err != nil {
 		return ""
 	}
-	m := &budget.Meter{Run: &s.Usage, Caps: cfg.Budget, USD: cfg.PaysPerToken(adapters.All), Journal: j}
+	m := &budget.Meter{Run: &s.Usage, Caps: cfg.Budget, USD: cfg.PaysPerToken(), Journal: j}
 	day, err := m.Today()
 	if err != nil {
 		return "the day's spend can't be read: " + err.Error()
@@ -1315,7 +1342,8 @@ func capsLine(s *run.State) string {
 func describeCaps(cfg *schema.Factory, runUse, dayUse gungnir.Usage) string {
 	one := func(c schema.Cap, u gungnir.Usage) string {
 		out := fmt.Sprintf("%d of %d tokens, %d of %d turns", u.CapTokens(), c.Tokens, u.Turns, c.Turns)
-		if cfg.PaysPerToken(adapters.All) {
+		// A config from before endpoints does not say here who was paid, but its dollar cap does.
+		if cfg.PaysPerToken() || len(cfg.Endpoints) == 0 && c.USD > 0 {
 			out += fmt.Sprintf(", $%.4f billed of $%.4f", u.BilledUSD, c.USD)
 		}
 		return out
@@ -1332,7 +1360,7 @@ func (c *command) bumpLines(project, configPath string) {
 	if err != nil {
 		shell.Tell(c.out, "bump:     %s\n", shown(err.Error()))
 	}
-	cfg, _ := loadFactory(configPath)
+	cfg, _ := loadOldFactory(configPath)
 	for _, l := range c.bumpContainers(project, cfg) {
 		shell.Tell(c.out, "bump:     %s: a container of the sandbox of %s is left (%s). Run: %s\n", shown(l.Run), shown(l.Leaf), shown(l.State), shell.Line("ygg", "doctor", "--project", project))
 	}

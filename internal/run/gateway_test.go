@@ -10,9 +10,11 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 	"github.com/ouroboric-dev/odin/internal/shell"
@@ -144,7 +146,7 @@ func TestTheGatewayIsOpenedForTheSessionsAtOnce(t *testing.T) {
 func refusedBeforeTheToken(t *testing.T, implementer, extra string, change func(*Options, *gatewayfake.Engines), want ...string) {
 	t.Helper()
 	mark := filepath.Join(t.TempDir(), "asked")
-	o, box, engines := gatewayRun(t, implementer, "credentials:\n  claude: { command: [sh, -c, 'echo asked >"+mark+"; echo made-up-token-0123456789'] }\n"+extra)
+	o, box, engines := gatewayRun(t, implementer, claudeFrom("{ command: [sh, -c, 'echo asked >"+mark+"; echo made-up-token-0123456789'] }")+extra)
 	o.Credentials = nil
 	if change != nil {
 		change(&o, engines)
@@ -172,7 +174,7 @@ func TestTheRefusalsComeFirst(t *testing.T) {
 	t.Run("a model the lists lack", func(t *testing.T) {
 		t.Parallel()
 		refusedBeforeTheToken(t, "{ agent: claude-code, model: haiku }", "", nil,
-			"role implementer", "haiku", "sonnet", "opus", "claude-opus-5-5", "claude-sonnet-5-5")
+			"build", "haiku", "sonnet", "opus", "claude-opus-5-5", "claude-sonnet-5-5")
 	})
 	t.Run("no image", func(t *testing.T) {
 		t.Parallel()
@@ -190,7 +192,7 @@ func TestTheRefusalsComeFirst(t *testing.T) {
 	t.Run("the core limit is 0 when the command runs", func(t *testing.T) {
 		t.Parallel()
 		limit := filepath.Join(t.TempDir(), "limit")
-		o, _, engines := gatewayRun(t, claudeRole, "credentials:\n  claude: { command: [sh, -c, 'ulimit -c >"+limit+"; echo made-up-token-0123456789'] }\n")
+		o, _, engines := gatewayRun(t, claudeRole, claudeFrom("{ command: [sh, -c, 'ulimit -c >"+limit+"; echo made-up-token-0123456789'] }"))
 		o.Credentials = nil
 		r, err := Start(ctx, o)
 		if err != nil {
@@ -212,6 +214,38 @@ func TestTheRefusalsComeFirst(t *testing.T) {
 			t.Errorf("the gateway was given %d token(s), not the holder's", len(engines.Tokens))
 		}
 	})
+}
+
+// A session asks its gateway for the endpoint's own name of the model, and is told the endpoint's path. At claude an alias
+// is its full names, and there is no path.
+func TestASessionAsksForTheEndpointsOwnName(t *testing.T) {
+	t.Parallel()
+	engines := &gatewayfake.Engines{}
+	running, err := engines.Open(ctx, "", sandbox.Config{}, "", gateway.Options{Token: func(context.Context) (string, error) { return "made-up", nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := placeConfig(t, "")
+	s := &Setup{Config: f, Steps: []Step{step("far", "opencode", "glimmer", ""), step("near", "pi", "qwen", ""), step("plan", "claude-code", "opus", ""), step("build", "scripted", "none", "")}}
+	if err := place(f, "factory.yaml", "flow/site", &schema.Serve{Default: []string{"openrouter", "home", "claude"}}, s.Steps); err != nil {
+		t.Fatal(err)
+	}
+	g := &sessions{running, s}
+	for role, want := range map[string]struct{ path, model string }{"far": {"/api/v1", "z/glimmer"}, "near": {"/v1", "qwen"}, "plan": {"", "claude-opus-5-5"}} {
+		try, err := g.Begin(ctx, role, role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := try.Gateway().URL; got != "http://"+gateway.Host+":8443"+want.path {
+			t.Errorf("%s is told %s, want the path %q", role, got, want.path)
+		}
+		if got := engines.Sessions[len(engines.Sessions)-1]; !slices.Equal(got, []string{want.model}) {
+			t.Errorf("%s may ask for %q, want %s", role, got, want.model)
+		}
+	}
+	if try, err := g.Begin(ctx, "build", "build"); try != nil || err != nil {
+		t.Errorf("a scripted session began at the gateway: %v, %v", try, err)
+	}
 }
 
 func TestARunWithoutOneIsUnchanged(t *testing.T) {
@@ -266,13 +300,13 @@ func TestTheTokensErrorQuotesNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var stderr bytes.Buffer
-			h := credentials.New(&schema.Factory{Credentials: map[string]schema.CredentialSource{schema.CredentialClaude: {Command: command}}}, nil, &stderr, false)
+			h := credentials.New(&schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {Credential: &schema.CredentialSource{Command: command}}}}, nil, &stderr, false)
 			t.Cleanup(h.Close)
 			token, err := (&Setup{credentials: h}).gatewayToken(context.Background())
 			if err == nil || token != "" {
 				t.Fatalf("a token and no error: %q, %v", token, err)
 			}
-			if strings.Contains(err.Error(), planted) || !strings.Contains(err.Error(), schema.CredentialClaude) {
+			if strings.Contains(err.Error(), planted) || !strings.Contains(err.Error(), schema.EndpointClaude) {
 				t.Errorf("the error: %v", err)
 			}
 		})

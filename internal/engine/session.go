@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
@@ -73,7 +72,7 @@ func startSession(r *run.Run, key string) (int, error) {
 // back its output is a *turnLimit, an agent failure that is not logged here: it returns the session's result,
 // whose output holds its notes, and its event, and sessionWithOutput logs it.
 func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, gungnir.Event, error) {
-	role := r.Setup.Config.Roles[sp.role]
+	role := r.Setup.Choice(sp.role)
 	var fatal error // an error of Odin's own, or a cap found at the try, which must never read as a failure of the agent
 	var done gungnir.Event
 	capped := 0         // the turn cap of a try that reached it without handing back its output
@@ -150,7 +149,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			return stop(sandboxStart(err))
 		}
 		task := gungnir.Task{Role: sp.role, Node: sp.key, Attempt: attempt, Prompt: withTurnBudget(sp.text, sp.maxTurns, turns), Workdir: workdir,
-			Model: role.Model, ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
+			Model: r.Setup.SentModel(sp.role), ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
 			TranscriptDir: filepath.Join(r.Dir, "transcripts"), Output: string(sp.output), Images: sp.images, Sandbox: runner}
 		var gs run.GatewaySession
 		var gerr error
@@ -206,7 +205,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		case errors.As(runErr, &se):
 			spent = se.Usage
 		}
-		if err := r.Spend(sp.key, billed(role.Agent, role.Model, spent)); err != nil {
+		if err := r.Spend(sp.key, billed(r.Setup.Paid(sp.role), spent)); err != nil {
 			// The journal can't record the spend, so the run stops at budget-cap (review I4). The leaf goes
 			// back to its checkpoint first, as for a retry, so a resume or an approval doesn't refuse it as
 			// changed while the run waited.
@@ -236,7 +235,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		ev = ev.WithUsage(spent)
 		ev.DurationMS = time.Since(began).Milliseconds()
 		if runErr == nil {
-			ev.Provider, ev.CLIVersion = res.Provider, res.CLIVersion
+			ev.CLIVersion = res.CLIVersion
 		}
 		kind, _ := jormungandr.Classify(res, runErr)
 		if kind == gungnir.FailureTurnLimit && sp.output != "" {
@@ -386,11 +385,10 @@ func warnBudget(r *run.Run, node string) error {
 	return nil
 }
 
-// billed sets the part of a session's cost that a paid API billed: the dollar caps count that part (spec §7.4).
-// A local model bills nothing. A subscription's session has a cost figure, what it would cost on the API, and bills
-// nothing either.
-func billed(adapter, model string, u gungnir.Usage) gungnir.Usage {
-	if schema.PaidModel(adapters.All, adapter, model) {
+// billed sets the part of a session's cost that a paid endpoint billed: the dollar caps count that part (spec §7.4).
+// A subscription's session has a cost figure, what it would cost on the API, and bills nothing.
+func billed(paid bool, u gungnir.Usage) gungnir.Usage {
+	if paid {
 		u.BilledUSD = u.CostUSD
 	}
 	return u

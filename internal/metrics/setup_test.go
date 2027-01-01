@@ -198,7 +198,7 @@ func TestTheReasoningOfARefusedConfigIsLeftOut(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	config := filepath.Join(repo, "factory.yaml")
-	body := "credentials:\n  claude:\n    command: [op]\n" +
+	body := "endpoints:\n  claude:\n    credential:\n      command: [op]\n" +
 		"roles:\n  planner: { agent: scripted, model: none, options: { script: s.yaml }, reasoning: low }\n" +
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	for path, text := range map[string]string{filepath.Join(repo, ".git"): "gitdir: elsewhere\n", config: body} {
@@ -210,5 +210,21 @@ func TestTheReasoningOfARefusedConfigIsLeftOut(t *testing.T) {
 	got := r.reasoning(&record{ConfigPath: config, ConfigSHA256: sum([]byte(body))})
 	if len(got) != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "a credential's command may only be named") {
 		t.Errorf("reasoning = %v, warnings %q; want none, and the refusal", got, r.Warnings)
+	}
+}
+
+// The record of a run from before endpoints keeps its roles' reasoning.
+func TestTheReasoningOfAnOldConfigIsRead(t *testing.T) {
+	t.Parallel()
+	config := filepath.Join(t.TempDir(), "factory.yaml")
+	body := "credentials:\n  claude: { command: [op] }\nmodels:\n  file: /srv/models.yaml\n" +
+		"roles:\n  planner: { agent: scripted, model: none, options: { script: s.yaml }, reasoning: low }\n" +
+		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
+	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &Run{}
+	if got := r.reasoning(&record{ConfigPath: config, ConfigSHA256: sum([]byte(body))}); got["planner"] != "low" || len(r.Warnings) != 0 {
+		t.Errorf("reasoning = %v, warnings %q; want low for planner", got, r.Warnings)
 	}
 }

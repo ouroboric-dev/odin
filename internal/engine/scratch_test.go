@@ -11,7 +11,6 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
-	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 )
@@ -192,11 +191,11 @@ func TestARetryOfAScratchAgentReseedsTheWorkspaceItsSandboxMounts(t *testing.T) 
 
 const stackImage = "docker.io/library/golang:1.26.7-bookworm@sha256:e8c859f5632dcfde7b32d2012b4351728f6437930887c2f6a91ea242459e5514"
 
-func TestAScratchSandboxStartsOnTheFactoryLayerWithTheModelAPIsAsItsOnlyEgress(t *testing.T) {
+func TestAScratchSandboxStartsOnTheFactoryLayerWithTheGatewayAndNoEgress(t *testing.T) {
 	t.Parallel()
 	fake := &sandboxfake.Sandbox{}
 	r := startRealms(t, realmsSetup{
-		roles:  "roles:\n  planner: { agent: claude-code, model: sonnet }\n  implementer: { agent: scripted, model: none, options: { script: script.yaml } }\n",
+		roles:  "endpoints:\n  claude: {}\nroles:\n  planner: { agent: claude-code, model: sonnet }\n  implementer: { agent: scripted, model: none, options: { script: script.yaml } }\n",
 		nodes:  scratchNode + build, // build names the leaf, so the run has one
 		script: "steps: {}\n",
 		realms: []realmFiles{
@@ -225,13 +224,8 @@ func TestAScratchSandboxStartsOnTheFactoryLayerWithTheModelAPIsAsItsOnlyEgress(t
 	if scratch.Stack != "" {
 		t.Errorf("the scratch sandbox starts on the stack %q, want none: the factory layer alone", scratch.Stack)
 	}
-	want := slices.Clone(agents.Hosts("claude-code", "sonnet"))
-	slices.Sort(want)
-	if !slices.Equal(scratch.Egress, want) {
-		t.Errorf("the scratch egress is %v, want only the model API hosts %v", scratch.Egress, want)
-	}
-	if scratch.Gateway == nil || len(want) != 0 { // Claude Code has no host of its own: it reaches the run's gateway
-		t.Errorf("the scratch sandbox names the gateway %v, and the role's hosts are %v", scratch.Gateway, want)
+	if len(scratch.Egress) != 0 || scratch.Gateway == nil { // a session reaches its model through the run's gateway
+		t.Errorf("the scratch sandbox opens %v and names the gateway %v, want no host and a gateway", scratch.Egress, scratch.Gateway)
 	}
 	if len(scratch.Services) != 0 {
 		t.Errorf("the scratch sandbox has services %v", scratch.Services)

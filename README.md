@@ -25,7 +25,7 @@ ygg project    guardrails [--project <dir>]
 ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
 ygg layers     check [--children] [--parent <owner>/<repository>]
 ygg layers     show
-ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait]
+ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait] [--dry-run [--json]]
 ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
 ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
 ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
@@ -63,6 +63,16 @@ Exit codes: 0 done, 1 a node failed, or a branch could not be delivered, 2 refus
 provider takes no more requests for now), 5 done with tasks given up (unattended). A run that gave up tasks and could not deliver a
 branch gives 1, and the list of the tasks is printed all the same.
 
+`ygg run --dry-run` prints who does each step of the graph, with which model and at which endpoint, and starts nothing. When
+several endpoints of the config serve a model, `--serve` says which one does: `--serve home,openrouter` takes the first that
+serves it, and `--serve ./run.yaml` reads a file, which can also name the endpoint of one step:
+
+```yaml
+default: [home, openrouter]
+steps:
+  review: openrouter
+```
+
 A run that you start in a terminal, or with `--wait`, leaves a process behind at each stop. It holds the run's
 credentials, so an answer does not ask for them again, also an answer from a command with no terminal. It waits 12 hours
 from each stop, or the `wait:` of the config; `wait: 0` leaves none. `--no-wait` or `--wait=false` leaves none, and on an
@@ -95,7 +105,7 @@ continues that one when its lock is free, which can start paid sessions. The led
 
 `factory.yaml` must set both budget caps, `per_run` and `per_day`, each with `tokens` and `turns`.
 The factory ships no defaults, so a config without them runs nothing.
-When any role bills a paid API (an OpenCode role on OpenRouter; a local one bills nothing), the caps also count dollars, and they count what the API billed. The
+When the config has a `paid` endpoint with models, the caps also count dollars, and they count what the endpoint billed. The
 cost figure of a Claude Code session is what it would cost on the API; the subscription charges nothing for it, so it does
 not count against `usd`. `ygg view status` and `ygg view metrics` show both.
 
@@ -147,7 +157,7 @@ part of the verdict. The
 editor runs until interrupted (Ctrl-C). The verdict has
 two parts. The contract part says whether the pack follows the graph contract. The machine part says whether this
 machine has what the graph names. What a person meets first is the pack's commit state and links, a prompt file that is
-missing and a node that names no repo. After these come the roles `factory.yaml` defines, the sandbox section a grade
+missing and a node that names no repo. After these come the steps that neither the graph nor `factory.yaml` gives an agent and a model, the sandbox section a grade
 node needs, and the skills in the libraries. A pack can
 pass both and a project may still refuse the graph, since a project's own checks run only in a run.
 
@@ -247,7 +257,7 @@ the folder `budget.journal` of `factory.yaml` names, else `$XDG_STATE_HOME/ygg/s
 does not move it, on purpose: a run with another `YGG_HOME` still counts against the same daily caps. To move to another
 machine, copy that folder with the config folder, or the day's spend starts at zero there.
 
-`ygg doctor` checks the machine and the project, and prints one line per finding. It has four sections, each with a flag: `ygg doctor --host` checks the engine, the devcontainer CLI, git (2.38 or later), subuid and cgroups, and says how many copies of projects the work folder holds, their size, and which folders there a killed `ygg` left behind (nothing changed in them for a day), each with the `rm -r` that removes it, or are damaged, with none (in `runs/` it names only folders whose name is a run id, and one in `push/` whose name `ygg run push` did not give has no command); `ygg doctor --gpu` checks the GPU toolkit, the CDI spec and a CUDA container; `ygg doctor --models` checks that the model server runs and a model is loaded; `--project <dir>` checks the project's config, tree, realms, graphs, budget, prices and grader, and the leftovers of runs, the project being the one the current folder is in by default. The flags combine. With no flag it runs all four, and a section that cannot run shows as `SKIP  <section>: skipped: <why>`; a section whose flag was named and cannot run is an `ERROR` and exit 2. Exit codes: 0 no error, 1 an error found, 2 the command or a named section cannot run. `ygg doctor --root <dir>` checks a tree without a project. The command is read-only: it reports the leftovers of a killed `ygg` (containers, empty pods, processes) and names `ygg run clean`, which removes them. Of the gateway, which holds Claude Code's token outside the sandboxes, it says whether the image that `ygg sandbox build` builds is there, when a role needs it, and names each role whose session is still given a credential that its agent can read.
+`ygg doctor` checks the machine and the project, and prints one line per finding. It has four sections, each with a flag: `ygg doctor --host` checks the engine, the devcontainer CLI, git (2.38 or later), subuid and cgroups, and says how many copies of projects the work folder holds, their size, and which folders there a killed `ygg` left behind (nothing changed in them for a day), each with the `rm -r` that removes it, or are damaged, with none (in `runs/` it names only folders whose name is a run id, and one in `push/` whose name `ygg run push` did not give has no command); `ygg doctor --gpu` checks the GPU toolkit, the CDI spec and a CUDA container; `ygg doctor --models` checks that the model server runs and a model is loaded; `--project <dir>` checks the project's config, tree, realms, graphs, budget and grader, and the leftovers of runs, the project being the one the current folder is in by default. The flags combine. With no flag it runs all four, and a section that cannot run shows as `SKIP  <section>: skipped: <why>`; a section whose flag was named and cannot run is an `ERROR` and exit 2. Exit codes: 0 no error, 1 an error found, 2 the command or a named section cannot run. `ygg doctor --root <dir>` checks a tree without a project. The command is read-only: it reports the leftovers of a killed `ygg` (containers, empty pods, processes) and names `ygg run clean`, which removes them. Of the gateway, which holds Claude Code's token outside the sandboxes, it says whether the image that `ygg sandbox build` builds is there, when a role needs it.
 
 ygg run clean removes those leftovers: the processes, containers and empty pods that a killed `ygg` left, the runs' sandboxes, and the gateway containers and networks of runs that no `ygg` works on (one that still runs is left, and named). `--project <dir>` or `--workspace <name>` chooses what it looks at (the project the current folder is in by default; a workspace's projects from the run index, a run in a copy under the project that it is a copy of, each with the config of its newest run, else with the project's `factory.yaml`, taken as `ygg run` takes one that it finds: a project whose config is not taken is skipped, with the reason and the command that names the file). It prints the plan, one line per leftover, and changes nothing unless `--apply` is given. A run that is live is skipped and said so, and so is one whose id a live run has in another place, in a copy or in place, since a container names the id alone. When it cannot tell whether a run is live, it names the run and removes nothing (exit code 2). Exit codes: 0 done or nothing to do, 1 a removal failed, 2 refused or bad usage, 3 needs `--apply`.
 

@@ -32,14 +32,14 @@ func configOf(t *testing.T, body string) string {
 }
 
 // A token_env names the variable of a secret: ygg takes it out of its own environment, so it is never one of the names
-// ygg relies on.
+// ygg relies on. The value is not shown: the likeliest paste is a tracker's token, which looks like no secret's name.
 func TestLoadRefusesATokenEnvThatDoesNotLookLikeASecret(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"PATH", "HOME", "XDG_STATE_HOME", "HTTPS_PROXY"} {
+	for _, name := range []string{"PATH", "HTTPS_PROXY", "ghp_madeup1234567890abcdef", "github_pat_11MADEUP_abcdef"} {
 		path := configOf(t, "trackers:\n"+tracker("acme/shop", name)+validRest)
 		f, data, err := credentials.Load(path, adapters.All)
-		want := path + `: trackers: project "acme/shop": token_env ` + name +
-			" does not look like the name of a secret: such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL, or ends in _PAT"
+		want := path + `: trackers: project "acme/shop": token_env` +
+			" does not look like the name of a secret, and is not shown, since it may be a pasted token: such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL, or ends in _PAT"
 		if f != nil || data == nil || err == nil || err.Error() != want {
 			t.Errorf("Load() with %s = %v, %v; want no config and %q", name, f, err, want)
 		}
@@ -48,6 +48,25 @@ func TestLoadRefusesATokenEnvThatDoesNotLookLikeASecret(t *testing.T) {
 		if _, _, err := credentials.Load(configOf(t, "trackers:\n"+tracker("acme/shop", name)+validRest), adapters.All); err != nil {
 			t.Errorf("Load() with %s = %v", name, err)
 		}
+	}
+}
+
+// The variable of an endpoint's credential is held to the same form. The name is not shown: a person may have put the
+// credential itself there.
+func TestLoadRefusesAnEndpointsVariableThatDoesNotLookLikeASecret(t *testing.T) {
+	t.Parallel()
+	body := func(name string) string {
+		return "endpoints:\n  claude:\n    credential: { env: " + name + " }\n" + validRest
+	}
+	path := configOf(t, body("made_up_value"))
+	_, _, err := credentials.Load(path, adapters.All)
+	want := path + ": endpoints.claude.credential.env does not look like the name of a secret, and is not shown, since it may be a pasted token: " +
+		"such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL, or ends in _PAT"
+	if err == nil || err.Error() != want {
+		t.Errorf("Load() = %v, want %q", err, want)
+	}
+	if _, _, err := credentials.Load(configOf(t, body("TEAM_CLAUDE_TOKEN")), adapters.All); err != nil {
+		t.Errorf("Load() with a secret's name = %v", err)
 	}
 }
 
@@ -64,6 +83,8 @@ func TestTheTokenNamesOfAConfigsBytesAreTakenOut(t *testing.T) {
 		body string
 		want []string
 	}{
+		"an endpoint's variable":     {"nonsense: 1\nendpoints:\n  mine: { credential: { env: MINE_KEY } }\n" + validRest, []string{"MINE_KEY"}},
+		"an endpoint's, by an alias": {"nonsense: 1\nx: &c { env: MINE_KEY }\nendpoints:\n  mine: { credential: *c }\n", []string{"MINE_KEY"}},
 		"no roles":                   {"trackers:\n" + names, []string{"FIRST_TOKEN"}},
 		"a key ygg does not know":    {"nonsense: 1\ntrackers:\n" + names + validRest, []string{"FIRST_TOKEN"}},
 		"trackers in the wrong form": {"trackers: { a: { token_env: MAP_TOKEN } }\n", []string{"MAP_TOKEN"}},

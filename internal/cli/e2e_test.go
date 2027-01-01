@@ -17,6 +17,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/ledger"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 )
@@ -53,7 +54,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("YGG_E2E_MAIN") == "sandbox" {
 		os.Exit((&command{ctx: context.Background(), out: os.Stdout, err: os.Stderr, hooks: fakeSandbox(&sandboxfake.Sandbox{})}).runGroup(os.Args[2:]))
 	}
-	os.Exit(withStateFolder(m))
+	os.Exit(programtest.Main(func() int { return withStateFolder(m) }, "podman")) // doctor asks it, and finds no engine
 }
 
 // withStateFolder points the operator's state folder, where the spend journal defaults to, and config folder, where

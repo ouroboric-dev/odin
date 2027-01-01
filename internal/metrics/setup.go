@@ -83,7 +83,7 @@ func (r *Run) reasoning(state *record) map[string]string {
 	if state.ConfigPath == "" {
 		return out
 	}
-	f, data, err := credentials.Load(state.ConfigPath, adapters.All)
+	f, data, err := credentials.LoadOld(state.ConfigPath, adapters.All)
 	if data == nil {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("the roles' reasoning is left out: %v", err))
 		return out
@@ -159,7 +159,11 @@ func runGraph(state *record) *schema.Graph {
 	if got := sha256.Sum256(data); hex.EncodeToString(got[:]) != state.GraphSHA256 {
 		return nil
 	}
-	g, err := schema.ParseGraph(file, data)
+	parse := schema.ParseGraph
+	if state.ProcessSHA256 != "" { // the resolver wrote it, with a choice at each step
+		parse = schema.ParseRunGraph
+	}
+	g, err := parse(file, data)
 	if err != nil {
 		return nil
 	}

@@ -1,16 +1,13 @@
 package cli
 
 import (
-	"context"
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -211,110 +208,4 @@ func (c *command) modelsBuild(args []string) int {
 	}
 	shell.Tell(c.out, "%s\n", tag)
 	return ExitDone
-}
-
-// checkModels checks the local models the roles name (spec §3.9): the list holds each one (an error: a run would
-// refuse), the server answers on the host (a warning: the operator starts it), and the model network is internal
-// (a warning: the firewall's rules for the server assume it). A config with no local role adds no line.
-func (c *command) checkModels(f *schema.Factory, report func(level, what, msg string)) {
-	names := f.LocalModels()
-	if len(names) == 0 {
-		return
-	}
-	data, err := os.ReadFile(f.Models.File)
-	if err != nil {
-		report("ERROR", "models", err.Error())
-		return
-	}
-	list, err := schema.ParseModels(f.Models.File, data)
-	if err != nil {
-		report("ERROR", "models", err.Error())
-		return
-	}
-	ok := true
-	for _, name := range names {
-		if _, found := list.Models[name]; !found {
-			report("ERROR", "models", fmt.Sprintf("a role uses local/%s, and %s does not list it", name, f.Models.File))
-			ok = false
-		}
-	}
-	if !ok {
-		return
-	}
-	if err := c.serverAnswers(list.HostURL() + "/models"); err != nil {
-		report("WARN", "models", fmt.Sprintf("the model server does not answer at %s (start it: scripts/ygg-models.sh start): %v", list.HostURL(), err))
-		ok = false
-	}
-	if f.Sandbox != nil {
-		if got, err := c.networkInternal(f.Sandbox.Engine, list.Server.Network); err != nil {
-			report("WARN", "models", fmt.Sprintf("the model network %s can't be inspected: %v", list.Server.Network, err))
-			ok = false
-		} else if got != "true" {
-			report("WARN", "models", fmt.Sprintf("the model network %s is not internal (podman network inspect says %q): it must have no route out; run scripts/ygg-models.sh start", list.Server.Network, got))
-			ok = false
-		}
-	}
-	if ok && len(names) > 1 {
-		report("WARN", "models", fmt.Sprintf("the roles name %d local models, %s; a run may use only one, and refuses a graph that names more", len(names), strings.Join(slices.Sorted(slices.Values(names)), ", ")))
-		ok = false
-	}
-	if ok {
-		report("OK", "models", fmt.Sprintf("%s serves %s at %s", list.Server.Name, strings.Join(slices.Sorted(slices.Values(names)), ", "), list.HostURL()))
-	}
-}
-
-func (c *command) serverAnswers(url string) error {
-	ctx, cancel := context.WithTimeout(c.ctx, 3*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET /models answered %d", resp.StatusCode)
-	}
-	return nil
-}
-
-// networkInternal asks the engine whether the network is internal, in the driver's own environment, so it reaches the
-// factory's engine and no other.
-func (c *command) networkInternal(engine, network string) (string, error) {
-	work, err := os.MkdirTemp("", "ygg-doctor-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(work)
-	ownWork := engineenv.OperatorWork()
-	d, err := engineenv.NewDriver(engine, sandbox.Config{}, work, ownWork)
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
-	defer cancel()
-	env := d.Env()
-	if ownWork != "" {
-		if env, err = engineenv.Env(env, engine, ownWork); err != nil {
-			return "", err
-		}
-	}
-	cmd := engineenv.Command(ctx, env, d.Podman, "network", "inspect", "--format", "{{.Internal}}", network)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			return "", err
-		}
-		if strings.Contains(msg, "not found") || strings.Contains(msg, "no such network") {
-			msg += " (create it: scripts/ygg-models.sh start)"
-		}
-		return "", fmt.Errorf("%w: %s", err, msg)
-	}
-	return strings.TrimSpace(string(out)), nil
 }

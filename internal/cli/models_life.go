@@ -130,15 +130,23 @@ func (c *command) modelsSetup(listFlag, folderFlag string) (*modelsCtx, error) {
 	return m, m.parse(data)
 }
 
+// defaultModelList is where the model list is when no --models names one.
+func defaultModelList() (string, error) {
+	dir, err := workspace.ConfigDir(os.Getenv, os.UserHomeDir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "models.yaml"), nil
+}
+
 // modelsPaths finds the list's path and the work folder.
 func (c *command) modelsPaths(listFlag, folderFlag string) (*modelsCtx, error) {
 	m := &modelsCtx{listPath: listFlag, folder: folderFlag}
 	if m.listPath == "" {
-		dir, err := workspace.ConfigDir(os.Getenv, os.UserHomeDir)
-		if err != nil {
+		var err error
+		if m.listPath, err = defaultModelList(); err != nil {
 			return nil, err
 		}
-		m.listPath = filepath.Join(dir, "models.yaml")
 	}
 	if m.folder == "" {
 		m.folder = os.Getenv("YGG_FOLDER")

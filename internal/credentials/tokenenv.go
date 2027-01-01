@@ -3,8 +3,10 @@ package credentials
 import (
 	"bytes"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -32,16 +34,35 @@ func SecretName(name string) bool {
 		slices.ContainsFunc(secretWords, func(w string) bool { return strings.Contains(up, w) })
 }
 
-// secretForm completes the refusal of a name that SecretName does not take.
-func secretForm() string {
-	last := len(secretWords) - 1
-	return "such a name holds " + strings.Join(secretWords[:last], ", ") + " or " + secretWords[last] + ", or ends in " + secretSuffix
+// Shown is name for a message when the variable is set, or when name has the form that names of variables have. Another one
+// may be the credential itself, pasted where its variable belongs, so it is not shown.
+func Shown(name string, set bool) string {
+	if set || !strings.ContainsFunc(name, unicode.IsLower) {
+		return name
+	}
+	return "a variable whose name is not shown (it has lower case letters, so it may be a pasted token)"
 }
 
-// UnsetTokenEnvs takes the variables that the factory config in data names with token_env out of the program's
-// environment, through UnsetOnLoad. Whoever reads the operator's config calls it before it starts a program, Load too:
-// it asks nothing of the config, which need not load. A name is taken wherever a token_env stands, in each document
-// read, and only when it looks like a secret's. Bytes that are not YAML name nothing.
+// shownProgram completes "the command" in a message: with its program, or, when there is no such program, without it. The
+// credential itself may have been pasted where its command belongs.
+func shownProgram(program string) string {
+	if _, err := exec.LookPath(program); err != nil {
+		return "whose program cannot run (its name is not shown, since it may be a pasted token)"
+	}
+	return program
+}
+
+// noSecretName completes the refusal of a name that SecretName does not take, after the key where it stands.
+func noSecretName() string {
+	last := len(secretWords) - 1
+	return "does not look like the name of a secret, and is not shown, since it may be a pasted token: such a name holds " + strings.Join(secretWords[:last], ", ") + " or " + secretWords[last] + ", or ends in " + secretSuffix
+}
+
+// UnsetTokenEnvs takes the variables that the factory config in data names with token_env, or as the env of a
+// credential, out of the program's environment, through UnsetOnLoad. Whoever reads the operator's config calls it
+// before it starts a program, Load too: it asks nothing of the config, which need not load. A name is taken wherever
+// such a key stands, in each document read, and only when it looks like a secret's. Bytes that are not YAML name
+// nothing.
 func UnsetTokenEnvs(data []byte) error {
 	if UnsetOnLoad == nil {
 		return nil
@@ -71,17 +92,39 @@ func unsetOnLoad(name string) error {
 	return nil
 }
 
-// tokenEnvs is the value of every token_env key at n and below it, key and value read as scalarText reads them. An
-// alias is not walked into: what it stands for is walked where it is written.
+// tokenEnvs is the value of every token_env key at n and below it, and of every env key of a credential, key and value
+// read as scalarText reads them. An alias is not walked into: what it stands for is walked where it is written. The
+// alias of a credential is, since the key that makes its env a secret's name stands here.
 func tokenEnvs(n *yaml.Node) []string {
 	var names []string
 	for i, child := range n.Content {
-		if n.Kind == yaml.MappingNode && i%2 == 1 && scalarText(n.Content[i-1]) == "token_env" {
-			names = append(names, scalarText(child))
+		if n.Kind == yaml.MappingNode && i%2 == 1 {
+			switch scalarText(n.Content[i-1]) {
+			case "token_env":
+				names = append(names, scalarText(child))
+			case "credential":
+				names = append(names, envOf(child))
+			}
 		}
 		names = append(names, tokenEnvs(child)...)
 	}
 	return names
+}
+
+// envOf is the value of the env key of the mapping n, or of the one it is an alias of; "" without one.
+func envOf(n *yaml.Node) string {
+	if n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	if n.Kind != yaml.MappingNode {
+		return ""
+	}
+	for i := 1; i < len(n.Content); i += 2 {
+		if scalarText(n.Content[i-1]) == "env" {
+			return scalarText(n.Content[i])
+		}
+	}
+	return ""
 }
 
 // scalarText is the string that the scalar n, or the scalar it is an alias of, stands for: a !!binary one is decoded.

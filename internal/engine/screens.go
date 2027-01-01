@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -29,19 +28,11 @@ type screensRequest struct {
 	Commit  string `json:"commit"`
 }
 
-// readsImages says whether the adapter of role reads images, as the adapter itself says: the role's images setting
-// is the adapter's to read (opencode), and an adapter that says nothing reads none.
+// readsImages says whether the adapter of role reads images, as the adapter itself says for its place. An
+// adapter that says nothing reads none.
 func readsImages(r *run.Run, role string) bool {
 	a, ok := r.Setup.Agents[role].(gungnir.ImageReader)
 	return ok && a.ReadsImages()
-}
-
-// ReadsImages says whether the adapter that factory.yaml names for role reads images, without the adapter, as the
-// registry's spec for it says: claude-code does, opencode when the role sets images: true, and no other does. An
-// agent the registry does not hold reads none. It is what ygg doctor asks.
-func ReadsImages(role schema.Role) bool {
-	spec, ok := adapters.All.Find(role.Agent)
-	return ok && spec.ReadsImages != nil && spec.ReadsImages(role)
 }
 
 // ScreenRoles lists the roles of g whose sessions declare the input screens, each once, in the graph's order. It reads
@@ -73,8 +64,8 @@ func checkScreenReaders(r *run.Run) error {
 			continue
 		}
 		return fmt.Errorf("the role %s (model %s) declares the input screens, and its adapter %s reads no images: "+
-			"give it a model that reads images (an opencode role says so with images: true), or this run can't show its screens to a reviewer",
-			role, r.Setup.Config.Roles[role].Model, agent.Name())
+			"give it a model that reads images there (its entry at the endpoint says so with images: true), or this run can't show its screens to a reviewer",
+			role, r.Setup.Choice(role).Model, agent.Name())
 	}
 	return nil
 }
@@ -90,7 +81,7 @@ func screensFor(ctx context.Context, r *run.Run, n schema.Node, role, folder str
 		return "", nil, err
 	}
 	if !readsImages(r, role) {
-		return "", nil, &nodeFailure{fmt.Errorf("the role %s (model %s) is given the screens of %s, and its adapter reads no images", role, r.Setup.Config.Roles[role].Model, n.ID)}
+		return "", nil, &nodeFailure{fmt.Errorf("the role %s (model %s) is given the screens of %s, and its adapter reads no images", role, r.Setup.Choice(role).Model, n.ID)}
 	}
 	commit, err := leafHead(ctx, r, n.Repo)
 	if err != nil {

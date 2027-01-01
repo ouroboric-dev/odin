@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/gatewayfake"
@@ -60,7 +61,7 @@ func newClaudeRun(t *testing.T, model string) *claudeRun {
 		filepath.Join(realm, "pack.yaml"):    "name: test\nversion: 0.1.0\ngraph: graph.yaml\n" + gradePack,
 		filepath.Join(realm, "graph.yaml"):   "name: test\nversion: 1.0.0\nschema: 2\nnodes:\n  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n",
 		filepath.Join(realm, "p.md"):         "Do the work.\n",
-		filepath.Join(cfgDir, "factory.yaml"): withJournal(t, "mode: key-points\nroles:\n  planner: { agent: claude-code, model: "+model+" }\n"+
+		filepath.Join(cfgDir, "factory.yaml"): withJournal(t, "mode: key-points\nendpoints:\n  claude: {}\nroles:\n  planner: { agent: claude-code, model: "+model+" }\n"+
 			"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\nsandbox:\n  engine: unix:///run/ygg-test.sock\n"),
 	} {
 		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
@@ -85,7 +86,7 @@ func newClaudeRun(t *testing.T, model string) *claudeRun {
 		_, _ = io.WriteString(cmd.Stdout, prints)
 		return gungnir.ExecResult{}, true
 	}
-	holder := credentials.New(nil, []string{"CLAUDE_CODE_OAUTH_TOKEN=" + gatewayToken}, io.Discard, false)
+	holder := credentials.New(&schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {}}}, []string{"CLAUDE_CODE_OAUTH_TOKEN=" + gatewayToken}, io.Discard, false)
 	t.Cleanup(holder.Close)
 	c.options = run.Options{Project: c.dir, Config: filepath.Join(cfgDir, "factory.yaml"), Graph: realm, Credentials: holder,
 		Hooks: run.Hooks{Gateways: c.engines, NewSandbox: func(*run.SandboxSetup, string) (gungnir.Sandbox, error) { return c.box, nil }}}

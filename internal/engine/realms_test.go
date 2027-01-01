@@ -60,7 +60,8 @@ func startRealms(t *testing.T, o realmsSetup) *run.Run {
 // name a real adapter starts: a run refuses a credential with no source.
 func madeUpCredentials(t *testing.T) *credentials.Holder {
 	t.Helper()
-	h := credentials.New(nil, []string{"CLAUDE_CODE_OAUTH_TOKEN=made-up", "OPENROUTER_API_KEY=made-up"}, io.Discard, false)
+	f := &schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {}}}
+	h := credentials.New(f, []string{"CLAUDE_CODE_OAUTH_TOKEN=made-up", "OPENROUTER_API_KEY=made-up"}, io.Discard, false)
 	t.Cleanup(h.Close)
 	return h
 }

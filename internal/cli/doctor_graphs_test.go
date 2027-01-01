@@ -325,13 +325,14 @@ func TestDoctorReportsAPromptThatNamesAnInputItsSessionDoesNotDeclare(t *testing
 
 // A role that declares the input screens and whose adapter reads no images is a warning of doctor: a run with a user
 // interface would be refused for it before the UI design. A role that does not declare them is not warned of
-// (engine.ReadsImages says which adapters read images, and has its own test). The role is found where the software
+// (agents.ReadsImages says which adapters read images, and has its own test). The role is found where the software
 // graph holds it too, in the body of the foreach: a reviewer of the body's loop, or the loop's own role.
 func TestDoctorWarnsOfAScreenReviewerThatReadsNoImages(t *testing.T) {
 	t.Parallel()
 	reviewer := func(id, role string) string {
 		return "{ id: " + id + ", role: " + role + ", prompt: p.md, input: [ui-design, screens], output: ygg.review/v1 }"
 	}
+	const limitsAlone = "an entry with limits alone, which says nothing of images"
 	plain := "{ id: plain, role: seer, prompt: p.md, input: [ui-design], output: ygg.review/v1 }"
 	head := "name: software\nversion: 0.1.0\nschema: 2\nnodes:\n" +
 		"  - { id: spec, kind: agent, role: planner, prompt: p.md, scratch: true, input: [decisions, refusal], output: ygg.spec/v1 }\n" +
@@ -340,6 +341,9 @@ func TestDoctorWarnsOfAScreenReviewerThatReadsNoImages(t *testing.T) {
 		"  - { id: ready, kind: tasks, from: plan, back_to: plan }\n" +
 		"  - id: tasks\n    kind: foreach\n    over: tasks\n    nodes:\n"
 	for _, tc := range []struct{ name, graph string }{
+		{limitsAlone, head +
+			"  - { id: web, kind: loop, repo: repos/web, role: implementer, prompt: p.md, attempts: 1, input: [ui-design, rejection], output: ygg.implement/v1, reviewers: [ " +
+			strings.Join([]string{reviewer("blind", "blind"), plain}, ", ") + " ] }\n"},
 		{"a reviewer of a loop of the graph", head +
 			"  - { id: web, kind: loop, repo: repos/web, role: implementer, prompt: p.md, attempts: 1, input: [ui-design, rejection], output: ygg.implement/v1, reviewers: [ " +
 			strings.Join([]string{reviewer("blind", "blind"), plain}, ", ") + " ] }\n"},
@@ -368,6 +372,9 @@ func TestDoctorWarnsOfAScreenReviewerThatReadsNoImages(t *testing.T) {
 			}
 			roles := "roles:\n  blind: { agent: scripted, model: none, options: { script: " + filepath.Join(t.TempDir(), "s.yaml") + " } }\n" +
 				"  seer: { agent: scripted, model: opus, options: { script: " + filepath.Join(t.TempDir(), "s.yaml") + " } }\n"
+			if tc.name == limitsAlone {
+				roles = "roles:\n  blind: { inactivity: 2m }\n"
+			}
 			config = filepath.Join(t.TempDir(), "factory.yaml")
 			body := strings.Replace(string(b), "roles:\n", roles, 1)
 			body += "graphs:\n  dir: " + store + "\n"
@@ -375,9 +382,9 @@ func TestDoctorWarnsOfAScreenReviewerThatReadsNoImages(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
-			for _, w := range []string{"WARN  graphs: software: the role blind (model none) declares the input screens"} {
-				if !strings.Contains(out, w) {
-					t.Errorf("doctor's output lacks %q:\n%s", w, out)
+			for _, w := range []string{"WARN  graphs: software: the role blind (model "} {
+				if strings.Contains(out, w) == (tc.name == limitsAlone) {
+					t.Errorf("doctor's output lacks %q, or has it for an entry that names no agent:\n%s", w, out)
 				}
 			}
 			for _, w := range []string{"role seer"} {

@@ -38,11 +38,11 @@ func refusedConfig(t *testing.T, body string) (config, line, marker string) {
 		t.Fatal(err)
 	}
 	config = filepath.Join(repo, "factory.yaml")
-	body = "credentials:\n  claude:\n    command: [" + command + "]\n" + body
+	body = "endpoints:\n  claude:\n    credential:\n      command: [" + command + "]\n" + body
 	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return config, config + ": a credential's command may only be named in a config outside every repository", marker
+	return config, config + ": endpoints or a credential's command may only be named in a config outside every repository: move the file out of the repository, and name it with --config", marker
 }
 
 func read(t *testing.T, path string) string {
@@ -123,7 +123,7 @@ func TestACredentialCommandInsideARepositoryIsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, stdout, errOut := ygg(t, "graph", "--project", t.TempDir(), "--config", inRepo)
-		wantRefusal(t, code, stdout+errOut, inRepo+": a credential's command may only be named in a config outside every repository", marker)
+		wantRefusal(t, code, stdout+errOut, inRepo+": endpoints or a credential's command may only be named in a config outside every repository: move the file out of the repository, and name it with --config", marker)
 	})
 
 	t.Run("a run's own config", func(t *testing.T) {
@@ -159,6 +159,40 @@ func TestDoctorOfTheHostRefusesACredentialCommandInsideARepository(t *testing.T)
 	for _, args := range [][]string{{"doctor", "--host"}, {"doctor", "--gpu", "--config", config}, {"doctor", "--models"}} {
 		code, out, errOut := ygg(t, args...)
 		wantRefusal(t, code, out+errOut, line, marker)
+	}
+}
+
+// Endpoints that name no command are refused there too: the work folder's config, which a run finds with no --config,
+// and one that --config names.
+// serial: it sets the process environment
+func TestEndpointsInsideARepositoryAreRefused(t *testing.T) {
+	dir, plain := project(t, "script.yaml", "")
+	config, line, marker := refusedConfig(t, "")
+	if err := os.WriteFile(config, []byte("endpoints: { claude: {} }\n"+strings.Replace(read(t, plain), claudeEndpoint, "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	graph, err := filepath.Abs(toyRealm(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("folder: "+filepath.Dir(config)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YGG_HOME", home)
+	for _, args := range [][]string{
+		{"run", "--disposable-clone", "--project", dir, "--graph", graph},
+		{"run", "--disposable-clone", "--project", dir, "--graph", graph, "--config", config},
+		{"doctor", "--host"},
+		{"doctor", "--project", dir, "--config", config},
+	} {
+		code, out, errOut := ygg(t, args...)
+		wantRefusal(t, code, out+errOut, line, marker)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".factory", "runs")); err == nil {
+		t.Error("a refused run made a run folder")
 	}
 }
 
@@ -203,7 +237,7 @@ func TestDoctorOfAConfigOnAPipe(t *testing.T) {
 		refusedCopy, _, marker := refusedConfig(t, read(t, config))
 		path := pipe(t, read(t, refusedCopy))
 		code, out, errOut := ygg(t, "doctor", "--project", dir, "--config", path)
-		wantRefusal(t, code, out+errOut, path+": a credential's command may only be named in a config file whose place can be checked", marker)
+		wantRefusal(t, code, out+errOut, path+": endpoints or a credential's command may only be named in a config file whose place can be checked", marker)
 	})
 }
 
@@ -283,11 +317,11 @@ func TestARunCommandAsksTheHolderOfItsConfig(t *testing.T) {
 		t.Fatalf("the config holds no planner line:\n%s", body)
 	}
 	body = planner.ReplaceAllString(body, "  planner: { agent: claude-code, model: sonnet }") +
-		"sandbox:\n  engine: unix:///nonexistent/podman.sock\ncredentials:\n  claude:\n    command: [sh, " + tool + "]\n"
+		"sandbox:\n  engine: unix:///nonexistent/podman.sock\nendpoints:\n  claude:\n    credential:\n      command: [sh, " + tool + "]\n"
 	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	want := "credentials.claude: the command sh failed: exit status 1; with no terminal, unlock the secret tool first"
+	want := "endpoints.claude.credential: the command sh failed: exit status 1; with no terminal, unlock the secret tool first"
 	for name, args := range map[string][]string{
 		"resume":  {"resume", id, "--project", dir},
 		"approve": {"approve", id, "design-gate", "--project", dir},
@@ -315,7 +349,7 @@ func TestNoCredentialCommandOutlivesYgg(t *testing.T) {
 	}
 	planner := regexp.MustCompile(`(?m)^  planner:.*$`)
 	body := planner.ReplaceAllString(read(t, config), "  planner: { agent: claude-code, model: sonnet }") +
-		"sandbox:\n  engine: unix:///nonexistent/podman.sock\ncredentials:\n  claude:\n    command: [sh, " + tool + "]\n"
+		"sandbox:\n  engine: unix:///nonexistent/podman.sock\nendpoints:\n  claude:\n    credential:\n      command: [sh, " + tool + "]\n"
 	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +391,7 @@ func TestHolderForReturnsTheRefusalOfALateConfig(t *testing.T) {
 		}
 		return path
 	}
-	first := write("credentials:\n  claude:\n    command: [echo, made-up-claude]\n")
+	first := write("endpoints:\n  claude:\n    credential:\n      command: [echo, made-up-claude]\n")
 	late := write("trackers:\n  - project: acme/shop\n    kind: command\n    command: adapter\n    scope: acme/shop\n    token_env: LATE_TOKEN\n")
 	c := &command{ctx: context.Background(), err: &bytes.Buffer{},
 		environ: func() []string { return []string{"PATH=" + os.Getenv("PATH"), "LATE_TOKEN=made-up-late"} }}
@@ -366,7 +400,7 @@ func TestHolderForReturnsTheRefusalOfALateConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Get(c.ctx, schema.CredentialClaude); err != nil {
+	if _, err := h.Get(c.ctx, schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.holderFor(late); !errors.Is(err, credentials.ErrAddedLate) {
@@ -440,8 +474,11 @@ func commandStartedWith(t *testing.T, environ []string, args ...string) (int, st
 
 const (
 	madeUpClaude = "CLAUDE_CODE_OAUTH_TOKEN=made-up-claude"
-	noClaude     = "credentials.claude: CLAUDE_CODE_OAUTH_TOKEN is not set: name a command under credentials.claude, or set the variable"
+	noClaude     = "endpoints.claude.credential: CLAUDE_CODE_OAUTH_TOKEN is not set: name a command under endpoints.claude.credential, or set the variable"
 )
+
+// claudeEndpoint serves the sessions of claude-code, with the credential in its usual variable.
+const claudeEndpoint = "endpoints:\n  claude: {}\n"
 
 // claudeRole writes the config at path again with role on claude-code, which runs only in a sandbox: its engine is one
 // that is not there, so no session of any role can start.
@@ -452,7 +489,8 @@ func claudeRole(t *testing.T, path, role string) {
 	if !line.MatchString(body) {
 		t.Fatalf("the config holds no %s line:\n%s", role, body)
 	}
-	body = line.ReplaceAllString(body, "  "+role+": { agent: claude-code, model: sonnet }") + "sandbox:\n  engine: unix:///nonexistent/podman.sock\n"
+	body = line.ReplaceAllString(body, "  "+role+": { agent: claude-code, model: sonnet }") +
+		"sandbox:\n  engine: unix:///nonexistent/podman.sock\n" + claudeEndpoint
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -804,7 +842,7 @@ func TestTheGatewaysRefusalsHoldWhenARunIsTakenUp(t *testing.T) {
 		want   []string
 	}{
 		"no image": {engineWithoutImages, "sonnet", []string{"the gateway's image", "ygg sandbox build"}},
-		"haiku":    {engineWithImages, "haiku", []string{"role planner", "haiku", "change roles.planner.model in ", "then run the command again; a newer model needs a newer ygg"}},
+		"haiku":    {engineWithImages, "haiku", []string{"design: claude-code with haiku", "change roles.planner.model in ", "a newer model needs a newer ygg"}},
 	} {
 		for _, command := range [][]string{{"resume"}, {"approve", "design-gate"}, {"reject", "design-gate", "--reason", "made-up"}, {"retry", "no-such-task"}} {
 			for _, source := range []string{"a command", "none"} {
@@ -815,7 +853,7 @@ func TestTheGatewaysRefusalsHoldWhenARunIsTakenUp(t *testing.T) {
 					body := strings.Replace(read(t, config), "model: sonnet", "model: "+c.model, 1)
 					mark := filepath.Join(t.TempDir(), "asked")
 					if source == "a command" {
-						body += "credentials:\n  claude:\n    command: [sh, -c, 'echo asked >" + mark + "; echo made-up-token-0123456789']\n"
+						body = strings.Replace(body, claudeEndpoint, "endpoints:\n  claude:\n    credential:\n      command: [sh, -c, 'echo asked >"+mark+"; echo made-up-token-0123456789']\n", 1)
 					}
 					if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
 						t.Fatal(err)

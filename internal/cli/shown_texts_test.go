@@ -81,11 +81,11 @@ func TestACredentialsProgramHasTheTerminal(t *testing.T) {
 	defer f.Close()
 	c := newCommand(t.Context(), strings.NewReader(""), io.Discard, f)
 	c.environ = func() []string { return []string{"PATH=" + os.Getenv("PATH")} }
-	h := c.newHolder(&schema.Factory{Credentials: map[string]schema.CredentialSource{
-		schema.CredentialOpenRouter: {Command: []string{"sh", "-c", `printf '\033[1mUnlock\033[0m' >&2; echo made-up`}},
+	h := c.newHolder(&schema.Factory{Endpoints: map[string]schema.Endpoint{
+		schema.EndpointOpenRouter: {Credential: &schema.CredentialSource{Command: []string{"sh", "-c", `printf '\033[1mUnlock\033[0m' >&2; echo made-up`}}},
 	}})
 	defer h.Close()
-	if v, err := h.Get(t.Context(), schema.CredentialOpenRouter); err != nil || v != "made-up" {
+	if v, err := h.Get(t.Context(), schema.EndpointOpenRouter); err != nil || v != "made-up" {
 		t.Fatalf("%q, %v", v, err)
 	}
 	if got := read(t, f.Name()); got != "\x1b[1mUnlock\x1b[0m" {

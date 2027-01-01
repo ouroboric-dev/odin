@@ -25,7 +25,6 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
-	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/backlog"
 	"github.com/ouroboric-dev/odin/internal/budget"
 	"github.com/ouroboric-dev/odin/internal/credentials"
@@ -35,7 +34,6 @@ import (
 	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/lock"
-	"github.com/ouroboric-dev/odin/internal/models"
 	"github.com/ouroboric-dev/odin/internal/plan"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/remote"
@@ -68,6 +66,7 @@ type Options struct {
 	ID             string       // a new run: its id, which names the folder of a copy that is there already; "" makes one
 	Hooks          Hooks        // tests only
 
+	Serve     *schema.Serve     // a new run: --serve, which endpoints serve its steps (ReadServe); nil takes the config's serve
 	Set       []string          // a library graph: --set <name>=<value>, as given
 	Libraries map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
 	// Credentials gives the sessions their credentials, and is the caller's to close; nil is a holder of the run's
@@ -82,7 +81,7 @@ type Options struct {
 }
 
 // Hooks replace parts of a run in tests: the skill libraries, the sandbox driver, the clock that
-// decides which day a session's spend belongs to, the retry policy with its wait, and the model server.
+// decides which day a session's spend belongs to, and the retry policy with its wait.
 type Hooks struct {
 	Libs       *skills.Libraries
 	NewSandbox NewSandbox
@@ -91,16 +90,13 @@ type Hooks struct {
 	Now        func() time.Time
 	Backoff    *jormungandr.Backoff
 	Sleep      func(ctx context.Context, d time.Duration) error
-	NewModels  NewModels
 	Gateways   gateway.Engines // the engine of a run's gateway; nil is the one factory.yaml names
 }
 
 // Setup is everything a run needs, loaded and checked.
 type Setup struct {
 	Config       *schema.Factory
-	Models       *schema.ModelList // factory.yaml's model list, or nil without a models section
-	LocalModel   string            // the one local model the graph's roles name, without local/; "" for none
-	ConfigPath   string            // absolute
+	ConfigPath   string // absolute
 	ConfigSHA256 string
 	GraphPack    *realm.Realm // the graph pack: --graph, loaded. It is also the realm of the leaves that pin none, when it holds a recipe
 	Realms       *realm.Set   // the realms of the run: one for each realm a leaf of the project pins, each loaded once, and the graph pack when it holds a recipe
@@ -114,6 +110,7 @@ type Setup struct {
 	BriefText    string
 	BriefSHA256  string
 	Mode         gungnir.Mode
+	Steps        []Step                   // the steps of the graph, each with its agent, its model and its place (planSteps)
 	Agents       map[string]gungnir.Agent // role: adapter, for every role the graph uses
 	skills       []keptSkill              // each skill the graph names, as a session gets it
 	Skills       skills.Record            // every skill the graph names, with the set's hash
@@ -122,7 +119,6 @@ type Setup struct {
 	gateways     gateway.Engines
 	needsGateway bool // a role of the graph needs a gateway, and the run goes on to start sessions
 	newGrader    NewGrader
-	newModels    NewModels
 	releaser     Releaser
 	Journal      *budget.Journal // where every session's usage is recorded, and the per-day cap is summed
 	Backoff      jormungandr.Backoff
@@ -231,10 +227,24 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.Graph, err = schema.ParseGraph(graphPath, graphData); err != nil {
+	parse := schema.ParseGraph
+	if s.process { // the resolver wrote it, with a choice at each step, which no person may write
+		parse = schema.ParseRunGraph
+	}
+	if s.Graph, err = parse(graphPath, graphData); err != nil {
 		return nil, err
 	}
 	s.GraphSHA256 = sum(graphData)
+	if s.Steps, err = choose(s.Config, s.ConfigPath, s.graphName(), s.Graph); err != nil {
+		return nil, err
+	}
+	// A run that is opened to run no session needs no place, such as a done one whose endpoint has gone since.
+	if err := placeSteps(s.Config, s.ConfigPath, s.graphName(), o.Serve, s.Steps); err != nil && !o.noSessions {
+		return nil, refusalBeforeSessions{err}
+	}
+	if s.Agents, err = agentsOf(s.Steps); err != nil && !o.noSessions {
+		return nil, err
+	}
 	if err := s.findProject(ctx, o.Project); err != nil {
 		return nil, err
 	}
@@ -255,10 +265,6 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		if err := s.addLeaf(ctx, p); err != nil {
 			return nil, err
 		}
-	}
-	// The local model before the nodes: the graph's local roles name one, and the list holds it.
-	if err := s.prepareLocal(); err != nil {
-		return nil, err
 	}
 	for _, n := range s.Graph.Nodes {
 		if err := s.checkNode(ctx, graphPath, n); err != nil {
@@ -309,7 +315,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		}
 	}
 	if o.Resume == nil {
-		s.notes = s.designNotes(ctx)
+		s.notes = slices.Concat(choiceNotes(s.Config, s.ConfigPath, s.graphName(), s.Steps), s.designNotes(ctx))
 	}
 	// Acceptance and the needs are decided here only when no init node is still ahead: otherwise init counts
 	// the leaves it is about to create, and the runtime realm it is about to pin, and refuses before it makes
@@ -325,7 +331,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	if err := s.prepareBudget(o.Hooks); err != nil {
 		return nil, err
 	}
-	s.newSandbox, s.newGrader, s.releaser, s.newModels = o.Hooks.NewSandbox, o.Hooks.NewGrader, o.Hooks.Releaser, o.Hooks.NewModels
+	s.newSandbox, s.newGrader, s.releaser = o.Hooks.NewSandbox, o.Hooks.NewGrader, o.Hooks.Releaser
 	if s.gateways = o.Hooks.Gateways; s.gateways == nil {
 		s.gateways = gateway.Podman{}
 	}
@@ -358,7 +364,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	return s, nil
 }
 
-// needCredentials asks for the credentials of the roles the graph uses and, for a run of a tracker item, for the
+// needCredentials asks for the credentials of the endpoints that serve the run and, for a run of a tracker item, for the
 // token of the project's tracker: of the first entry that matches the project, as backlog.Resolve takes it. It looks
 // at every variable first; a new run of an item then has the item read, into s.Item; the commands run last. A refusal
 // of its own is a refusalBeforeSessions, and one of the item's reading is returned as it is.
@@ -371,8 +377,8 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 		}
 		trackers = TrackerOf(s.Config, backlog.MatchKey(ctx, project))
 	}
-	roles := s.Roles()
-	if err := s.credentials.NeedVariables(ctx, s.Config, roles, trackers...); err != nil {
+	endpoints := s.Endpoints()
+	if err := s.credentials.NeedVariables(ctx, endpoints, trackers...); err != nil {
 		return refusalBeforeSessions{err}
 	}
 	if o.ReadItem != nil {
@@ -381,14 +387,40 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 			return err
 		}
 	}
-	if err := s.credentials.NeedCommands(ctx, s.Config, roles, trackers...); err != nil {
+	if err := s.credentials.NeedCommands(ctx, endpoints, trackers...); err != nil {
 		return refusalBeforeSessions{err}
 	}
 	return nil
 }
 
+// EndpointOf is the endpoint that serves the sessions of role, or "" for a role that asks no model.
+func (s *Setup) EndpointOf(role string) string { return s.stepOf(role).Endpoint }
+
+// Paid says whether the sessions of role cost money by use, so that the dollar caps count them.
+func (s *Setup) Paid(role string) bool { return s.Config.Endpoints[s.EndpointOf(role)].Paid }
+
 // Roles are the roles that the graph of the run uses, sorted.
 func (s *Setup) Roles() []string { return slices.Sorted(maps.Keys(s.Agents)) }
+
+// Endpoints are the endpoints that serve the run, sorted.
+func (s *Setup) Endpoints() []string {
+	used := map[string]bool{}
+	for _, st := range s.Steps {
+		if st.Endpoint != "" {
+			used[st.Endpoint] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(used))
+}
+
+// EndpointsWith are the endpoints that would serve the steps of the run with the config f, sorted.
+func (s *Setup) EndpointsWith(f *schema.Factory, cfgPath string) ([]string, error) {
+	steps, err := planSteps(f, cfgPath, s.graphName(), nil, s.Graph)
+	if err != nil {
+		return nil, err
+	}
+	return (&Setup{Steps: steps}).Endpoints(), nil
+}
 
 // TrackerOf is the tracker entry of f whose token a run of the project with key needs: the first that matches, as
 // backlog.Resolve takes it.
@@ -428,7 +460,7 @@ func ReadyCredentials(ctx context.Context, project, id string, goesOn bool, opts
 	return setup, nil
 }
 
-// refusalBeforeSessions is the refusal of Prepare's checks of the gateway and of the credentials, which
+// refusalBeforeSessions is the refusal of Prepare's checks of the places, the gateway and the credentials, which
 // CheckCredentials tells from every other: a command makes them before it does anything for the run.
 type refusalBeforeSessions struct{ error }
 
@@ -533,7 +565,7 @@ func (s *Setup) NoNewRepository(why string) string {
 	return text
 }
 
-// checkNode checks that node n can run in this project: its repo, its role and prompt, its checks.
+// checkNode checks that node n can run in this project: its repo, its prompt, its checks.
 func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) error {
 	if !worksInRepo(n) {
 		switch n.Kind {
@@ -542,7 +574,7 @@ func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) 
 		case schema.KindForeach, schema.KindFanout:
 			return s.checkBody(graphPath, n)
 		case schema.KindAgent: // a scratch agent
-			return s.checkSession(graphPath, n.ID, n.Role, n.Prompt)
+			return checkPrompt(graphPath, n.ID, s.GraphPack, n.Prompt)
 		}
 		return nil
 	}
@@ -582,11 +614,11 @@ func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) 
 	if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
 		return nil
 	}
-	if err := s.checkSession(graphPath, n.ID, n.Role, n.Prompt); err != nil {
+	if err := checkPrompt(graphPath, n.ID, s.GraphPack, n.Prompt); err != nil {
 		return err
 	}
 	for _, rv := range n.Reviewers {
-		if err := s.checkSession(graphPath, n.SessionKey(rv), rv.Role, rv.Prompt); err != nil {
+		if err := checkPrompt(graphPath, n.SessionKey(rv), s.GraphPack, rv.Prompt); err != nil {
 			return err
 		}
 	}
@@ -703,59 +735,59 @@ func readsDesignInput(n schema.Node) bool {
 	return n.Kind == schema.KindAgent && n.Scratch && slices.Contains(n.Input, schema.SourceDesignInput)
 }
 
-// checkBody checks the roles and prompts of a foreach node's body, which run in leaves the project
-// decides later: a role must be in factory.yaml, a reviewer's prompt must be in the graph pack, and the
-// prompt and checks of a leaf's loop come from the realm of the leaf, where Expand finds them.
+// checkBody checks the prompts of a foreach node's body, which run in leaves the project decides later: a reviewer's
+// prompt must be in the graph pack, and the prompt and checks of a leaf's loop come from the realm of the leaf, where
+// Expand finds them.
 func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 	for _, n := range fe.Body {
-		switch n.Kind {
-		case schema.KindAgent:
-			if err := s.checkSession(graphPath, n.ID, n.Role, n.Prompt); err != nil {
+		if n.Kind == schema.KindAgent {
+			if err := checkPrompt(graphPath, n.ID, s.GraphPack, n.Prompt); err != nil {
 				return err
 			}
-		case schema.KindLoop:
-			if err := checkRole(graphPath, n.ID, n.Role, s.Config, s.ConfigPath); err != nil {
+		}
+		for _, rv := range n.Reviewers {
+			if err := checkPrompt(graphPath, bodySessionKey(fe, n, rv), s.GraphPack, rv.Prompt); err != nil {
 				return err
-			}
-			if s.Agents[n.Role] == nil {
-				a, err := agents.New(s.Config.Roles[n.Role], filepath.Dir(s.ConfigPath), s.agentOptions())
-				if err != nil {
-					return fmt.Errorf("role %s: %w", n.Role, err)
-				}
-				s.Agents[n.Role] = a
-			}
-			for _, rv := range n.Reviewers {
-				if err := s.checkSession(graphPath, bodySessionKey(fe, n, rv), rv.Role, rv.Prompt); err != nil {
-					return err
-				}
 			}
 		}
 	}
 	return nil
 }
 
-// checkSession checks that a session of node (a node, or a loop's reviewer) can run: its prompt file
-// is in the graph pack and its role is in factory.yaml, whose adapter is built once per role.
-func (s *Setup) checkSession(graphPath, node, role, prompt string) error {
-	if err := checkPrompt(graphPath, node, s.GraphPack, prompt); err != nil {
-		return err
+// agentsOf is the adapter of each role: that of its steps. The sessions still find their adapter by the role
+// (model-endpoints-T013 gives each step its own), so a role whose steps do not agree on the model or on the place is
+// refused here, before one of them runs with the other's.
+func agentsOf(steps []Step) (map[string]gungnir.Agent, error) {
+	of, first := map[string]gungnir.Agent{}, map[string]Step{}
+	for _, st := range steps {
+		was, ok := first[st.Role]
+		if !ok {
+			of[st.Role], first[st.Role] = st.adapter, st
+			continue
+		}
+		if was.Choice != st.Choice || was.Endpoint != st.Endpoint {
+			return of, fmt.Errorf("this build of ygg runs a role with one model at one endpoint: the role %s is %s in the step %s, and %s in the step %s",
+				st.Role, was.text(), was.Name, st.text(), st.Name)
+		}
 	}
-	if s.Agents[role] != nil {
-		return nil
-	}
-	if err := checkRole(graphPath, node, role, s.Config, s.ConfigPath); err != nil {
-		return err
-	}
-	var err error
-	if s.Agents[role], err = agents.New(s.Config.Roles[role], filepath.Dir(s.ConfigPath), s.agentOptions()); err != nil {
-		return fmt.Errorf("role %s: %w", role, err)
-	}
-	return nil
+	return of, nil
 }
 
-// agentOptions are the settings every agent of the run is made with.
-func (s *Setup) agentOptions() agents.Options {
-	return agents.Options{Privacy: s.Config.Privacy, Models: s.Models, Getenv: s.credentials.Getenv}
+// stepOf is the first step of role, whose steps agree on the choice and the place (agentsOf).
+func (s *Setup) stepOf(role string) Step {
+	if i := slices.IndexFunc(s.Steps, func(st Step) bool { return st.Role == role }); i >= 0 {
+		return s.Steps[i]
+	}
+	return Step{}
+}
+
+// Choice is the agent and the model of role.
+func (s *Setup) Choice(role string) schema.Choice { return s.stepOf(role).Choice }
+
+// SentModel is the name by which the endpoint of role knows its model.
+func (s *Setup) SentModel(role string) string {
+	st := s.stepOf(role)
+	return cmp.Or(st.Place.Model, st.Choice.Model)
 }
 
 // checkGraphPin checks the graph the run was given against the project's graph pin, by name or by path,
@@ -1253,7 +1285,7 @@ func realmRecipe(r *realm.Realm) plan.Recipe {
 
 // Meter returns the budget of this run: its caps against its own usage and the day's journal.
 func (r *Run) Meter() *budget.Meter {
-	return &budget.Meter{Run: &r.State.Usage, Caps: r.Setup.Config.Budget, USD: r.Setup.Config.PaysPerToken(adapters.All), Journal: r.Setup.Journal}
+	return &budget.Meter{Run: &r.State.Usage, Caps: r.Setup.Config.Budget, USD: r.Setup.Config.PaysPerToken(), Journal: r.Setup.Journal}
 }
 
 // Spend counts what a session used, whether or not it succeeded: in the day's journal first, so a
@@ -1425,23 +1457,6 @@ type Failed struct {
 func (f *Failed) Error() string { return fmt.Sprintf("run %s failed: %v", f.ID, f.Err) }
 func (f *Failed) Unwrap() error { return f.Err }
 
-// NewModels builds the client of the model server the list names. Tests replace it with a fake.
-type NewModels func(list *schema.ModelList) models.Server
-
-// readyModel allows the run's local model on the model server and has it loaded, before any sandbox of the run
-// starts (local-models spec §3.9): no session's time limit pays for the load. A run with no local role asks
-// the server nothing.
-func (s *Setup) readyModel(ctx context.Context) error {
-	if s.LocalModel == "" {
-		return nil
-	}
-	open := s.newModels
-	if open == nil {
-		open = func(list *schema.ModelList) models.Server { return models.New(list, nil) }
-	}
-	return open(s.Models).Ready(ctx, s.LocalModel)
-}
-
 // Item is the ready tracker item a run starts from. JSON is what ygg backlog get --json prints for it, kept in the
 // run's folder as item.json. Title is backlog.Title of the item's title: plain text on one line, "" when nothing in it is
 // seen, and cut when the item's is over 500 characters; JSON holds the full one.
@@ -1494,12 +1509,6 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 		return nil, err
 	}
 	project := setup.Project.Dir
-	if err := setup.readyModel(ctx); err != nil {
-		if lib {
-			os.RemoveAll(Dir(project, id))
-		}
-		return nil, err
-	}
 	if !lib {
 		if id, err = newDir(ctx, setup.Project, o.ID); err != nil {
 			return nil, err
@@ -1743,7 +1752,8 @@ func realmRecords(setup *Setup) map[string]RealmRecord {
 func roles(setup *Setup) map[string]RoleRecord {
 	roles := map[string]RoleRecord{}
 	for name := range setup.Agents {
-		roles[name] = RoleRecord{Agent: setup.Config.Roles[name].Agent, Model: setup.Config.Roles[name].Model}
+		c := setup.Choice(name)
+		roles[name] = RoleRecord{Agent: c.Agent, Model: c.Model}
 	}
 	return roles
 }
@@ -1855,7 +1865,7 @@ func OpenWith(ctx context.Context, project, id string, mode gungnir.Mode, h Hook
 }
 
 // OpenForRetry is Open for ygg run retry (spec §7.3), which may take up a task of a run that ended: a run that is done
-// is opened as one that goes on. Its local model is readied, its leaves must be at their checkpoints, as those of a
+// is opened as one that goes on. Its leaves must be at their checkpoints, as those of a
 // run that waited, and a leaf with no record yet gets its branch. Every other run is opened as Open opens it, and
 // every refusal of Open holds: a realm that changed under the run is refused as on a resume.
 func OpenForRetry(ctx context.Context, project, id string, mode gungnir.Mode, opts ...OpenOption) (*Run, error) {
@@ -1902,7 +1912,7 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 	return r, nil
 }
 
-// CheckCredentials makes the checks of the gateway and of the credentials of Open, or of OpenForRetry when goesOn, and
+// CheckCredentials makes the checks of the places, the gateway and the credentials of Open, or of OpenForRetry when goesOn, and
 // writes nothing: for a command that does something for the run before it opens it. It returns their refusal alone; whatever
 // else refuses the run, Open says.
 func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts ...OpenOption) error {
@@ -2005,13 +2015,6 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	}
 	if err := s.check(setup); err != nil {
 		return nil, fmt.Errorf("%s/run.json: %w", dir, err)
-	}
-	// The model again, as a start readies it, before the resume changes anything: a server that is down leaves
-	// the run as it was. A done run starts no session, so it needs no model, and nor does an export (ready false).
-	if ready && !ended {
-		if err := setup.readyModel(ctx); err != nil {
-			return nil, err
-		}
 	}
 	l, err := ledger.Open(filepath.Join(dir, "ledger.jsonl"), s.Ledger)
 	if err != nil {

@@ -33,8 +33,23 @@ func script(t *testing.T, body string, args ...string) []string {
 	return append([]string{"sh", path}, args...)
 }
 
+// from is the entry of an endpoint whose credential comes from command, or from its usual variable when it is nil.
+func from(command []string) schema.Endpoint {
+	if command == nil {
+		return schema.Endpoint{}
+	}
+	return schema.Endpoint{Credential: &schema.CredentialSource{Command: command}}
+}
+
 func claudeBy(command []string) *schema.Factory {
-	return &schema.Factory{Credentials: map[string]schema.CredentialSource{schema.CredentialClaude: {Command: command}}}
+	return &schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: from(command)}}
+}
+
+// known is a config with both endpoints that ygg knows, each with its usual variable.
+func known() *schema.Factory {
+	f := claudeBy(nil)
+	f.Endpoints[schema.EndpointOpenRouter] = from(nil)
+	return f
 }
 
 func lines(t *testing.T, path string) int {
@@ -60,13 +75,13 @@ func TestGetRunsTheCommandOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-value" {
+			if got, err := h.Get(context.Background(), schema.EndpointClaude); err != nil || got != "made-up-value" {
 				t.Errorf("Get() = %q, %v, want made-up-value", got, err)
 			}
 		})
 	}
 	wg.Wait()
-	if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-value" {
+	if got, err := h.Get(context.Background(), schema.EndpointClaude); err != nil || got != "made-up-value" {
 		t.Errorf("a later Get() = %q, %v", got, err)
 	}
 	if n := lines(t, runs); n != 1 {
@@ -80,19 +95,16 @@ func TestGetRunsTheCommandOnce(t *testing.T) {
 func TestGetFromTheEnvironment(t *testing.T) {
 	t.Parallel()
 	for name, variable := range map[string]string{
-		schema.CredentialClaude:     "CLAUDE_CODE_OAUTH_TOKEN",
-		schema.CredentialOpenRouter: "OPENROUTER_API_KEY",
+		schema.EndpointClaude:     "CLAUDE_CODE_OAUTH_TOKEN",
+		schema.EndpointOpenRouter: "OPENROUTER_API_KEY",
 	} {
-		if got := EnvVar(name); got != variable {
-			t.Errorf("EnvVar(%s) = %q, want %q", name, got, variable)
-		}
 		// The last of two wins, as in a process environment.
-		h := New(&schema.Factory{}, environ(variable+"=first", variable+"=made-up=value"), nil, true)
+		h := New(known(), environ(variable+"=first", variable+"=made-up=value"), nil, true)
 		if got, err := h.Get(context.Background(), name); err != nil || got != "made-up=value" {
 			t.Errorf("Get(%s) = %q, %v", name, got, err)
 		}
 		for _, env := range [][]string{nil, environ(), environ(variable + "=")} {
-			_, err := New(&schema.Factory{}, env, nil, true).Get(context.Background(), name)
+			_, err := New(known(), env, nil, true).Get(context.Background(), name)
 			if !errors.Is(err, ErrNotSet) || err.Error() != variable+" is not set" {
 				t.Errorf("Get(%s) with %q = %v, want ErrNotSet", name, env, err)
 			}
@@ -115,7 +127,7 @@ func TestGetTrimsOneLineEnd(t *testing.T) {
 		`printf 'value\r'`:     "value\r",
 		`echo value; sleep 4&`: "value", // a tool may leave an agent behind that keeps its output open
 	} {
-		got, err := New(claudeBy(script(t, body)), environ(), nil, true).Get(context.Background(), schema.CredentialClaude)
+		got, err := New(claudeBy(script(t, body)), environ(), nil, true).Get(context.Background(), schema.EndpointClaude)
 		if err != nil || got != want {
 			t.Errorf("Get() after %s = %q, %v, want %q", body, got, err, want)
 		}
@@ -130,12 +142,12 @@ func TestAFailedCommandNeverPrintsItsOutput(t *testing.T) {
 		var stderr bytes.Buffer
 		h := New(claudeBy(command), environ(), &stderr, terminal)
 		before := lines(t, runs)
-		got, err := h.Get(context.Background(), schema.CredentialClaude)
-		want := "credentials.claude: the command sh failed: exit status 1" + hint
+		got, err := h.Get(context.Background(), schema.EndpointClaude)
+		want := "endpoints.claude.credential: the command sh failed: exit status 1" + hint
 		if got != "" || err == nil || err.Error() != want {
 			t.Fatalf("Get() = %q, %v, want %q", got, err, want)
 		}
-		if _, again := h.Get(context.Background(), schema.CredentialClaude); again == nil || again.Error() != want {
+		if _, again := h.Get(context.Background(), schema.EndpointClaude); again == nil || again.Error() != want {
 			t.Errorf("a second Get() = %v, want the same error", again)
 		}
 		if n := lines(t, runs) - before; n != 1 {
@@ -146,10 +158,10 @@ func TestAFailedCommandNeverPrintsItsOutput(t *testing.T) {
 		}
 	}
 
-	// A program that cannot start is named, and its arguments are not.
+	// A program that is not there is not named, and no argument is: the credential itself may stand in its place.
 	h := New(claudeBy([]string{"no-such-secret-tool", "vault/made-up-item"}), environ(), nil, true)
-	_, err := h.Get(context.Background(), schema.CredentialClaude)
-	if err == nil || !strings.HasPrefix(err.Error(), "credentials.claude: the command no-such-secret-tool failed: ") ||
+	_, err := h.Get(context.Background(), schema.EndpointClaude)
+	if err == nil || err.Error() != "endpoints.claude.credential: the command whose program cannot run (its name is not shown, since it may be a pasted token) failed: executable file not found in $PATH" ||
 		strings.Contains(err.Error(), "vault/made-up-item") {
 		t.Errorf("Get() = %v", err)
 	}
@@ -158,15 +170,15 @@ func TestAFailedCommandNeverPrintsItsOutput(t *testing.T) {
 // serial: it changes the package variable Timeout.
 func TestTheCommandIsLimited(t *testing.T) {
 	get := func(body string) (string, error) {
-		return New(claudeBy(script(t, body, "vault/made-up-item")), environ(), nil, true).Get(context.Background(), schema.CredentialClaude)
+		return New(claudeBy(script(t, body, "vault/made-up-item")), environ(), nil, true).Get(context.Background(), schema.EndpointClaude)
 	}
 	for body, want := range map[string]string{
-		`true`:                                "credentials.claude: the command sh printed nothing",
-		`echo`:                                "credentials.claude: the command sh printed nothing",
-		`printf '\r\n'`:                       "credentials.claude: the command sh printed nothing",
-		`head -c 65537 /dev/zero | tr '\0' s`: "credentials.claude: the command sh printed more than 64 KiB",
+		`true`:                                "endpoints.claude.credential: the command sh printed nothing",
+		`echo`:                                "endpoints.claude.credential: the command sh printed nothing",
+		`printf '\r\n'`:                       "endpoints.claude.credential: the command sh printed nothing",
+		`head -c 65537 /dev/zero | tr '\0' s`: "endpoints.claude.credential: the command sh printed more than 64 KiB",
 		// A command that never stops printing still ends, and is reported for what it printed.
-		`while :; do echo s3cret-value; done`: "credentials.claude: the command sh printed more than 64 KiB",
+		`while :; do echo s3cret-value; done`: "endpoints.claude.credential: the command sh printed more than 64 KiB",
 	} {
 		if got, err := get(body); got != "" || err == nil || err.Error() != want {
 			t.Errorf("Get() after %s gave %d bytes and %v, want %q", body, len(got), err, want)
@@ -178,8 +190,8 @@ func TestTheCommandIsLimited(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := New(claudeBy(script(t, `echo s3cret-value`)), environ(), nil, true).Get(cancelled, schema.CredentialClaude)
-	if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "credentials.claude: the command sh ") {
+	_, err := New(claudeBy(script(t, `echo s3cret-value`)), environ(), nil, true).Get(cancelled, schema.EndpointClaude)
+	if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "endpoints.claude.credential: the command sh ") {
 		t.Errorf("Get() with a cancelled context = %v", err)
 	}
 
@@ -188,7 +200,7 @@ func TestTheCommandIsLimited(t *testing.T) {
 	Timeout = 200 * time.Millisecond
 	start := time.Now()
 	got, err := get(`echo s3cret-value; sleep 5`)
-	if want := "credentials.claude: the command sh did not end within 200ms"; got != "" || err == nil || err.Error() != want {
+	if want := "endpoints.claude.credential: the command sh did not end within 200ms"; got != "" || err == nil || err.Error() != want {
 		t.Errorf("Get() = %q, %v, want %q", got, err, want)
 	}
 	if took := time.Since(start); took > 4*time.Second {
@@ -294,7 +306,8 @@ func TestACommandIsGivenNoCredentialVariable(t *testing.T) {
 	eval "[ -n \"\${$n+set}\" ]" && echo "$n" >> "$1"
 done
 echo made-up-value`, seen)
-	f := claudeBy(command)
+	f := known()
+	f.Endpoints[schema.EndpointClaude] = from(command)
 	f.Trackers = []schema.FactoryTracker{
 		{Project: "acme/shop", TokenEnv: "SHOP_TOKEN"},
 		{Project: "acme/docs", TokenEnv: "DOCS_TOKEN"},
@@ -303,7 +316,7 @@ echo made-up-value`, seen)
 	env := environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-a", "OPENROUTER_API_KEY=made-up-b", "SHOP_TOKEN=made-up-c",
 		"DOCS_TOKEN=made-up-d", "YGG_TRACKER_TOKEN=made-up-e", "KEPT=1")
 	h := New(f, env, nil, true)
-	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+	if _, err := h.Get(context.Background(), schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.Tracker(context.Background(), f.Trackers[2]); err != nil {
@@ -317,7 +330,7 @@ echo made-up-value`, seen)
 		t.Errorf("the commands saw %q, want KEPT alone each time", got)
 	}
 	// The holder keeps the environment it was given: openrouter is still read from it.
-	if v, err := h.Get(context.Background(), schema.CredentialOpenRouter); err != nil || v != "made-up-b" {
+	if v, err := h.Get(context.Background(), schema.EndpointOpenRouter); err != nil || v != "made-up-b" {
 		t.Errorf("Get(openrouter) = %q, %v", v, err)
 	}
 }
@@ -347,7 +360,7 @@ echo made-up-value`, runs, started, release)), environ(), nil, true)
 	// A caller that has already ended starts nothing.
 	ended, cancelEnded := context.WithCancel(context.Background())
 	cancelEnded()
-	if _, err := h.Get(ended, schema.CredentialClaude); !errors.Is(err, context.Canceled) {
+	if _, err := h.Get(ended, schema.EndpointClaude); !errors.Is(err, context.Canceled) {
 		t.Errorf("Get() with an ended context = %v", err)
 	}
 	if n := lines(t, runs); n != 0 {
@@ -361,7 +374,7 @@ echo made-up-value`, runs, started, release)), environ(), nil, true)
 	get := func(ctx context.Context) <-chan result {
 		ch := make(chan result, 1)
 		go func() {
-			v, err := h.Get(ctx, schema.CredentialClaude)
+			v, err := h.Get(ctx, schema.EndpointClaude)
 			ch <- result{v, err}
 		}()
 		return ch
@@ -374,7 +387,7 @@ echo made-up-value`, runs, started, release)), environ(), nil, true)
 	cancel()
 	// The first caller returns while the command still runs.
 	got := <-first
-	want := "credentials.claude: the command sh was not waited for: context canceled"
+	want := "endpoints.claude.credential: the command sh was not waited for: context canceled"
 	if got.value != "" || !errors.Is(got.err, context.Canceled) || got.err.Error() != want {
 		t.Errorf("the cancelled Get() = %q, %v, want %q", got.value, got.err, want)
 	}
@@ -401,7 +414,7 @@ func TestAHolderPrintsNothingItHolds(t *testing.T) {
 	t.Parallel()
 	f := claudeBy(script(t, `echo made-up-answer`))
 	h := New(f, environ("OPENROUTER_API_KEY=made-up-variable", "OTHER=made-up-other"), nil, true)
-	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+	if _, err := h.Get(context.Background(), schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%v %+v %#v %s", h, h, h, h)
@@ -441,7 +454,7 @@ func TestCloseStopsARunningCommandAndWhatItStarted(t *testing.T) {
 		environ(), nil, true)
 	waiting := make(chan error, 1)
 	go func() {
-		_, err := h.Get(context.Background(), schema.CredentialClaude)
+		_, err := h.Get(context.Background(), schema.EndpointClaude)
 		waiting <- err
 	}()
 	waitFor(t, started)
@@ -455,7 +468,7 @@ func TestCloseStopsARunningCommandAndWhatItStarted(t *testing.T) {
 	gone(t, child)
 	select {
 	case err := <-waiting:
-		if want := "credentials.claude: the command sh was stopped: ygg is ending"; err == nil || err.Error() != want {
+		if want := "endpoints.claude.credential: the command sh was stopped: ygg is ending"; err == nil || err.Error() != want {
 			t.Errorf("the waiting Get() = %v, want %q", err, want)
 		}
 	case <-time.After(5 * time.Second):
@@ -467,11 +480,13 @@ func TestCloseStopsARunningCommandAndWhatItStarted(t *testing.T) {
 func TestAClosedHolderStartsNothing(t *testing.T) {
 	t.Parallel()
 	runs := filepath.Join(t.TempDir(), "runs")
-	f := claudeBy(script(t, `echo run >> "$1"; echo made-up-value`, runs))
-	f.Trackers = []schema.FactoryTracker{{Project: "acme/shop", Token: &schema.CredentialSource{Command: f.Credentials[schema.CredentialClaude].Command}}}
+	command := script(t, `echo run >> "$1"; echo made-up-value`, runs)
+	f := claudeBy(command)
+	f.Endpoints[schema.EndpointOpenRouter] = from(nil)
+	f.Trackers = []schema.FactoryTracker{{Project: "acme/shop", Token: &schema.CredentialSource{Command: command}}}
 	h := New(f, environ("OPENROUTER_API_KEY=made-up-variable"), nil, true)
 	h.Close()
-	for _, name := range []string{schema.CredentialClaude, schema.CredentialOpenRouter} {
+	for _, name := range []string{schema.EndpointClaude, schema.EndpointOpenRouter} {
 		if got, err := h.Get(context.Background(), name); got != "" || !errors.Is(err, ErrClosed) {
 			t.Errorf("Get(%s) after Close = %q, %v", name, got, err)
 		}
@@ -489,12 +504,12 @@ func TestAnAnswerAlreadyGivenServesACallerThatHasEnded(t *testing.T) {
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
 	h := New(claudeBy(script(t, `echo made-up-value`)), environ(), nil, true)
-	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+	if _, err := h.Get(context.Background(), schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
 	// A select with two ready cases picks at random: many calls tell a check of the answer from a lucky pick.
 	for range 200 {
-		if got, err := h.Get(ended, schema.CredentialClaude); got != "made-up-value" || err != nil {
+		if got, err := h.Get(ended, schema.EndpointClaude); got != "made-up-value" || err != nil {
 			t.Fatalf("Get() with an ended context after the answer = %q, %v", got, err)
 		}
 	}
@@ -505,79 +520,33 @@ func TestACallerThatDidNotWaitGetsTheUnlockHint(t *testing.T) {
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
 	h := New(claudeBy(script(t, `echo made-up-value`)), environ(), nil, false)
-	_, err := h.Get(ended, schema.CredentialClaude)
-	want := "credentials.claude: the command sh was not waited for: context canceled; with no terminal, unlock the secret tool first"
+	_, err := h.Get(ended, schema.EndpointClaude)
+	want := "endpoints.claude.credential: the command sh was not waited for: context canceled; with no terminal, unlock the secret tool first"
 	if !errors.Is(err, context.Canceled) || err.Error() != want {
 		t.Errorf("Get() = %v, want %q", err, want)
 	}
 }
 
-func TestForNamesTheCredentialARoleNeeds(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct{ agent, model, want string }{
-		{"claude-code", "sonnet", schema.CredentialClaude},
-		{"opencode", "openrouter/x/y", schema.CredentialOpenRouter},
-		{"opencode", "local/qwen", ""},
-		{"pi", "openrouter/x/y", schema.CredentialOpenRouter},
-		{"pi", "local/qwen", ""},
-		{"scripted", "none", ""},
-	} {
-		if got := For(schema.Role{Agent: c.agent, Model: c.model}); got != c.want {
-			t.Errorf("For(%s on %s) = %q, want %q", c.agent, c.model, got, c.want)
-		}
-	}
-}
-
-func TestNeedAsksForTheRolesCredentialsAlone(t *testing.T) {
+func TestNeedAsksForTheEndpointsCredentialsAlone(t *testing.T) {
 	t.Parallel()
 	runs := filepath.Join(t.TempDir(), "runs")
-	f := &schema.Factory{
-		Roles: map[string]schema.Role{
-			"planner": {Agent: "claude-code", Model: "sonnet"}, "implementer": {Agent: "claude-code", Model: "opus"},
-			"reviewer": {Agent: "opencode", Model: "openrouter/x/y"}, "spare": {Agent: "scripted", Model: "none"},
-		},
-		Credentials: map[string]schema.CredentialSource{
-			schema.CredentialClaude:     {Command: script(t, `echo claude >> "$1"; echo made-up-value`, runs)},
-			schema.CredentialOpenRouter: {Command: script(t, `echo openrouter >> "$1"; exit 1`, runs)},
-		},
-	}
+	f := &schema.Factory{Endpoints: map[string]schema.Endpoint{
+		schema.EndpointClaude:     from(script(t, `echo claude >> "$1"; echo made-up-value`, runs)),
+		schema.EndpointOpenRouter: from(script(t, `echo openrouter >> "$1"; exit 1`, runs)),
+		"mine":                    {},
+	}}
 	h := New(f, environ(), nil, true)
-	if err := h.Need(context.Background(), f, []string{"spare"}); err != nil || lines(t, runs) != 0 {
-		t.Fatalf("Need(a scripted role) = %v, after %d commands", err, lines(t, runs))
+	if err := h.Need(context.Background(), []string{"mine"}); err != nil || lines(t, runs) != 0 {
+		t.Fatalf("Need(an endpoint with no credential) = %v, after %d commands", err, lines(t, runs))
 	}
-	if err := h.Need(context.Background(), f, []string{"implementer", "planner", "spare"}); err != nil || lines(t, runs) != 1 {
-		t.Fatalf("Need(two claude-code roles) = %v, after %d commands, want one", err, lines(t, runs))
+	for range 2 {
+		if err := h.Need(context.Background(), []string{schema.EndpointClaude, "mine"}); err != nil || lines(t, runs) != 1 {
+			t.Fatalf("Need(claude) = %v, after %d commands, want one", err, lines(t, runs))
+		}
 	}
-	err := h.Need(context.Background(), f, []string{"planner", "reviewer"})
-	if want := "credentials.openrouter: the command sh failed: exit status 1"; err == nil || err.Error() != want {
+	err := h.Need(context.Background(), []string{schema.EndpointClaude, schema.EndpointOpenRouter})
+	if want := "endpoints.openrouter.credential: the command sh failed: exit status 1"; err == nil || err.Error() != want {
 		t.Errorf("Need() = %v, want %q", err, want)
-	}
-}
-
-func TestGetenvServesOnlyACredentialsVariable(t *testing.T) {
-	t.Parallel()
-	runs := filepath.Join(t.TempDir(), "runs")
-	h := New(claudeBy(script(t, `echo run >> "$1"; echo made-up-command`, runs)),
-		environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-variable", "OPENROUTER_API_KEY=made-up-key", "OTHER=made-up-other"), nil, true)
-	// It runs no command: before Get has its answer there is none, and never the variable in its place.
-	if got := h.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); got != "" || lines(t, runs) != 0 {
-		t.Errorf("Getenv() before Get = %q, after %d commands", got, lines(t, runs))
-	}
-	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
-		t.Fatal(err)
-	}
-	for variable, want := range map[string]string{
-		"CLAUDE_CODE_OAUTH_TOKEN": "made-up-command", "OPENROUTER_API_KEY": "made-up-key", "OTHER": "", "PATH": "",
-	} {
-		if got := h.Getenv(variable); got != want {
-			t.Errorf("Getenv(%s) = %q, want %q", variable, got, want)
-		}
-	}
-	h.Close()
-	for _, variable := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY"} {
-		if got := h.Getenv(variable); got != "" {
-			t.Errorf("Getenv(%s) after Close = %q", variable, got)
-		}
 	}
 }
 
@@ -595,7 +564,7 @@ func TestValues(t *testing.T) {
 	defer h.Close()
 	h.Add(other)
 	// The command sees no variable that either config names as a token's.
-	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+	if _, err := h.Get(context.Background(), schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
 	got, err := h.Values(context.Background())
@@ -613,7 +582,7 @@ func TestValues(t *testing.T) {
 	failing := New(claudeBy(script(t, `echo s3cret-value; exit 1`)), env, nil, true)
 	defer failing.Close()
 	got, err = failing.Values(context.Background())
-	if want := "credentials.claude: the command sh failed: exit status 1"; got != nil || err == nil || err.Error() != want {
+	if want := "endpoints.claude.credential: the command sh failed: exit status 1"; got != nil || err == nil || err.Error() != want {
 		t.Errorf("Values() = %q, %v, want no values and %q", got, err, want)
 	}
 }
@@ -643,7 +612,7 @@ func TestAdd(t *testing.T) {
 	wg.Wait()
 	for range 3 {
 		wg.Go(func() {
-			if _, err := h.Get(ctx, schema.CredentialClaude); err != nil {
+			if _, err := h.Get(ctx, schema.EndpointClaude); err != nil {
 				t.Error(err)
 			}
 		})
@@ -664,10 +633,10 @@ func TestAdd(t *testing.T) {
 
 func TestAddOfNoConfigDoesNothing(t *testing.T) {
 	t.Parallel()
-	h := New(nil, environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude"), nil, true)
+	h := New(known(), environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude"), nil, true)
 	defer h.Close()
 	h.Add(nil)
-	if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-claude" {
+	if got, err := h.Get(context.Background(), schema.EndpointClaude); err != nil || got != "made-up-claude" {
 		t.Errorf("Get() = %q, %v", got, err)
 	}
 }
@@ -681,7 +650,7 @@ func TestAddAfterACommandStartedRefusesANewTokenVariable(t *testing.T) {
 	late := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: "LATE_PAT"}}}
 	h := New(first, environ("FIRST_PAT=made-up-first", "LATE_PAT=made-up-late"), nil, true)
 	defer h.Close()
-	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+	if _, err := h.Get(context.Background(), schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -710,7 +679,8 @@ func (t *taken) unset(name string) error {
 
 func TestTheHolderTakesWhatItReadOutOfTheEnvironment(t *testing.T) {
 	t.Parallel()
-	f := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/shop", TokenEnv: "SHOP_TOKEN"}}}
+	f := known()
+	f.Trackers = []schema.FactoryTracker{{Project: "acme/shop", TokenEnv: "SHOP_TOKEN"}}
 	env := environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude", "SHOP_TOKEN=made-up-shop", "OTHER=kept")
 	var out taken
 	h := New(f, env, nil, true, Unsetting(out.unset))
@@ -720,7 +690,7 @@ func TestTheHolderTakesWhatItReadOutOfTheEnvironment(t *testing.T) {
 		t.Errorf("taken out: %q, want %q", out.names, want)
 	}
 	// What was read is still served, and Environ gives what the holder was given.
-	if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-claude" {
+	if got, err := h.Get(context.Background(), schema.EndpointClaude); err != nil || got != "made-up-claude" {
 		t.Errorf("Get() = %q, %v", got, err)
 	}
 	if got, ok, err := h.Tracker(context.Background(), f.Trackers[0]); err != nil || !ok || got != "made-up-shop" {
@@ -742,9 +712,9 @@ func TestTheHolderTakesWhatItReadOutOfTheEnvironment(t *testing.T) {
 // serial: the test sets environment variables with t.Setenv.
 func TestAHolderWithNoHookChangesNoEnvironment(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "made-up-claude")
-	h := New(nil, environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude"), nil, true)
+	h := New(known(), environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude"), nil, true)
 	defer h.Close()
-	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+	if _, err := h.Get(context.Background(), schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
 	if got := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); got != "made-up-claude" {
@@ -773,28 +743,25 @@ func TestASealedHolderRunsNothing(t *testing.T) {
 	shop := schema.FactoryTracker{Project: "acme/shop", Token: &schema.CredentialSource{
 		Command: script(t, `echo run >> "$1"; echo made-up-shop`, late)}}
 	f := claudeBy(command)
-	f.Credentials[schema.CredentialOpenRouter] = schema.CredentialSource{Command: script(t, `echo run >> "$1"; exit 1`, asked)}
+	f.Endpoints[schema.EndpointOpenRouter] = from(script(t, `echo run >> "$1"; exit 1`, asked))
 	f.Trackers = []schema.FactoryTracker{shop, {Project: "acme/docs", TokenEnv: "DOCS_PAT"}}
 	h := New(f, environ("DOCS_PAT=made-up-docs"), nil, true)
 	defer h.Close()
 	ctx := context.Background()
-	if _, err := h.Get(ctx, schema.CredentialClaude); err != nil {
+	if _, err := h.Get(ctx, schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
-	_, failure := h.Get(ctx, schema.CredentialOpenRouter)
+	_, failure := h.Get(ctx, schema.EndpointOpenRouter)
 	if failure == nil {
 		t.Fatal("the failing command gave a credential")
 	}
 	h.Seal()
 	h.Seal() // a second one does nothing
 
-	if got, err := h.Get(ctx, schema.CredentialClaude); err != nil || got != "made-up-claude" {
+	if got, err := h.Get(ctx, schema.EndpointClaude); err != nil || got != "made-up-claude" {
 		t.Errorf("Get(claude) = %q, %v, want the answer it had", got, err)
 	}
-	if got := h.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); got != "made-up-claude" {
-		t.Errorf("Getenv() = %q, want the answer it had", got)
-	}
-	if _, err := h.Get(ctx, schema.CredentialOpenRouter); err == nil || err.Error() != failure.Error() {
+	if _, err := h.Get(ctx, schema.EndpointOpenRouter); err == nil || err.Error() != failure.Error() {
 		t.Errorf("Get(openrouter) = %v, want the failure it had: %v", err, failure)
 	}
 	if got, ok, err := h.Tracker(ctx, f.Trackers[1]); err != nil || !ok || got != "made-up-docs" {
@@ -805,7 +772,7 @@ func TestASealedHolderRunsNothing(t *testing.T) {
 	if got, ok, err := h.Tracker(ctx, shop); got != "" || !ok || !errors.Is(err, ErrSealed) || err.Error() != want {
 		t.Errorf("Tracker(shop) = %q, %t, %v, want %q", got, ok, err, want)
 	}
-	if err := h.Need(ctx, f, nil, shop); !errors.Is(err, ErrSealed) {
+	if err := h.Need(ctx, nil, shop); !errors.Is(err, ErrSealed) {
 		t.Errorf("Need() = %v, want ErrSealed", err)
 	}
 	// The failure of before Seal is passed over, so that the command that was never run is reached.
@@ -830,23 +797,9 @@ func TestCanGive(t *testing.T) {
 	other := gives("made-up-other")
 
 	config := func(claude, router []string, trackers ...schema.FactoryTracker) *schema.Factory {
-		f := &schema.Factory{
-			Roles: map[string]schema.Role{
-				"writer":  {Agent: "claude-code"},
-				"second":  {Agent: "claude-code"},
-				"checker": {Agent: "opencode", Model: "made-up/model"},
-				"local":   {Agent: "opencode", Model: "local/model"},
-			},
-			Credentials: map[string]schema.CredentialSource{},
-			Trackers:    trackers,
-		}
-		if claude != nil {
-			f.Credentials[schema.CredentialClaude] = schema.CredentialSource{Command: claude}
-		}
-		if router != nil {
-			f.Credentials[schema.CredentialOpenRouter] = schema.CredentialSource{Command: router}
-		}
-		return f
+		return &schema.Factory{Trackers: trackers, Endpoints: map[string]schema.Endpoint{
+			schema.EndpointClaude: from(claude), schema.EndpointOpenRouter: from(router), "mine": {},
+		}}
 	}
 	byCommand := func(project string, command []string) schema.FactoryTracker {
 		return schema.FactoryTracker{Project: project, Token: &schema.CredentialSource{Command: command}}
@@ -869,15 +822,15 @@ func TestCanGive(t *testing.T) {
 		"OPENROUTER_API_KEY=made-up-router"), nil, true)
 	defer h.Close()
 	ctx := context.Background()
-	writer := []string{"writer"}
+	atClaude, atRouter := []string{schema.EndpointClaude}, []string{schema.EndpointOpenRouter}
 
-	if h.CanGive(made, writer) {
+	if h.CanGive(made, atClaude) {
 		t.Error("CanGive() before the command was asked, want no")
 	}
 	if n := lines(t, runs); n != 0 {
 		t.Fatalf("CanGive() ran %d commands", n)
 	}
-	if err := h.Need(ctx, made, writer, shop); err != nil {
+	if err := h.Need(ctx, atClaude, shop); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.Tracker(ctx, broken); err == nil {
@@ -886,27 +839,26 @@ func TestCanGive(t *testing.T) {
 	before := lines(t, runs)
 
 	for name, c := range map[string]struct {
-		f        *schema.Factory
-		roles    []string
-		trackers []schema.FactoryTracker
-		want     bool
+		f         *schema.Factory
+		endpoints []string
+		trackers  []schema.FactoryTracker
+		want      bool
 	}{
 		"nothing needed":                    {f: made, want: true},
-		"what was asked":                    {f: made, roles: writer, trackers: []schema.FactoryTracker{shop}, want: true},
-		"a variable that is set":            {f: made, roles: []string{"checker"}, trackers: []schema.FactoryTracker{docs}, want: true},
+		"what was asked":                    {f: made, endpoints: atClaude, trackers: []schema.FactoryTracker{shop}, want: true},
+		"a variable that is set":            {f: made, endpoints: atRouter, trackers: []schema.FactoryTracker{docs}, want: true},
 		"a token variable set and empty":    {f: made, trackers: []schema.FactoryTracker{empty}, want: true},
-		"a role of a local model":           {f: made, roles: []string{"local"}, want: true},
+		"an endpoint with no credential":    {f: made, endpoints: []string{"mine"}, want: true},
 		"an entry with no token":            {f: made, trackers: []schema.FactoryTracker{none}, want: true},
 		"no token, another command":         {f: made, trackers: []schema.FactoryTracker{otherNone}},
 		"an added tracker with no token":    {f: made, trackers: []schema.FactoryTracker{addedNone}},
-		"another role of a given source":    {f: made, roles: []string{"writer", "second"}, want: true},
-		"a config read anew":                {f: config(slices.Clone(claude), nil, shop), roles: writer, trackers: []schema.FactoryTracker{shop}, want: true},
+		"a config read anew":                {f: config(slices.Clone(claude), nil, shop), endpoints: atClaude, trackers: []schema.FactoryTracker{shop}, want: true},
 		"a token variable that is not set":  {f: made, trackers: []schema.FactoryTracker{unset}},
 		"a command that failed":             {f: made, trackers: []schema.FactoryTracker{broken}},
 		"a command never asked":             {f: made, trackers: []schema.FactoryTracker{shop, idle}},
-		"another command for claude":        {f: config(other, nil), roles: writer},
-		"claude by the variable, not asked": {f: config(nil, nil), roles: writer},
-		"a command in place of a variable":  {f: config(claude, router), roles: []string{"checker"}},
+		"another command for claude":        {f: config(other, nil), endpoints: atClaude},
+		"claude by the variable, not asked": {f: config(nil, nil), endpoints: atClaude},
+		"a command in place of a variable":  {f: config(claude, router), endpoints: atRouter},
 		"an added tracker by a variable":    {f: made, trackers: []schema.FactoryTracker{byVariable("acme/blog", "BLOG_PAT")}},
 		"an added tracker by a command":     {f: made, trackers: []schema.FactoryTracker{byCommand("acme/blog", shopBy)}},
 		"a tracker's other command":         {f: made, trackers: []schema.FactoryTracker{byCommand("acme/shop", other)}},
@@ -914,7 +866,7 @@ func TestCanGive(t *testing.T) {
 		"a tracker's other variable":        {f: made, trackers: []schema.FactoryTracker{byVariable("acme/docs", "BLOG_PAT")}},
 		"an added tracker by a given name":  {f: made, trackers: []schema.FactoryTracker{byVariable("acme/blog", "DOCS_PAT")}},
 	} {
-		if got := h.CanGive(c.f, c.roles, c.trackers...); got != c.want {
+		if got := h.CanGive(c.f, c.endpoints, c.trackers...); got != c.want {
 			t.Errorf("%s: CanGive() = %t, want %t", name, got, c.want)
 		}
 	}
@@ -922,24 +874,24 @@ func TestCanGive(t *testing.T) {
 		t.Errorf("CanGive() ran %d commands", n-before)
 	}
 
-	// An added role needs what the holder does not have: no.
+	// An added endpoint needs what the holder does not have: no.
 	bare := New(config(claude, nil), environ(), nil, true)
 	defer bare.Close()
-	if _, err := bare.Get(ctx, schema.CredentialClaude); err != nil {
+	if _, err := bare.Get(ctx, schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
-	if !bare.CanGive(config(claude, nil), writer) || bare.CanGive(config(claude, nil), []string{"writer", "checker"}) {
-		t.Error("CanGive() with an added role, want yes before it and no with it")
+	if !bare.CanGive(config(claude, nil), atClaude) || bare.CanGive(config(claude, nil), []string{schema.EndpointClaude, schema.EndpointOpenRouter}) {
+		t.Error("CanGive() with an added endpoint, want yes before it and no with it")
 	}
 	// A config that the holder took later is not the one it was made from.
 	if err := bare.Add(config(claude, nil, docs)); err != nil {
 		t.Fatal(err)
 	}
-	if bare.CanGive(config(claude, nil, docs), writer, docs) {
+	if bare.CanGive(config(claude, nil, docs), atClaude, docs) {
 		t.Error("CanGive() of a tracker of a config taken later, want no")
 	}
 	h.Close()
-	if h.CanGive(made, writer) {
+	if h.CanGive(made, atClaude) {
 		t.Error("CanGive() of a closed holder, want no")
 	}
 }
@@ -976,7 +928,6 @@ func TestCanGiveComparesTheWholeEntry(t *testing.T) {
 func TestCanGiveRefusesWhatAddRefuses(t *testing.T) {
 	t.Parallel()
 	first := claudeBy(script(t, `echo made-up-claude`))
-	first.Roles = map[string]schema.Role{"writer": {Agent: "claude-code"}}
 	with := func(variable string) *schema.Factory {
 		f := *first
 		f.Trackers = []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: variable}}
@@ -988,12 +939,12 @@ func TestCanGiveRefusesWhatAddRefuses(t *testing.T) {
 	if !h.CanGive(with("LATE_PAT"), nil) {
 		t.Error("CanGive() before a command started = false, want true")
 	}
-	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+	if _, err := h.Get(context.Background(), schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
 	for variable, want := range map[string]bool{"LATE_PAT": false, "UNSET_PAT": true} {
 		f := with(variable)
-		if got := h.CanGive(f, []string{"writer"}); got != want {
+		if got := h.CanGive(f, []string{schema.EndpointClaude}); got != want {
 			t.Errorf("%s: CanGive() = %t, want %t", variable, got, want)
 		}
 		if err := h.Add(f); errors.Is(err, ErrAddedLate) == want {
@@ -1008,7 +959,6 @@ func TestACommandThatStillRuns(t *testing.T) {
 	dir := t.TempDir()
 	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 	f := claudeBy(script(t, `echo run >> "$1"; while [ ! -e "$2" ]; do sleep 0.01; done; echo made-up-claude`, started, release))
-	f.Roles = map[string]schema.Role{"writer": {Agent: "claude-code"}}
 	h := New(f, environ(), nil, true)
 	defer h.Close()
 	type got struct {
@@ -1017,7 +967,7 @@ func TestACommandThatStillRuns(t *testing.T) {
 	}
 	first := make(chan got, 1)
 	go func() {
-		value, err := h.Get(context.Background(), schema.CredentialClaude)
+		value, err := h.Get(context.Background(), schema.EndpointClaude)
 		first <- got{value, err}
 	}()
 	for deadline := time.Now().Add(time.Minute); lines(t, started) == 0; time.Sleep(5 * time.Millisecond) {
@@ -1025,14 +975,14 @@ func TestACommandThatStillRuns(t *testing.T) {
 			t.Fatal("the command did not start")
 		}
 	}
-	if h.CanGive(f, []string{"writer"}) {
+	if h.CanGive(f, []string{schema.EndpointClaude}) {
 		t.Error("CanGive() while the command runs = true, want false")
 	}
 	h.Seal()
 	// A caller that has ended is told that it did not wait, and not that the command may not run.
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := h.Get(ended, schema.CredentialClaude); !errors.Is(err, context.Canceled) || errors.Is(err, ErrSealed) {
+	if _, err := h.Get(ended, schema.EndpointClaude); !errors.Is(err, context.Canceled) || errors.Is(err, ErrSealed) {
 		t.Errorf("Get() of an ended caller while the command runs = %v, want context.Canceled", err)
 	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
@@ -1041,21 +991,19 @@ func TestACommandThatStillRuns(t *testing.T) {
 	if g := <-first; g.err != nil || g.value != "made-up-claude" {
 		t.Errorf("Get() of the caller that waited through Seal = %q, %v", g.value, g.err)
 	}
-	if value, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || value != "made-up-claude" {
+	if value, err := h.Get(context.Background(), schema.EndpointClaude); err != nil || value != "made-up-claude" {
 		t.Errorf("Get() afterwards = %q, %v", value, err)
 	}
-	if !h.CanGive(f, []string{"writer"}) {
+	if !h.CanGive(f, []string{schema.EndpointClaude}) {
 		t.Error("CanGive() once the command has answered = false, want true")
 	}
 }
 
-// What is compared is the config the holder was made from: not a role's variable in place of its command, and not a
+// What is compared is the config the holder was made from: not an endpoint's variable in place of its command, and not a
 // config that was taken later.
 func TestCanGiveComparesWithTheConfigItWasMadeFrom(t *testing.T) {
 	t.Parallel()
-	roles := map[string]schema.Role{"writer": {Agent: "claude-code"}}
 	f := claudeBy(script(t, `echo made-up-claude`))
-	f.Roles = roles
 	docs := schema.FactoryTracker{Project: "acme/docs", TokenEnv: "DOCS_PAT"}
 	h := New(f, environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-variable", "DOCS_PAT=made-up-docs"), nil, true)
 	defer h.Close()
@@ -1063,33 +1011,33 @@ func TestCanGiveComparesWithTheConfigItWasMadeFrom(t *testing.T) {
 	if err := h.Add(&schema.Factory{Trackers: []schema.FactoryTracker{docs}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+	if _, err := h.Get(context.Background(), schema.EndpointClaude); err != nil {
 		t.Fatal(err)
 	}
-	if !h.CanGive(f, []string{"writer"}) {
+	if !h.CanGive(f, []string{schema.EndpointClaude}) {
 		t.Error("CanGive() of what the holder was made from = false, want true")
 	}
-	if h.CanGive(&schema.Factory{Roles: roles}, []string{"writer"}) {
-		t.Error("CanGive() of a role with no command now = true, want false")
+	if h.CanGive(claudeBy(nil), []string{schema.EndpointClaude}) {
+		t.Error("CanGive() of an endpoint with no command now = true, want false")
 	}
 	if h.CanGive(&schema.Factory{}, nil, docs) {
 		t.Error("CanGive() of a tracker of a config taken later = true, want false")
 	}
 }
 
-// No config is none, as for Add: it needs nothing for a role, before a command has started and after.
+// No config is none, as for Add: it needs nothing, before a command has started and after.
 func TestCanGiveOfNoConfig(t *testing.T) {
 	t.Parallel()
 	h := New(claudeBy(script(t, `echo made-up-claude`)), environ("LATE_PAT=made-up-late"), nil, true)
 	defer h.Close()
 	for _, when := range []string{"before", "after"} {
-		if !h.CanGive(nil, []string{"writer"}) {
+		if !h.CanGive(nil, nil) {
 			t.Errorf("%s a command: CanGive(nil) = false, want true", when)
 		}
 		if h.CanGive(nil, nil, schema.FactoryTracker{Project: "acme/docs", TokenEnv: "LATE_PAT"}) {
 			t.Errorf("%s a command: CanGive(nil) of an added tracker = true, want false", when)
 		}
-		if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		if _, err := h.Get(context.Background(), schema.EndpointClaude); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1105,7 +1053,7 @@ func TestSettleWaitsForACommandThatRuns(t *testing.T) {
 	defer h.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	asked := make(chan struct{})
-	go func() { defer close(asked); _, _ = h.Get(ctx, schema.CredentialClaude) }()
+	go func() { defer close(asked); _, _ = h.Get(ctx, schema.EndpointClaude) }()
 	waitFor(t, started)
 	cancel() // the caller stops waiting, and the command runs on
 	<-asked
@@ -1121,7 +1069,53 @@ func TestSettleWaitsForACommandThatRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-settled
-	if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-claude" {
+	if got, err := h.Get(context.Background(), schema.EndpointClaude); err != nil || got != "made-up-claude" {
 		t.Errorf("Get() = %q, %v", got, err)
+	}
+}
+
+// A config that names another variable for an endpoint is another config: the holder was never asked for that one.
+func TestCanGiveComparesTheVariable(t *testing.T) {
+	t.Parallel()
+	named := func(variable string) *schema.Factory {
+		return &schema.Factory{Endpoints: map[string]schema.Endpoint{"mine": {Credential: &schema.CredentialSource{Env: variable}}}}
+	}
+	h := New(named("MINE_TOKEN"), environ("MINE_TOKEN=made-up", "OTHER_TOKEN=made-up"), nil, true)
+	defer h.Close()
+	if !h.CanGive(named("MINE_TOKEN"), []string{"mine"}) {
+		t.Error("CanGive() of the same variable = false")
+	}
+	if h.CanGive(named("OTHER_TOKEN"), []string{"mine"}) {
+		t.Error("CanGive() of another variable = true")
+	}
+}
+
+// The name of a variable that is not set is shown only in the form that names have: a token may stand in its place.
+func TestAPastedTokenIsNotShownAsAName(t *testing.T) {
+	t.Parallel()
+	const pasted = "esecret_madeup1234567890abcdef"
+	f := &schema.Factory{Endpoints: map[string]schema.Endpoint{"mine": {Credential: &schema.CredentialSource{Env: pasted}}},
+		Trackers: []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: pasted}}}
+	h := New(f, environ(), nil, true)
+	defer h.Close()
+	for name, err := range map[string]error{
+		"an endpoint": h.NeedVariables(context.Background(), []string{"mine"}),
+		"a tracker":   h.NeedVariables(context.Background(), nil, f.Trackers...),
+	} {
+		if !errors.Is(err, ErrNotSet) || strings.Contains(err.Error(), pasted) || !strings.Contains(err.Error(), "a variable whose name is not shown (it has lower case letters, so it may be a pasted token) is not set") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	f.Endpoints["other"] = schema.Endpoint{Credential: &schema.CredentialSource{Command: []string{pasted}}}
+	for _, s := range h.Sources(f, []string{"mine", "other"}) {
+		if s.EnvVar == pasted || strings.Contains(s.Program, pasted) {
+			t.Errorf("the source %s shows it", s.Key)
+		}
+	}
+	// One that is set is a name.
+	set := New(f, environ(pasted+"=made-up"), nil, true)
+	defer set.Close()
+	if got := set.Sources(f, []string{"mine"}); len(got) == 0 || got[0].EnvVar != pasted {
+		t.Errorf("a variable that is set: %+v", got)
 	}
 }

@@ -377,5 +377,8 @@ func (s *State) graphOf(dir string) (*schema.Graph, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.ProcessSHA256 != "" { // the resolver wrote it, with a choice at each step
+		return schema.ParseRunGraph(file, data)
+	}
 	return schema.ParseGraph(file, data)
 }

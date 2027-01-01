@@ -169,7 +169,7 @@ func TestHowAFailedSessionIsJudged(t *testing.T) {
 		noHint  bool     // the usual hint to resume is not printed
 	}{
 		"1 rejected": {"agent", []gateway.Report{rejected}, run.StatusFailed, false,
-			[]string{"credentials.claude: the provider rejected the token (401), twice.", "CLAUDE_CODE_OAUTH_TOKEN", "ygg run resume"}, true},
+			[]string{"endpoints.claude: the provider rejected the token (401), twice.", "CLAUDE_CODE_OAUTH_TOKEN", "ygg run resume"}, true},
 		"2 the token cap":   {"token-limit", []gateway.Report{refusedReport("a field", "speed", 403)}, run.StatusDone, true, nil, false},
 		"2 the turn cap":    {"turn-limit", []gateway.Report{refusedReport("a field", "speed", 403)}, run.StatusDone, true, nil, false},
 		"3 a 403":           {"agent", []gateway.Report{asked(gateway.Answer{Path: "/v1/messages", Status: 403, Type: "permission_error"})}, run.StatusFailed, false, []string{"403", "permission_error"}, false},
@@ -757,8 +757,8 @@ func TestARejectedTokenEndsASessionWithNoneOfItsOwn(t *testing.T) {
 func TestTheRejectedTokensMessageNamesTheProgramAlone(t *testing.T) {
 	t.Parallel()
 	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
-	r.Setup.Config.Credentials = map[string]schema.CredentialSource{
-		schema.CredentialClaude: {Command: []string{"/opt/made-up/secret-tool", "lookup", "made-up-item"}}}
+	r.Setup.Config.Endpoints = map[string]schema.Endpoint{schema.EndpointClaude: {
+		Credential: &schema.CredentialSource{Command: []string{"/opt/made-up/secret-tool", "lookup", "made-up-item"}}}}
 	msg := rejectedMessage(r, "")
 	if !strings.Contains(msg, "the command secret-tool gets it") || strings.Contains(msg, "made-up") {
 		t.Errorf("rejectedMessage() = %s", msg)

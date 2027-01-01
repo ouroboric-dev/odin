@@ -93,7 +93,7 @@ func TestTheSmokeRealmsRunWithScriptedAgentsThatWriteWhatThePromptsAsk(t *testin
 // madeUpCredentials is a holder that was given a made-up variable for the credential of claude-code.
 func madeUpCredentials(t *testing.T) *credentials.Holder {
 	t.Helper()
-	h := credentials.New(nil, []string{"CLAUDE_CODE_OAUTH_TOKEN=made-up"}, io.Discard, false)
+	h := credentials.New(&schema.Factory{Endpoints: map[string]schema.Endpoint{schema.EndpointClaude: {}}}, []string{"CLAUDE_CODE_OAUTH_TOKEN=made-up"}, io.Discard, false)
 	t.Cleanup(h.Close)
 	return h
 }
@@ -116,8 +116,8 @@ func TestTheSmokeRealmsPrepareWithTheRealAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Agents["planner"].Name() != "claude-code" || s.Agents["implementer"].Name() != "claude-code" || strings.Join(s.Sandbox.Hosts, ",") != "" { // Claude Code reaches the run's gateway, and no host
-		t.Errorf("agents %v, hosts %v", s.Agents, s.Sandbox.Hosts)
+	if s.Agents["planner"].Name() != "claude-code" || s.Agents["implementer"].Name() != "claude-code" {
+		t.Errorf("agents %v", s.Agents)
 	}
 	if got := strings.Join(s.Realms.Names(), ","); got != "smoke-lead" {
 		t.Errorf("realms = %s; smoke-api joins when init creates its leaf", got)

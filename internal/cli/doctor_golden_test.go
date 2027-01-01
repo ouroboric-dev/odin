@@ -11,21 +11,22 @@ import (
 var updateDoctorGolden = flag.Bool("update-doctor-golden", false, "rewrite testdata/golden/doctor-output.txt")
 
 // ygg doctor's text is the same before and after the adapters answer for themselves (agent-adapters spec §4.2): a
-// config with a claude-code role, an opencode role on an unpriced Claude model through OpenRouter and a scripted role,
-// with ANTHROPIC_API_KEY and CLAUDE_CODE_OAUTH_TOKEN set and OPENROUTER_API_KEY not, prints the golden file byte for byte (the folders of the test are named {PROJECT}, {TMP} and
+// config with a claude-code role, an opencode role, which no endpoint serves yet, and a scripted role,
+// with ANTHROPIC_API_KEY and CLAUDE_CODE_OAUTH_TOKEN set, prints the golden file byte for byte (the folders of the test are named {PROJECT}, {TMP} and
 // {STATE}, and the host engine's own error text is {ENGINE}).
 // serial: it sets the process environment.
 func TestDoctorOutputIsUnchanged(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "dummy-not-a-key")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "dummy-not-a-token")
-	t.Setenv("OPENROUTER_API_KEY", "")
 	state := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)
 	dir, config := projectWith(t, "script.yaml", "", false)
 	script := filepath.Join(toyRealm(t), "script.yaml")
-	text := "sandbox:\n  engine: unix:///run/ygg-golden.sock\n" +
+	text := claudeEndpoint +
+		"  openrouter: { models: { made-up: { as: made-up/model, context: 32768, output: 4096, price: { input: 1, output: 2 } } } }\n" +
+		"sandbox:\n  engine: unix:///run/ygg-golden.sock\n" +
 		"roles:\n  reviewer: { agent: claude-code, model: opus }\n" +
-		"  planner: { agent: opencode, model: openrouter/anthropic/claude-sonnet-5.5 }\n" +
+		"  planner: { agent: opencode, model: made-up }\n" +
 		"  implementer: { agent: scripted, model: none, options: { script: " + script + " } }\n" +
 		"budget:\n  per_run: { tokens: 100000, turns: 100, usd: 5 }\n  per_day: { tokens: 200000, turns: 200, usd: 10 }\n"
 	if err := os.WriteFile(config, []byte(text), 0o644); err != nil {
