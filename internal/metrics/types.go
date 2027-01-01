@@ -36,6 +36,8 @@ type Usage struct {
 	Sessions      int     `json:"sessions"`
 	LocalSessions int     `json:"local_sessions,omitempty"` // of Sessions: those a local model ran, which bill nothing
 	Unpriced      int     `json:"unpriced_sessions"`        // sessions with tokens and no cost: their cost is unknown, not zero (B-107)
+
+	BilledEstimated bool `json:"-"` // a part of BilledUSD, or all, is an estimate; printed, in no record
 }
 
 func (u *Usage) add(o Usage) {
@@ -50,6 +52,7 @@ func (u *Usage) add(o Usage) {
 	u.Sessions += o.Sessions
 	u.LocalSessions += o.LocalSessions
 	u.Unpriced += o.Unpriced
+	u.BilledEstimated = u.BilledEstimated || o.BilledEstimated
 }
 
 // Time is the run's clock. Elapsed runs from the first line to the run's end, or to the last line of a run that
@@ -79,16 +82,19 @@ type Run struct {
 	BriefSHA256     string                       `json:"brief_sha256,omitempty"`
 	ResourcesSHA256 string                       `json:"resources_sha256,omitempty"`
 	Roles           map[string]Setting           `json:"roles"`
-	Steps           map[string]schema.StepChoice `json:"steps,omitempty"` // who did each step and where; none for a run of an older ygg, which has Roles alone
+	Steps           map[string]schema.StepChoice `json:"steps,omitempty"` // who did each step last and where; none for a run of an older ygg, which has Roles alone
 	Realms          map[string]string            `json:"realms"`          // realm name: version
 	Time            Time                         `json:"time"`
 	Usage           Usage                        `json:"usage"`
-	ByRole          map[string]Usage             `json:"by_role"` // "role adapter model": what its sessions used
+	ByRole          map[string]Usage             `json:"by_role"`                  // "role adapter model", and " at endpoint" where the ledger has it: what its sessions used
+	SmallRequests   *Usage                       `json:"small_requests,omitempty"` // of Usage: what the small requests before the first session used, in no role and no session
 	Tasks           []Task                       `json:"tasks"`
 	Leaves          map[string]Group             `json:"leaves"`
 	BlockedTasks    []BlockedTask                `json:"blocked_tasks"`
 	Retries         int                          `json:"retries"`
 	Warnings        []string                     `json:"warnings"` // things that do not add up, such as a ledger and run.json that disagree
+
+	did map[string][]schema.StepChoice // every choice that a step had, the last of which is in Steps
 
 	RepairPath RepairVerdict `json:"-"` // printed with --repair-path, in no record
 

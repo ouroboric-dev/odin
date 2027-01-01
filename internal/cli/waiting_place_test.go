@@ -51,8 +51,6 @@ func TestAnAnswerThatNeedsAnotherCredential(t *testing.T) {
 			dir, _ := leafProject(t, nil)
 			mark := filepath.Join(t.TempDir(), "asked")
 			config := servedConfig(t, mark)
-			// The gateway of today asks for claude's credential whatever serves the run (until model-endpoints-T031).
-			put(t, config, strings.Replace(read(t, config), "endpoints:\n", "endpoints:\n  claude: { credential: { command: [echo, made-up] } }\n", 1))
 			graph := t.TempDir() // the sandboxed graph, with a second gate before the step at rack
 			if err := os.CopyFS(graph, os.DirFS(sandboxGraph(t))); err != nil {
 				t.Fatal(err)

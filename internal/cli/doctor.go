@@ -27,10 +27,11 @@ import (
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree"
+	"go.yaml.in/yaml/v3"
 )
 
-// doctor checks the host and a project, and prints one line per finding. The sections are host and project; flags
-// choose them (--host, --project), and with none given it runs both, the project being the one the current folder is
+// doctor checks the host and a project, and prints one line per finding. The sections are host, gpu and project; flags
+// choose them, and with none given it runs them all, the project being the one the current folder is
 // in. A section that cannot run is a SKIP line when its flag was not given, and an ERROR line and exit 2 when it was.
 // It exits 1 when anything is an ERROR. Phase 3 adds leftover containers and processes.
 func (c *command) doctor(args []string) int {
@@ -39,14 +40,12 @@ func (c *command) doctor(args []string) int {
 		fs.StringVar(&f.root, "root", "", "a tree's root to check, without a project")
 		fs.BoolVar(&f.host, "host", false, "check the host: engine, devcontainer CLI, git, subuid, cgroups")
 		fs.BoolVar(&f.gpu, "gpu", false, "check the GPU: toolkit, CDI spec, CUDA container")
-		fs.BoolVar(&f.models, "models", false, "check the model server: running, a model loaded")
 	})
 	if !ok {
 		return ExitRefused
 	}
 	bad, cannot := false, false
-	report := func(level, what, msg string) {
-		what, msg = shown(what), shown(msg) // both can hold a text of a repository, a run or the engine
+	say := func(level, what, msg string) { // msg may have line breaks of ygg's own
 		if level == "fix" {
 			shell.Tell(c.out, "fix: %s\n", msg)
 			return
@@ -56,6 +55,8 @@ func (c *command) doctor(args []string) int {
 			bad = true
 		}
 	}
+	// Both can hold a text of a repository, a run or the engine.
+	report := func(level, what, msg string) { say(level, shown(what), shown(msg)) }
 	read := readOnce()
 	rootOnly := f.set["root"] && !f.set["project"] && !f.host && !f.gpu // an instance root alone: its tree, no runs
 	if err := misplacedConfig(f, rootOnly, read); err != nil {
@@ -63,10 +64,10 @@ func (c *command) doctor(args []string) int {
 		return ExitRefused
 	}
 	if rootOnly {
-		c.checkProject(f, f.project, read, report, true)
+		c.checkProject(f, f.project, read, say, report, true)
 		return exit(bad)
 	}
-	all := !f.host && !f.gpu && !f.models && !f.set["project"] // no section flag: every section
+	all := !f.host && !f.gpu && !f.set["project"] // no section flag: every section
 	if all || f.host {
 		c.checkHost(f.config, f.set["config"], read, report)
 	}
@@ -75,7 +76,7 @@ func (c *command) doctor(args []string) int {
 		if f.set["config"] {
 			cfg = f.config
 		}
-		if why := c.checkGPU(cfg, read, report); why != "" {
+		if why := c.checkGPU(cfg, f.gpu, read, report); why != "" {
 			if all {
 				report("SKIP", "gpu", "skipped: "+why)
 			} else {
@@ -84,25 +85,11 @@ func (c *command) doctor(args []string) int {
 			}
 		}
 	}
-	if all || f.models {
-		cfg := ""
-		if f.set["config"] {
-			cfg = f.config
-		}
-		if why := c.checkModelServer(cfg, read, report); why != "" {
-			if all {
-				report("SKIP", "models", "skipped: "+why)
-			} else {
-				report("ERROR", "models", "cannot run: "+why)
-				cannot = true
-			}
-		}
-	}
 	if all || f.set["project"] {
 		dir, err := projects.Find(f.project)
 		switch {
 		case err == nil:
-			c.checkProject(f, dir, read, report, false)
+			c.checkProject(f, dir, read, say, report, false)
 		case all:
 			report("SKIP", "project", "skipped: "+err.Error())
 		default:
@@ -147,7 +134,7 @@ func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 		if rootOnly {
 			return nil // an instance root alone reads no config
 		}
-		section := f.host || f.gpu || f.models
+		section := f.host || f.gpu
 		if _, err := projects.Find(f.project); err != nil || section && !f.set["project"] {
 			paths = nil // the project section does not run
 		}
@@ -168,7 +155,7 @@ func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 // checkProject is the project section: the config, the tree, the roles, realms, graphs, budget, grader and sandbox,
 // then the runs, those in copies too, the ledger and the unfinished bumps. With rootOnly it checks the tree at --root
 // alone.
-func (c *command) checkProject(f *flags, project string, read configReader, report func(level, what, msg string), rootOnly bool) {
+func (c *command) checkProject(f *flags, project string, read configReader, say, report func(level, what, msg string), rootOnly bool) {
 	var factory *schema.Factory
 	path := f.config
 	if !rootOnly || f.set["config"] {
@@ -177,7 +164,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 				path = found // the work folder's, as ygg run takes it; a refusal here leaves f.config, and checkConfig says why
 			}
 		}
-		factory = checkConfig(path, read, report)
+		factory = checkConfig(path, read, say, report)
 	}
 	var choices []schema.Choice // of an agent and a model, that a run could use
 	var pins *schema.Umbrella   // the project file
@@ -194,6 +181,11 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 		choices = choicesOf(factory, graphs)
 		c.checkCredentials(factory, choices, report)
 		c.checkEndpoints(path, factory, report)
+		for _, name := range endpointsOf(factory, choices) {
+			if err := run.RefusedServer(factory.Endpoints[name]); err != nil {
+				report("WARN", "endpoints."+name, "a run that takes a model there is refused: "+err.Error())
+			}
+		}
 	}
 	root := f.root
 	if root == "" {
@@ -215,7 +207,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 	all, hidden, _ := runsOf(project) // an error is of the runs in place, which are read below
 	settled := false                  // no containers of a bump hold a product: git in a product is safe only when this is true
 	if factory != nil {
-		checkRealms(factory, report)
+		checkRealms(factory, choices, report)
 		checkGraphs(path, factory, pins, project, report)
 		checkBudget(factory, report)
 		checkGrader(factory, report)
@@ -339,14 +331,15 @@ func exit(bad bool) int {
 	return ExitDone
 }
 
-func checkConfig(path string, read configReader, report func(level, what, msg string)) *schema.Factory {
-	f, _, err := read(path)
+// checkConfig reads the config. The reason why one is refused can be lines to copy, so say prints it with its own line breaks.
+func checkConfig(path string, read configReader, say, report func(level, what, msg string)) *schema.Factory {
+	f, data, err := read(path)
 	if err != nil {
 		var ce *schema.CapsError
 		if errors.As(err, &ce) {
 			report("ERROR", "caps", err.Error())
 		} else {
-			report("ERROR", "config", err.Error())
+			say("ERROR", "config", refusal(path, data, err))
 		}
 		return nil
 	}
@@ -354,10 +347,56 @@ func checkConfig(path string, read configReader, report func(level, what, msg st
 	return f
 }
 
+// refusal is the text of err, which refused the config data at path, as doctor prints it: with the line breaks of the
+// refusal itself, and with none that a word of the config or the path brought. To tell them apart, the same config is read
+// again with every word as shown prints it: no line break in what is said then is of a word. When that says anything else, all is on one line.
+func refusal(path string, data []byte, err error) string {
+	line := shown(err.Error())
+	var doc any
+	if yaml.Unmarshal(data, &doc) != nil || !showWords(&doc) {
+		return line
+	}
+	again, bad := yaml.Marshal(doc)
+	if bad != nil {
+		return line
+	}
+	if _, same := schema.ParseFactory(shown(path), again, adapters.All); same != nil && shown(same.Error()) == line {
+		return same.Error()
+	}
+	return line
+}
+
+// showWords makes each text in doc, a document of YAML, one that shown leaves as it is. It is false for a document with a key that is no text.
+func showWords(doc *any) bool {
+	switch v := (*doc).(type) {
+	case string:
+		*doc = shown(v)
+	case []any:
+		for i := range v {
+			if !showWords(&v[i]) {
+				return false
+			}
+		}
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, value := range v {
+			if !showWords(&value) {
+				return false
+			}
+			out[shown(key)] = value
+		}
+		*doc = out
+	case map[any]any:
+		return false
+	}
+	return true
+}
+
 // checkRealms says which realm leaves the store holds and at which versions, and that each loads: a realm
 // a project pins must load at the pinned version, or its runs stop before they start (change
-// realm-leaf-naming). A config with no realms section is fine: a project just can't pin a realm leaf.
-func checkRealms(f *schema.Factory, report func(level, what, msg string)) {
+// realm-leaf-naming). One that a run with a gateway refuses is a warning, when a choice needs a gateway. A config with no
+// realms section is fine: a project just can't pin a realm leaf.
+func checkRealms(f *schema.Factory, choices []schema.Choice, report func(level, what, msg string)) {
 	if f.Realms == nil {
 		report("WARN", "realms", "no realms section: a project can't pin a realm leaf")
 		return
@@ -368,6 +407,7 @@ func checkRealms(f *schema.Factory, report func(level, what, msg string)) {
 		return
 	}
 	var found []string
+	needed, refused := len(endpointsOf(f, choices)) > 0, false
 	for _, e := range entries {
 		dir := filepath.Join(f.Realms.Dir, e.Name())
 		if _, err := os.Stat(filepath.Join(dir, "pack.yaml")); err != nil {
@@ -382,7 +422,20 @@ func checkRealms(f *schema.Factory, report func(level, what, msg string)) {
 			report("ERROR", "realms", fmt.Sprintf("%s holds the realm %s, so a project can't pin %s", dir, r.Name, e.Name()))
 			continue
 		}
+		if err := run.RefusedRealm(f, r); needed && err != nil {
+			report("WARN", "realms", "a run with a gateway refuses it: "+err.Error())
+			refused = true
+			continue
+		}
+		if err := run.RefusedService(f, r); needed && err != nil { // a sandbox has those of a runtime realm only when a leaf needs them
+			report("WARN", "realms", "a run with a gateway refuses it when a sandbox has the service: "+err.Error())
+			refused = true
+			continue
+		}
 		found = append(found, r.Name+" "+r.Version)
+	}
+	if len(found) == 0 && refused {
+		return
 	}
 	if len(found) == 0 {
 		report("ERROR", "realms", f.Realms.Dir+" holds no realm leaf")

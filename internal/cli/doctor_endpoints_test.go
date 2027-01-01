@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 )
 
 // endpointLines are the lines of doctor's output about the endpoints, less those about where a credential comes from.
@@ -38,6 +40,14 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 	gone := listAt(t, "<html>")
 	elsewhere := listOn(t, "127.0.0.2", `{"data": [{"id": "a", "meta": {"n_ctx": 8192}}]}`)
 	model := func(name, more string) string { return name + ": { context: 8192, output: 1024" + more + " }" }
+	path := func(model string) string {
+		return "WARN  endpoints.home.models." + model + ".as: it looks like the path of a file, which the ledger and the views of a run then show: " +
+			"give the model a name of its own at the server (--alias of llama-server, --served-model-name of vLLM), and write that"
+	}
+	folders := func(model string) string {
+		return "OK    endpoints.home.models." + model + ".as: it has the form of a file's path, so a redacted report hides it. If it is the server's own name for the model, nothing is to be done. " +
+			"If it is a path: give the model a name of its own at the server (--alias of llama-server, --served-model-name of vLLM), and write that"
+	}
 	for _, c := range []struct {
 		name, entry string
 		want        []string
@@ -62,6 +72,14 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 				"WARN  endpoints.home: a run refuses its url, which leads to this machine by another name: write localhost or 127.0.0.1 as its host",
 				"OK    endpoints.home: its list has the models of its entry (1)",
 			}},
+		{"names that are paths", "home: { url: '" + gone + "', paid: false, models: { " + strings.Join([]string{model("a", ", as: /srv/made-up/a.gguf"), model("b", ", as: weights/b.GGUF"),
+			model("c", `, as: 'C:\\made-up\\c'`), model("d", ", as: ./d"), model("e", ", as: made-up/e"), model("f", ", as: f.gguf"), model("g", ", as: ~/g"),
+			model("i", ", as: 'C:/made-up/i'"), model("j", ", as: models/made-up/j-safetensors"),
+			model("k", ", as: '@cf/made-up/k'"), model("l", ", as: models/made-up/l.gguf:latest")}, ", ") + " } }",
+			[]string{path("a"), path("b"), path("c"), path("d"), path("g"), path("i"), folders("j"), folders("k"), path("l"),
+				"WARN  endpoints.home: its models are not checked: its answer is no list of models: is its url that of a server which speaks openai?"}},
+		{"a name of openrouter's that looks like one", "openrouter: { models: { " + model("a", ", as: made-up/a.gguf, price: { input: 1, output: 2 }") + " } }",
+			[]string{"WARN  endpoints.openrouter.models.a: the list of the endpoint does not have it, so nothing of it is checked: its as must be the name in the list, which ygg endpoint models openrouter --config CONFIG prints"}},
 		{"claude", "claude: {}",
 			[]string{"SKIP  endpoints.claude: its models are not checked: it gives its list only with a credential, and ygg sends none for a list"}},
 		{"one that wants a credential, and has none", "home: { url: '" + closed + "', paid: false }",
@@ -106,8 +124,8 @@ func TestDoctorWarnsOfAnEndpoint(t *testing.T) {
 			if got := endpointLines(strings.ReplaceAll(out, "--config "+config, "--config CONFIG")); !slices.Equal(got, c.want) {
 				t.Errorf("lines\n%s\nwant\n%s\nin\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"), out)
 			}
-			if strings.Contains(out, "models.example") || strings.Contains(out, "rack.example") || strings.Contains(out, "127.0.0.2") {
-				t.Errorf("an address is in\n%s", out)
+			if strings.Contains(out, "models.example") || strings.Contains(out, "rack.example") || strings.Contains(out, "127.0.0.2") || strings.Contains(out, "/srv/made-up") {
+				t.Errorf("an address or a path is in\n%s", out)
 			}
 		})
 	}
@@ -174,7 +192,6 @@ func TestDoctorChecksWhatAGraphAndReplaceChoose(t *testing.T) {
 		source = "endpoints.home.credential: from the environment (HOME_TOKEN)"
 		named  = "default_graph: flows/site\n"
 		looked = "SKIP  graphs: of the graphs of libraries, doctor looks at flows/site, which the config names. To see who does the steps of another: ygg run --dry-run --graph '<library>/<graph>' --project "
-		refuse = "WARN  graphs: flows/site: a run of it is refused: the step web-eye: this build of ygg cannot reach the endpoint home for opencode yet"
 		blind  = "roles:\n  reviewer: { agent: opencode, model: blind }\n"
 		seer   = "roles:\n  reviewer: { agent: opencode, model: seer }\n"
 	)
@@ -182,7 +199,7 @@ func TestDoctorChecksWhatAGraphAndReplaceChoose(t *testing.T) {
 		name, graph, config string
 		want, not           []string
 	}{
-		{"the graph chooses one that reads none", blind, named, []string{unread, source, looked, refuse}, nil},
+		{"the graph chooses one that reads none", blind, named, []string{unread, source, looked}, nil},
 		{"named by its parameters alone", blind, "params: { flows/site: {} }\n", []string{unread, source, looked}, nil},
 		{"the graph chooses one that reads them", seer, named, []string{source, looked}, []string{unread}},
 		{"replace chooses another for the graph's", seer, "replace: { flows/site: { reviewer: { agent: opencode, model: blind } } }\n", []string{unread, source, looked}, nil},
@@ -277,7 +294,7 @@ func TestDoctorChecksThePlaceOfARole(t *testing.T) {
 		{"a name that has the endpoint choose", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { as: 'acme-merger/hush:online', context: 8192, output: 1024 } } } }\n",
 			"ERROR role reviewer: opencode with blind: endpoints.home.models.blind.as: has :online"},
 		{"a second endpoint that can", "privacy: strict\nendpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } }, own: { url: '" + url + "', paid: false, private: true, models: { blind: { context: 8192, output: 1024 } } } }\n",
-			"ERROR role reviewer: this build of ygg cannot reach the endpoint "},
+			""},
 		{"a library that the config lacks", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\ndefault_graph: flow/site\nlibraries: { flows: { dir: /none } }\n",
 			"WARN  graphs: flow/site: not looked at: the config has no library flow, only flows"},
 		{"with no libraries at all", "endpoints: { home: { url: '" + url + "', paid: false, models: { blind: { context: 8192, output: 1024 } } } }\nreplace: { flow/site: { reviewer: { agent: opencode, model: blind } } }\n",
@@ -292,7 +309,7 @@ func TestDoctorChecksThePlaceOfARole(t *testing.T) {
 			dir, config := project(t, "script.yaml", paid)
 			put(t, config, c.config+strings.Replace(read(t, config), "roles:\n", "roles:\n  reviewer: { agent: opencode, model: blind }\n", 1))
 			out := doctorWith(t, nil, "--project", dir, "--config", config)
-			if !strings.Contains(out, c.want) {
+			if !strings.Contains(out, c.want) || c.want == "" && strings.Contains(out, "role reviewer") {
 				t.Errorf("no %q in\n%s", c.want, out)
 			}
 			if strings.Contains(out, "acme-merger") {
@@ -312,5 +329,92 @@ func TestDoctorPrintsTheProjectAndTheConfigItWasAskedAbout(t *testing.T) {
 		if want := "ygg run --dry-run --graph '<library>/<graph>' --project " + dir + " --config " + config + "\n"; !strings.Contains(out, want) {
 			t.Errorf("%s: no %q in\n%s", flag, want, out)
 		}
+	}
+}
+
+// The image is looked for as soon as an endpoint of any kind could serve a role, and for no config whose roles need none.
+//
+// serial: stubEngine sets YGG_HOME and PATH.
+func TestDoctorAsksForTheGatewaysImage(t *testing.T) {
+	log := stubEngine(t)
+	stubSays(t, log, "no-gateway-image", "x")
+	dir, _ := project(t, "script.yaml", "")
+	config := filepath.Join(t.TempDir(), "factory.yaml")
+	model := "models: { made-up: { context: 8192, output: 1024"
+	for name, c := range map[string]struct {
+		endpoint, role string
+		wanted         bool
+	}{
+		"claude":                   {"claude: {}", "{ agent: claude-code, model: sonnet }", true},
+		"openrouter":               {"openrouter: { " + model + ", price: { input: 1, output: 2 } } } }", "{ agent: opencode, model: made-up }", true},
+		"a server elsewhere":       {"home: { url: 'https://models.example/v1', paid: false, " + model + " } } }", "{ agent: pi, model: made-up }", true},
+		"a server of this machine": {"home: { url: 'http://127.0.0.1:1/v1', paid: false, " + model + " } } }", "{ agent: opencode, model: made-up }", true},
+		"no role that needs one":   {"home: { url: 'http://127.0.0.1:1/v1', paid: false, " + model + " } } }", "{ agent: scripted, model: none }", false},
+	} {
+		put(t, config, "endpoints:\n  "+c.endpoint+"\nroles:\n  builder: "+c.role+"\n"+strings.Replace(paid, "unix:///run/ygg-no-engine.sock", cleanEngine, 1))
+		_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
+		if got := strings.Contains(out, "ERROR gateway: the image "+gleipnir.Image()+" is missing; build it: ygg sandbox build "); got != c.wanted {
+			t.Errorf("%s: asked for: %v, want %v\n%s", name, got, c.wanted, out)
+		}
+	}
+}
+
+// A realm that every run with a gateway refuses is not called good, and neither is a server of this machine that no socket
+// can lead to: both by the functions of the run.
+//
+// serial: sets XDG_RUNTIME_DIR.
+func TestDoctorSaysWhatTheGatewaysOfARunWouldRefuse(t *testing.T) {
+	ownRuntime(t)
+	good := os.Getenv("XDG_RUNTIME_DIR")
+	store := t.TempDir()
+	for name, egress := range map[string]string{"closed": "proxy.golang.org", "open": "models.example"} {
+		if err := os.Mkdir(filepath.Join(store, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(store, name, "pack.yaml"), "name: "+name+"\nversion: 0.1.0\nsandbox:\n  stack: "+nodeStack+"\n  egress: ["+egress+"]\n")
+	}
+	if err := os.Mkdir(filepath.Join(store, "serves"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(store, "serves", "pack.yaml"), "name: serves\nversion: 0.1.0\nservices:\n  rack:\n    image: "+pgImage+"\n    ports: [5432]\n")
+	const (
+		service  = "WARN  realms: a run with a gateway refuses it when a sandbox has the service: the realm serves has a service with the name of the host of endpoints.rack, "
+		refused  = "WARN  realms: a run with a gateway refuses it: the realm open opens the host of endpoints.far to a sandbox"
+		noSocket = "WARN  endpoints.near: a run that takes a model there is refused: the socket of a model server: XDG_RUNTIME_DIR is not set"
+		long     = "WARN  endpoints.near: a run that takes a model there is refused: the socket of a model server: "
+		both     = " (closed 0.1.0, open 0.1.0, serves 0.1.0)"
+	)
+	for name, c := range map[string]struct {
+		role, runtime string
+		want, not     []string
+	}{
+		"a realm that opens a host": {"{ agent: opencode, model: made-up }", good, []string{refused, service, "OK    realms: " + store + " (closed 0.1.0)"}, []string{"a model there is refused"}},
+		"no runtime folder":         {"{ agent: opencode, model: made-up }", "", []string{refused, noSocket}, []string{"endpoints.far: a run"}},
+		"too long a path":           {"{ agent: opencode, model: made-up }", "/" + strings.Repeat("r", 100), []string{long}, nil},
+		"no role needs a gateway":   {"", "", []string{"OK    realms: " + store + both}, []string{"is refused", "refuses it"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_RUNTIME_DIR", c.runtime)
+			dir, config := project(t, "script.yaml", paid)
+			server := func(url string) string {
+				return "{ url: '" + url + "', paid: false, models: { made-up: { context: 8192, output: 1024 } } }\n"
+			}
+			if c.role != "" {
+				c.role = "  reviewer: " + c.role + "\n"
+			}
+			put(t, config, "endpoints:\n  near: "+server("http://127.0.0.1:1/v1")+"  far: "+server("https://models.example/v1")+"  rack: "+server("http://rack:8000/v1")+"realms:\n  dir: "+store+"\n"+
+				strings.Replace(read(t, config), "roles:\n", "roles:\n"+c.role, 1))
+			out := doctorWith(t, nil, "--project", dir, "--config", config)
+			for _, want := range c.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("no %q in\n%s", want, out)
+				}
+			}
+			for _, not := range append(c.not, "models.example") {
+				if strings.Contains(out, not) {
+					t.Errorf("%q in\n%s", not, out)
+				}
+			}
+		})
 	}
 }

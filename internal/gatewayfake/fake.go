@@ -28,6 +28,8 @@ type Engines struct {
 	Fail func(endpoint string) error
 	// Status, when not 0, is the status of the provider's last answer to each session; 401 also rejects the token.
 	Status int
+	// Spent, if set, is what an endpoint that is not claude says of the one request of each session, and of each small one.
+	Spent *gateway.Spent
 	// OnBegin, if set, sees each session that begins.
 	OnBegin func()
 
@@ -45,9 +47,6 @@ type Engines struct {
 }
 
 var _ gateway.Engines = (*Engines)(nil)
-
-// Serves implements gateway.Engines: the stand-in serves every endpoint.
-func (*Engines) Serves(string) bool { return true }
 
 // HasImage implements gateway.Engines.
 func (e *Engines) HasImage(context.Context, string, sandbox.Config) (bool, error) {
@@ -148,7 +147,11 @@ func (r *running) Small(_ context.Context, program, model, effort string) (*gate
 	r.e.mu.Lock()
 	defer r.e.mu.Unlock()
 	r.e.Smalls = append(r.e.Smalls, strings.TrimSpace(strings.Join([]string{r.name, program, model, effort}, " ")))
-	return &gateway.Small{Model: model, Program: program, Effort: effort, Passed: true, Status: 200}, nil
+	small := &gateway.Small{Model: model, Program: program, Effort: effort, Passed: true, Status: 200}
+	if r.e.Spent != nil {
+		small.Size, small.Spent = sentBytes, r.e.Spent
+	}
+	return small, nil
 }
 
 func (r *running) Rejected() <-chan struct{} { return r.rejected }
@@ -185,6 +188,9 @@ func (r *running) Close() error {
 	return nil
 }
 
+// sentBytes is the size of each request that was paid.
+const sentBytes = 1000
+
 type try struct {
 	r           *running
 	placeholder string
@@ -203,6 +209,10 @@ func (t *try) Finish(context.Context) gateway.Report {
 	}
 	last := &gateway.Answer{Path: "/v1/messages", Status: status}
 	rep := gateway.Report{Ended: &gateway.Ended{Last: last}, Last: last}
+	if spent := t.r.e.Spent; spent != nil {
+		last.Size, last.Spent = sentBytes, spent
+		rep.Asked, rep.Sent = true, []gateway.Sent{{Answer: *last, N: 1}}
+	}
 	if status == 401 {
 		t.r.reject()
 		rep.Rejected = true

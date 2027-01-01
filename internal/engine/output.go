@@ -164,7 +164,8 @@ func sessionWithOutput[T any](ctx context.Context, r *run.Run, sp sessionSpec) (
 			return zero, res, ev, failure
 		}
 		if err := r.Log(gungnir.Event{Name: gungnir.EventOutputRepaired, Node: sp.key, Attempt: ev.Attempt, Role: sp.role,
-			Adapter: ev.Adapter, Model: ev.Model, Result: fmt.Sprintf("the output is a valid %s", sp.output), Note: string(sp.output)}); err != nil {
+			Adapter: ev.Adapter, Model: ev.Model, Endpoint: ev.Endpoint, EndpointModel: ev.EndpointModel, Paid: ev.Paid,
+			Result: fmt.Sprintf("the output is a valid %s", sp.output), Note: string(sp.output)}); err != nil {
 			return zero, res, ev, err
 		}
 	}

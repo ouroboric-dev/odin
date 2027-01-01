@@ -156,7 +156,7 @@ func TestDoctorOfTheHostRefusesACredentialCommandInsideARepository(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Setenv("YGG_HOME", home)
-	for _, args := range [][]string{{"doctor", "--host"}, {"doctor", "--gpu", "--config", config}, {"doctor", "--models"}} {
+	for _, args := range [][]string{{"doctor", "--host"}, {"doctor", "--gpu", "--config", config}, {"doctor", "--gpu"}} {
 		code, out, errOut := ygg(t, args...)
 		wantRefusal(t, code, out+errOut, line, marker)
 	}
@@ -248,7 +248,7 @@ func TestDoctorOfTheHostReadsAConfigOnAPipeOnce(t *testing.T) {
 	dir, _ := project(t, "script.yaml", "")
 	doctor := func(config string) (int, string) {
 		g.out.Reset()
-		code := g.cmd.doctor([]string{"--host", "--gpu", "--models", "--project", dir, "--config", config})
+		code := g.cmd.doctor([]string{"--host", "--gpu", "--project", dir, "--config", config})
 		return code, g.out.String()
 	}
 	wantCode, want := doctor(g.config)

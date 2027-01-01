@@ -119,12 +119,21 @@ func (c *command) trackerEnvValues(path string) func(context.Context, schema.Fac
 // when what it names is unknown: it does not load, a command of it fails, it lies in a project and changed or is gone, or
 // it is gone and the operator gives none in its place. An earlier one like that is a warning. One outside every project
 // that changed gives what it names now; an earlier one in a project does not, since a session may have written it.
+// A run from before endpoints is an error too, whatever its config is now.
 // learnt is called once every config is taken, before any credential is asked for.
 func (c *command) hiddenValues(project, id, config string, learnt func()) ([]string, error) {
 	const not = "the report is not written: what to hide is unknown: "
 	s, err := run.LoadState(run.Dir(project, id))
-	if err != nil && config == "" {
-		return nil, fmt.Errorf("the config of run %s is unknown, so what to hide is too; give it with --config: %w", id, err)
+	// The run itself says that it is from before endpoints: by now the config can be a new one.
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf(not+"whether the run is from before endpoints is unknown: %w", err)
+	case !s.SinceEndpoints:
+		way := "The ygg from before endpoints can still write it"
+		if s.Steps != nil { // which that one never wrote
+			way = "This ygg has taken the run up since, so the one from before endpoints cannot read it either"
+		}
+		return nil, fmt.Errorf(not+"run %s is from before endpoints, and its records can hold credentials that only a config of that time named, which this ygg cannot ask for. %s", id, way)
 	}
 	var must, may, unsure []string // the configs that have to give their values, those that need not, and what is missing
 	named := ""
@@ -134,12 +143,9 @@ func (c *command) hiddenValues(project, id, config string, learnt func()) ([]str
 			named = fmt.Sprintf("%x", sha256.Sum256(data))
 		}
 	}
-	switch {
-	case err != nil:
-		unsure = append(unsure, "its run.json cannot be read")
-	case s.ConfigPath == "":
+	if s.ConfigPath == "" {
 		unsure = append(unsure, "it recorded no config")
-	default:
+	} else {
 		used := append(slices.Clone(s.EarlierConfigs), run.UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256})
 		for i, u := range used {
 			current, copied := i == len(used)-1, named != "" && named == u.SHA256

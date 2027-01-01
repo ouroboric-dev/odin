@@ -14,7 +14,7 @@ func (r *Run) scopedRefused(state *record, events []gungnir.Event) {
 		node    string
 		attempt int
 	}
-	slugs := taskSlugs(state)
+	slugs := taskSlugs(state.Features)
 	layer := map[string]string{}
 	for _, f := range state.Features {
 		layer[f.Slug()] = f.Layer

@@ -45,10 +45,7 @@ func (c *command) dryRun(f *flags, o run.Options, inPlace bool) int {
 	for _, l := range append(table.Lines(), table.Notes...) {
 		shell.Tell(c.out, "%s\n", l)
 	}
-	if table.Refused != "" {
-		shell.Tell(c.out, "ygg run would refuse this today: %s\n", table.Refused)
-	}
-	shell.Tell(c.out, "Nothing was started. This looked at the config, the steps of the graph and their places alone. "+
+	shell.Tell(c.out, "Nothing was started. This looked only at the config, the steps of the graph, their places, and the hosts that the realms of the project open. "+
 		"A run can still be refused for its brief, its item, its design or its resources, for a prompt or a repository that the graph names, for a realm or for a credential.\n")
 	return ExitDone
 }

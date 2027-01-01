@@ -133,3 +133,26 @@ func TestAnEntryWithANegativeBilledUSDStopsTheCount(t *testing.T) {
 		t.Error("a line with a negative billed_usd was counted")
 	}
 }
+
+// The marks of the day: an entry does not say that its billed part is an estimate, and its cost does. An exact bill beside
+// a subscription's figure is no estimate.
+func TestTheDayMarksWhatWasBilled(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		second gungnir.Usage
+		want   bool
+	}{
+		"beside a subscription's figure": {gungnir.Usage{CostUSD: 4, CostEstimated: true}, false},
+		"beside a guess that is billed":  {gungnir.Usage{CostUSD: 1, CostEstimated: true, BilledUSD: 1}, true},
+	} {
+		j := journal(t, time.Now())
+		for _, u := range []gungnir.Usage{{CostUSD: 0.25, BilledUSD: 0.25}, c.second} {
+			if err := j.Append(Entry{Run: "r", Node: "n", Usage: u}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if day, err := j.Today(); err != nil || !day.CostEstimated || day.BilledEstimated != c.want {
+			t.Errorf("%s: %+v, %v; want the billed part marked: %v", name, day, err, c.want)
+		}
+	}
+}

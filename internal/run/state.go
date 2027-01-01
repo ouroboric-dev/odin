@@ -126,6 +126,7 @@ type State struct {
 	Steps           map[string]StepRecord     `json:"steps,omitempty"`             // by the step's name; none for a run that an older ygg started
 	Serve           *ServeRecord              `json:"serve,omitempty"`             // nil when neither --serve nor the config said it, and for an older run
 	Endpoints       map[string]EndpointRecord `json:"endpoints,omitempty"`         // those that serve the steps, by name; none for an older run
+	SinceEndpoints  bool                      `json:"since_endpoints,omitempty"`   // the ygg that started the run knew endpoints: written at the start alone, so a run from before them never has it, also when it is taken up again
 	Root            string                    `json:"root"`                        // the tree's root: the project, or an umbrella above it
 	ProjectPath     string                    `json:"project"`                     // the project's path from the root
 	Leaves          map[string]LeafRecord     `json:"leaves"`                      // leaf path from the project: the run's branch and checkpoint in it
@@ -192,6 +193,8 @@ type State struct {
 	// a run that is done ends with them.
 	GatewayWarnings     []string `json:"gateway_warnings,omitempty"`
 	GatewayWarningsLeft int      `json:"gateway_warnings_left,omitempty"` // refusals and failed requests past those, which may repeat one
+	// UnseenUSD is the part of the billed dollars that is an estimate for requests that may have been open when a gateway ended.
+	UnseenUSD float64 `json:"unseen_usd,omitempty"`
 }
 
 // PartRecord is a part of the plan and how far it is with the others (change changes-across-repositories, R11). It is the one record

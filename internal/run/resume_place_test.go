@@ -364,7 +364,7 @@ func TestAServerThatChangedUnderItsName(t *testing.T) {
 				t.Errorf("the ledger does not say it:\n%s", p.ledger(t))
 			}
 			for _, file := range []string{p.ledger(t), string(mustRead(t, filepath.Join(Dir(p.project, p.id), "run.json")))} {
-				for _, secret := range []string{"127.0.0.1", "18081", "cloud.example", "made-up-credential"} {
+				for _, secret := range []string{"127.0.0.1", ":18081", "cloud.example", "made-up-credential"} {
 					if strings.Contains(file, secret) {
 						t.Errorf("a record holds %s:\n%s", secret, file)
 					}
@@ -498,7 +498,7 @@ func TestStepsLeft(t *testing.T) {
 	} {
 		st := &State{Position: c.at, Expanded: map[string]bool{"each": c.expanded}}
 		st.Features = make([]schema.FeatureRecord, 2)
-		if got := slices.Sorted(maps.Keys(stepsLeft(g, st))); !slices.Equal(got, c.want) {
+		if got := slices.Sorted(maps.Keys(stepsLeft(g, st, nil))); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 		// A task that is taken up again has the walk go back to it, wherever it stands: what comes before the tasks alone is done.

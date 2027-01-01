@@ -65,7 +65,7 @@ func (w *rmWorld) add(t *testing.T, project string, r rmRun) string {
 	if r.config != "" {
 		config = `,"config_path":"` + r.config + `"`
 	}
-	rmWrite(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+r.id+`","status":"`+r.status+`"`+times+leaves+config+`}`)
+	rmWrite(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+r.id+`","status":"`+r.status+`","since_endpoints":true`+times+leaves+config+`}`)
 	rmWrite(t, filepath.Join(dir, "outputs", "plan.json"), "{}")
 	rmWrite(t, filepath.Join(dir, "lock"), "")
 	rmWrite(t, run.RunsLock(project), "")

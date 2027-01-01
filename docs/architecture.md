@@ -444,8 +444,39 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Keeps the records of a run in the project that it works in: a commit that holds `.factory` as anything but a folder, or a link or a
   repository in it, is refused (`run.CheckRecords`), the start commit before a copy is made and `HEAD` for a run in place. In place, a link that git
   does not have may lead out of the project, and not to another place in it.
+- Writes no address of an endpoint into a line (`address.go`): when a session fails, the endpoint's URL, its host with the
+  port and its host alone are cut out of the words that it failed with. The loopback host alone stays, since many texts
+  name this machine. The words of a session that succeeded, and its transcript, are not changed.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session at a `paid` endpoint
-  (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
+  (`withCost`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing. The name of
+  a model decides nothing.
+- Adds up what a session cost (`money.go`; change model-endpoints, R29). Claude Code's own figure stays. At any other
+  endpoint it is the sum over the requests that the gateway reported, and the cost that the program printed is in no sum:
+  - At `openrouter` a request costs what was reported, and its tokens at the price of the entry when no cost was. At an
+    endpoint of the operator's own it is always the tokens at that price, so a server that reports a cost of 0 switches off
+    no cap. An endpoint that is not paid shows what the session would have cost, when its entry has a price.
+  - Without these figures the request counts one token for each byte, up to the entry's `context`, and the answer the
+    entry's `output`. This is nearly always too high. It holds for an answer that began with a 2xx, also one that was cut,
+    and for a connection that broke before a status. A server that reports 0 tokens has reported none.
+  - An error status costs nothing, unless the provider reports a cost. So does a request that was never sent.
+  - When the gateway ended while the session ran, or gave no report, a request can be missing. The larger counts then: the
+    reports, or the tokens that the program printed at the entry's price. One request more is counted as an estimate, as
+    large as the largest of the session, since neither of the two has a request that was open at that moment. Whether one
+    was, and whether there were more, `ygg` cannot know. The ledger (`budget_warning`) and the terminal say it once for each
+    such session, with the endpoint and, where it is paid, the dollars, and a cap in dollars that stops the run says how much this run counted so.
+  - All but a reported cost marks the session as an estimate. What was billed has a mark of its own
+    (`Usage.BilledEstimated`): a sum that a provider reported is no estimate because of another cost beside it. The spend
+    journal does not hold that mark, which an older `ygg` would refuse; an entry is of one place, so its cost says it.
+  - The tokens of a session are those that the gateway reported when they are more than the program said: at a server that is
+    not paid, the caps in tokens are the only ones. The turns stay the program's. `max_tokens` of a node counts what the
+    program says while it runs.
+  - A `ygg` that is killed while a session runs counts nothing of that session. The run's `gateway.jsonl` has its requests.
+  - The gateway's own request after a 401 is counted with the session whose report has it, at the price of the model that it was
+    sent for, and on top of the larger of the two. Each small request before the first session is an entry of the spend journal,
+    `small-requests`, and a line of the ledger, `small_request`: the agent, the model, the place and the effort, the tokens and
+    dollars of all its tries, and how it ended, as `passed`, a status or a word of the schema, never a server's words. They
+    count, and `run.json` is saved, before any session goes on. When they reach a cap, no session starts, also none that waited beside the first. One with no figures
+    counts its size and the 16 tokens of answer that it asks for at most. An error status costs nothing here too.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A
   loop node is Jormungandr's loop with Odin's steps: sessions, checks, ledger lines and `run.json`.
 - Loads the graph pack and the realm leaves (change realm-leaf-naming, Voluspa): `--graph` names the
@@ -889,7 +920,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   In a run that goes on, `steps` says what a step uses from now on, and the ledger what each session used. A run that is
   done is never rewritten from the config of today: a grade leaves its steps, its places and its config as they were, and
   adds the config that it read to `earlier_configs`.
-  `ygg view metrics`, the experiment record and the view of a run have the choice of each step from there. The effort of a
+  `ygg view metrics`, the experiment record, a comparison and the view of a run take what a step used from the ledger, and
+  from `steps` only the effort, which no line has, and what no session of the step says (`metrics.Choices`). A step that
+  had several choices has the last in the record, with a warning that names them all. The effort of a
   role is that of its steps; only for a run with no `steps` is it read from the config.
 - Keeps the places of a run that goes on (`internal/run/resume_place.go`): a resume, an answer or a retry reads the agent and
   the model of each step again, with `replace`, and serves each step at the endpoint that `run.json` recorded. The config's
@@ -934,8 +967,6 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   - A `--serve` for a config that did not load when the credentials were taken is refused, also when it loads since.
   - The session's task has the endpoint's own name of the model, and the endpoint's path in `Task.Gateway.URL`. The ledger
     and `run.json` have the common name.
-  - The gateway of today serves the endpoint `claude` alone (`gateway.Engines.Serves`), so a run with a step elsewhere is
-    refused at the same point.
 - Prints a table of the steps after a run started, before its first session (`internal/run/table.go`): the agent, the
   model, the endpoint, the context and the longest answer there, the effort as it is sent, and whether its sessions are
   billed by use. Below it stands what a person should know: a step that may get pictures where its model reads none (the
@@ -944,8 +975,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - `ygg run --dry-run` prints that table and starts nothing (`run.Look`). It refuses what a run refuses for its config, its
   graph and its places, and makes no copy, run folder or container, asks for no credential and leaves no process that
   waits. The project's pin of a graph or of libraries counts, as for a run, which is refused for it before the project is
-  copied (`readGraph`). It does not look at the brief, the item, the design, the resources, the prompts and repositories that
-  the graph names, the realms or the credentials, and says so. With `--json` it also gives the
+  copied (`readGraph`). It refuses too what the gateways of the run would, by the functions of a run (`run.RefusedRealm`,
+  `run.RefusedServer`): a realm that the project pins, or the graph's own pack, which opens the host of an endpoint, a service with such a name in the realm of a leaf, and a server on this
+  machine when the runtime folder cannot hold its socket. It does not read the umbrellas below the project. It does not look at the brief, the item, the design, the resources, the prompts and repositories that
+  the graph names, the rest of the realms or the credentials, and says so. With `--json` it also gives the
   other endpoints that could serve each step, and how many of its sessions may run side by side. A run that only this
   build of `ygg` cannot do yet is shown, with the reason why it would be refused.
 - Builds the adapter of each step in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
@@ -1473,8 +1506,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   prints the tag of the model server's image without building it (the tag `build` with the same value prints: another
   architecture gives another tag), and `ygg models build [--cuda-arch N]` builds the
   image (`Driver.BuildModels`) and prints the tag. The config names no model list: `ygg models` takes `--models`, or
-  `models.yaml` of the config folder, and `ygg doctor --models` and `--gpu` look at that default place alone. No run uses
-  the server, and no sandbox joins its network.
+  `models.yaml` of the config folder. A run knows the server only as an endpoint, and no sandbox joins its network. `ygg doctor` has no
+  check of it: it asks an endpoint for its list. `ygg doctor --gpu` checks the GPU without a list too; a plain `ygg doctor` does so only
+  where that file is.
 - Knows a live run, or a live bump, by its lock file (`internal/lock`). Who takes a lock writes one line into the file,
   `<pid> <start>` and a line feed: its process id, and field 22 of that process's `/proc/<pid>/stat`. `lock.Take` and
   the clean's own `takeLock` do it through `lock.WriteHolder`. The entry stays after the release, so a reader
@@ -1603,13 +1637,23 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   CREDENTIAL, or ends in _PAT`. No message shows a value that may be the credential itself, pasted where its variable or
   its command belongs: a variable that is not set and has lower case letters, or the program of a command when there is
   no such program. The message names the key of the config and says why the value is missing.
-- No session and no adapter gets a credential: the gateway of each endpoint holds the one of its own. A `ygg` that the
+- No agent and no model can print the credential of an endpoint, whatever its kind (change model-endpoints, R1). From its source it goes to
+  the memory of `ygg`, through a pipe to the memory of the gateway of that endpoint, and nowhere else: no session, no
+  adapter and no sandbox gets it. A `ygg` that the
   dashboard or the graph editor starts gets the environment the server was started with, so that it works when
   the source is the environment. The adapter of the tracker is handed its token as `YGG_TRACKER_TOKEN`.
 - The environment is the weakest source: the system still shows the environment a process was started with, in
   `/proc/<pid>/environ`, to every process of the same user for as long as `ygg` lives, whatever `ygg` takes out of it
   afterwards. A command in the config leaves no credential there.
 - The tracker config takes its token from the holder, whether the entry names `token.command` or `token_env`.
+- `ygg run report --redact` hides the address of each endpoint of the run's config and of the one that `--config` names: the
+  url, the host with its port and the host alone, wherever it stands, also in what a session that succeeded said. A host with no
+  dot is often a common word, or the name of the endpoint or of a step: it is hidden in a url, with its port, and where an error
+  names it as a host, and stays elsewhere. Of what
+  `ygg` prints of a look-up it hides the host and each IP address, and that IP address in the rest of the report too. The
+  loopback addresses stay when they have no port of an endpoint (`report_addresses.go`).
+- `ygg run report --redact` also hides the path of a model's file, by which a server calls a model that got no name: each own
+  name of a model in the ledger's lines, in `run.json` and in the configs that is a path, wherever the report has it.
 - `ygg run report --redact` hides every credential the config names: each command's answer, which it asks for, and
   each credential variable that is set. It hides each as written, without the white space around it, line by line
   (lines of eight characters or more) and as a JSON string writes it. It reads each config the run
@@ -1667,10 +1711,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   asks by hand; a link-local one may not. A run refuses a name that leads to this machine (`internal/gateway`), so this command and `ygg doctor`
   then say so in a line, which shows no address.
 - A config from before endpoints, with `credentials`, `models` or a role's `price` or `images`, starts nothing: it is refused
-  with the lines that take their place. What only reads or cleans a run still takes it (`credentials.LoadOld`), less those keys:
+  with the lines that take their place. `ygg doctor` prints the refusal of a config over several lines, as `ygg run` does: with the line breaks
+  of the refusal, and none that a word of the config or its path holds (`refusal` in `internal/cli/doctor.go`). What only reads or cleans a run still takes it (`credentials.LoadOld`), less those keys:
   `ygg view status`, `ygg run rm`, `ygg run clean`, the dashboard's clean-up and the metrics. A tracker's token is asked for
   as ever, so `ygg run rm` tells the tracker of such a run too, and a `token.command` keeps the rule above. `ygg run report --redact`
   refuses a run whose current config is such a one, since it cannot ask for the credentials that the report must hide.
+  It also refuses a run that was started before endpoints, whatever its config is now and also when this `ygg` took it up
+  again: the records can hold what only the old config named. `run.json` says it: only a start writes `since_endpoints`. A run
+  whose `run.json` cannot be read is refused too.
 - `ygg doctor` names the source of the credential of each endpoint that serves a role, and of each tracker entry,
   and runs no credential's command: `endpoints.claude.credential: from the command op` or `endpoints.claude.credential: from the
   environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source`, with a warning when that variable is not set. A tracker's
@@ -1679,7 +1727,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`internal/cli/doctor_endpoints.go`). It warns when a `context` is above what the server runs with, when the price of an OpenRouter model
   differs from the public list or its `efforts` have `off` while the model always reasons, when an endpoint of the operator's own on another machine has a credential and says `paid: false`, and when
   its `url` there is `http`. A `SKIP` line says what it could not check: all of `claude`, which gives no list without a credential, and a
-  context that the list does not name. A server that wants a credential, and whose entry names none, is a warning. An endpoint that does not answer is a warning, never an error.
+  context that the list does not name. It speaks of a model whose name at the operator's own server looks like the path of a file, by the rule with which a redacted report hides such a name (`pathOfModel`: a name with more than one slash is taken for a path too), since the ledger and
+  the views of a run show that name, and never prints the path. That is a warning, and an `OK` line for a name with nothing of a path but its slashes, which can be the server's own (`clearlyPath`). A server that wants a credential, and whose entry names none, is a warning. An endpoint that does not answer is a warning, never an error.
 - What `ygg doctor` says of credentials, places, adapters and the gateway's image goes by the choices of `roles`, of `replace` and of the
   library graphs that the config names in `default_graph`, `params` or `replace`. Of those graphs and of the packs in `graphs.dir` it prints the
   remarks of the run's own table (`run.LookAt`), such as a step that may get pictures and whose model reads none, or why a
@@ -1825,7 +1874,8 @@ sandbox opens no host of a provider.
   on after the model is changed in `factory.yaml`, since a resume takes a changed config.
   The hosts are those of `claude`, of `openrouter` and of every endpoint of the config, also of one that serves no step, at
   any port, for each realm of the run and the services of each umbrella. A message names the operator's own server as
-  `endpoints.<name>`, never by its address. It is the name that is compared: another name of the same machine is not seen.
+  `endpoints.<name>`, never by its address, and says that the endpoint can go from the config too. `ygg doctor` warns of such a realm, and of one with such a service, in `realms.dir`, and of a runtime folder that
+  cannot hold the socket, for each endpoint that could serve a role, and `ygg run --dry-run` refuses both. It is the name that is compared: another name of the same machine is not seen.
 
 - **For each `ygg` that works on the run, and only when a step needs one.** Without such a step nothing is looked up and
   the engine is not asked. `gateway.Open` opens all of them in one call, before the first sandbox that can hold a
@@ -1847,7 +1897,8 @@ sandbox opens no host of a provider.
   the socket for a server on this machine, and what gives its credential, or nothing). A `url` that no gateway serves, a
   server on this machine without a socket, and `claude` or `openrouter` without a credential are refused before the
   credential's command runs.
-- **An endpoint that only done steps use** (change model-endpoints) never refuses, stops or fails a run. Its gateway is
+- **An endpoint that only done steps use** (change model-endpoints) never refuses, stops or fails a run, but for a realm that
+  opens the host of an endpoint of the config: that is refused at every start and resume, whatever is left to do. Its gateway is
   there for a rejection that sends the work back. When the choice of the run (`--serve`, a run file, `serve`) does not
   name it, it is not opened, and its credential is not asked for. Else it is opened as the others are. When its credential
   cannot be had, when its gateway does not start, or when the gateway is given up later, `ygg` says so once and the run
@@ -1898,21 +1949,28 @@ sandbox opens no host of a provider.
   and cost nothing. `Report.Sent` has each request of the session that was sent, also from before a restart and when no
   report of the gateway came. Past 200 they are added up, by their status and by what is known of them, so none is lost.
   `Report.Confirms` has the gateway's own requests after a 401. Their line names no session, so the first session that
-  finishes at that gateway after one has it, and no other. A cut that was sent is a last answer too. A line
+  finishes at that gateway after one has it, and no other. A cut that was sent is a last answer too.
+  `Report.Restarted` says that the gateway ended while the session ran, so a request may be missing from these. A line
   `signed-reasoning` says that an answer held reasoning which the program would not send back (`Report.Signed`), and
   that session ends at once (`Session.Signed`).
 - **The small request** (`Gateway.Small`; change model-endpoints, R20) is one of the gateway's own, for a program, a model and
   an effort; `off` goes as `none`. `ygg` asks a gateway for one at a time and waits six minutes, since the gateway gives it
   five. A small request that the gateway sent by itself after a 401 is not the answer to it. A gateway that ends meanwhile
-  is started again and asked again.
+  is started again and asked again. `Small.Lost` counts what was asked and had no answer, also beside an error, since it may
+  have cost something.
 - **Before the first session** of each `ygg` that works on a run, it asks for one small request for each model, endpoint,
   program and effort of the steps that are left (R24; `internal/engine/small.go`): those to one endpoint one after the
-  other, the endpoints side by side. The first that fails ends the wait for the others, and no session starts. A 402, or
+  other, the endpoints side by side. A step whose `when` the run already knows to be false, such as the UI design once
+  the spec names no UI leaf, is not asked for. A 5xx and a connection that broke, before the answer or in it, are asked
+  again as often as a session is and with the same waits, and each try's cost counts. A server that used up the gateway's
+  five minutes is not asked again. The first that fails ends the wait for the others, and no session starts. A 402, or
   a 429 that is still there after five minutes, pauses the run (exit code 4). Anything else stops it (exit code 1) and
   spends no attempt. The message names the endpoint, the model, the effort, the steps and the status, and what may help:
   another effort for a 400 or a 500, the model's name for a 404, the credential for a 401, and for no answer or a 503
-  that the model may have to be loaded first. An error inside an answer is judged by its code. An interrupt ends the
-  wait at once. After 15 seconds the terminal says what `ygg` waits for.
+  of a server of the operator's own that the model may have to be loaded first. After another 5xx it says to try again
+  later, and after a 200 that was no whole answer that the `url` of such a server may be wrong. An error inside an answer is judged by
+  its code. An interrupt ends the wait at once, and the gateway drops its request when it ends with the run. After 15
+  seconds the terminal says what `ygg` waits for.
 - **The engine's client** runs in a process group of its own, so an interrupt of the terminal does not end a removal.
 - **A gateway that ends** while its `ygg` lives is started again alone, and the sessions at the others go on. It comes
   back at the same address, so the firewall's rules stay right. Its first lines are the endpoint, its addresses and a
@@ -2044,8 +2102,8 @@ The rows for the provider's 401, 403 and 429 are those of `claude`. At any other
   not report the session's end in time, its row decides and no attempt is spent. With none of these the program stood still,
   and the limit is its own. A server that
   begins an answer and then stops cannot be told from a program that stands still, and counts as that.
-- **A new try is said** at every endpoint, on the terminal as in the ledger (`retry`): one line with the session, the reason
-  and the wait.
+- **A new try is said** at every endpoint, on the terminal as in the ledger (`retry`): one line with the session, the reason,
+  the wait and which try of how many it is, and no address of the endpoint.
 - **What to do.** After a 402 the message says that the credit is used up, and after a 404 that the model's name or the path
   may be wrong, as for a small request. For a 401 at an endpoint with no credential it says where the config takes one.
 - **Signed reasoning.** A session that succeeded before it was ended is kept, since nothing had to be sent back after its
@@ -2083,7 +2141,12 @@ against the anchor in `run.json` and refuses a ledger that does not verify. It r
 needs and ignores the rest, so a run written by another build of ygg stays readable. Session lines add up to the usage
 (the run's own totals repeat them and are not counted); the sum is checked against `run.json` and a difference is a
 warning. A line from before endpoints does not say whether its session was paid or on a local model: `older.go` keeps the
-rule of that time, by the agent and the model, so an older ledger gives the same figures. The time between a `gate_pending` and its decision is an approval wait; the time from a failure, a pause or a
+rule of that time, by the agent and the model, so an older ledger gives the same figures. A line of a session at an
+endpoint holds the common name of the model, the endpoint, its own name for the model and whether it is paid, and these
+decide. Its key in `by_role` and in the harness's counts ends with `at <endpoint>`. `local_sessions` counts the sessions
+at an endpoint of the operator's own that is not paid. The small requests are a part of the run's usage
+of their own (`small_requests`), of no role and no session; an older ledger has none. "By role" and the range of runs show
+what was billed beside the cost, each with its own mark of an estimate. The time between a `gate_pending` and its decision is an approval wait; the time from a failure, a pause or a
 killed process to the next `run_resumed` is stopped time; neither is the factory's. Grading after `run_finished` is
 grade time. A finding line says whether a check or a reviewer raised it (`ygg.finding.origin`), a dispute that could not
 be used is a `dispute_ignored` line, and every run records the build of ygg that wrote it (`ygg.factory.version`).
@@ -2109,7 +2172,7 @@ A library run's record also holds `process` (graph, version, fingerprint, local,
 A run uses one set of instructions: a session whose prompt or skill no longer hashes as the
 run kept fails its node before it starts ("the prompt X changed during the run …; start a new run"). The lines of a task come from `git diff --numstat` in its
 leaf, from its loop's base to its merge's commit, with nothing checked out; blocked answers and notes come from the
-kept outputs, hash-checked and validated, never from prose. The harness counts, by "role agent model", the outputs
+kept outputs, hash-checked and validated, never from prose. The harness counts, by "role agent model" (and the endpoint), the outputs
 refused (`output_refused` lines), those of them that were a session at its turn cap (`turn_limited`, the lines with
 the note `turn-limit`; never above `refused`) and those a repair mended (`repaired`). What it cannot read is a warning, not an error. A run
 started before `run.json` kept the hashes and resumed by a build that keeps them has the hashes of what it read after
@@ -2135,7 +2198,8 @@ field has none. `--compare` has a `compactions` row (lower is better), left out 
 `ygg view metrics --compare <runA> <runB>` lays two runs side by side: what differed in the setup, the metrics with the delta
 B minus A, and a verdict for success criterion 7 (the metrics that improved, the ones that got worse, and whether the hidden
 score held). Runs of another brief, task version, suite or mode are marked not comparable, with the reason, because
-their scores are not on one scale. A pair that is not comparable gets no verdict, only
+their scores are not on one scale. The place of a step, so its endpoint, the name of the model there and whether it is
+paid, is a difference of its own beside its agent, model and effort. A cost that is an estimate is marked. A pair that is not comparable gets no verdict, only
 `verdict: not judged: the runs are not comparable`. Metrics with no direction, such as the reviewer veto rate, are shown
 and never judged.
 

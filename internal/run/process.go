@@ -351,11 +351,8 @@ func (s *Setup) writeProcessRecord(rec schema.Process) error {
 // resolve, or that the project's pin refuses, and a step with no agent and model or no place (planSteps). ygg run asks it before it copies the project; Prepare
 // refuses the same later. u is the project file of the commit that the run starts from, which pins the graph or the libraries.
 func CheckGraph(o Options, u *schema.Umbrella) error {
-	c, err := readGraph(o, u)
-	if err != nil {
-		return err
-	}
-	return checkReached(o.Hooks.Gateways, c.steps)
+	_, err := readGraph(o, u)
+	return err
 }
 
 // checked is what a new run's config and graph alone tell: the name of the graph as it is run, and its steps with their
@@ -364,7 +361,8 @@ type checked struct {
 	cfg   *schema.Factory
 	name  string
 	steps []Step
-	notes []string // of the libraries
+	notes []string     // of the libraries
+	pack  *realm.Realm // the graph's own, nil for a graph of a library
 }
 
 func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
@@ -374,6 +372,7 @@ func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
 	}
 	var notes []string
 	name, graph := o.Graph, (*schema.Graph)(nil)
+	var pack *realm.Realm
 	if lib {
 		if err := refuseGraphPin(u, o.Project, o.Graph); err != nil {
 			return nil, err
@@ -395,8 +394,7 @@ func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
 		if err != nil {
 			return nil, err
 		}
-		pack, err := realm.Load(dir)
-		if err != nil {
+		if pack, err = realm.Load(dir); err != nil {
 			return nil, err
 		}
 		if pack.Pack.Graph == "" {
@@ -419,7 +417,7 @@ func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &checked{cfg, name, steps, notes}, nil
+	return &checked{cfg, name, steps, notes, pack}, nil
 }
 
 func noGraph(pack *realm.Realm) error {
@@ -441,11 +439,8 @@ func startProcess(ctx context.Context, o Options, cfg *schema.Factory, cfgData [
 	if err != nil {
 		return nil, "", err
 	}
-	steps, err := planSteps(cfg, o.Config, o.Graph, o.Serve, rv.res.Flat) // Prepare asks it too, once the run has its folder
-	if err != nil {
-		return nil, "", err
-	}
-	if err := checkReached(o.Hooks.Gateways, steps); err != nil {
+	// Prepare asks it too, once the run has its folder.
+	if _, err := planSteps(cfg, o.Config, o.Graph, o.Serve, rv.res.Flat); err != nil {
 		return nil, "", err
 	}
 	id, err := newDir(ctx, where.Project, o.ID)

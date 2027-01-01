@@ -99,9 +99,9 @@ func TestTheGatewayRefusesARealmOfAProjectBelow(t *testing.T) {
 		want  []string
 	}{
 		"a service with the gateway's name": {map[string][]string{"api": {"needs: [postgres]\n", "needs: [postgres]\n" + service(gateway.Host("claude"))}},
-			[]string{"products/shop: ", "a service is named " + gateway.Host("claude")}},
+			[]string{"products/shop: ", "the realm api has a service named " + gateway.Host("claude")}},
 		"the same in the project": {map[string][]string{"web": {"checks:\n", service(gateway.Host("claude")) + "checks:\n"}},
-			[]string{"a service is named " + gateway.Host("claude")}},
+			[]string{"the realm web has a service named " + gateway.Host("claude")}},
 		"the provider's host":     {map[string][]string{"api": {"egress: [", "egress: [api.anthropic.com, "}}, []string{"the realm api", "api.anthropic.com"}},
 		"the host of an endpoint": {map[string][]string{"api": {"egress: [", "egress: [models.example, "}}, []string{"the realm api", "endpoints.home"}},
 		"a service with the host of an endpoint": {map[string][]string{"api": {"needs: [postgres]\n", "needs: [postgres]\n" + service("rack")}},
@@ -178,7 +178,7 @@ func TestARealmThatJoinedMayNotHaveTheGatewaysName(t *testing.T) {
 	// The start did not see this service, as it does not see the realm of a leaf that the run adds.
 	r.Setup.Realms.Realms["api"].Pack.Services = map[string]schema.PackService{gateway.Host("claude"): {Image: pgImage, Ports: []int{5432}}}
 	_, err = r.Runner(ctx, "products/shop/repos/web")
-	if want := "a service is named " + gateway.Host("claude"); err == nil || !strings.Contains(err.Error(), want) {
+	if want := "the realm api has a service named " + gateway.Host("claude"); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("Runner() = %v, want %q", err, want)
 	}
 	if n, _ := engines.Count(); n != 0 || len(box.Ups) != 0 {

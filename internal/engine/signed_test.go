@@ -56,7 +56,7 @@ func TestSignedReasoningEndsOneSession(t *testing.T) {
 			t.Errorf("the message lacks %q: %s", want, msg)
 		}
 	}
-	for _, not := range []string{"403", "update ygg", "refuse"} {
+	for _, not := range []string{" 403", "update ygg", "refuse"} { // the id of the run can hold the digits alone
 		if strings.Contains(msg, not) {
 			t.Errorf("the message holds %q: %s", not, msg)
 		}

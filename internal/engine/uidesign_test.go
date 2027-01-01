@@ -10,6 +10,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/design"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -401,5 +402,63 @@ func TestTheDesignInputSectionNamesTheFurtherStylesheets(t *testing.T) {
 	}
 	if strings.Contains(want, "extra.css") || strings.Contains(want, "further stylesheets") {
 		t.Errorf("the plain input names further stylesheets:\n%s", want)
+	}
+}
+
+// A step that the run is known not to use is not asked for by a small request: its server may be out of reach.
+func TestNoSmallRequestForANodeThatIsSkipped(t *testing.T) {
+	t.Parallel()
+	dir, _ := designFixture(t)
+	for _, ui := range []bool{true, false} {
+		design := ""
+		if ui {
+			design = dir
+		}
+		realms := galleryRealms()
+		if ui {
+			realms = uiRealms(true)
+		}
+		realms[0].files["u.md"] = "Design the interface.\n"
+		r := startRealms(t, realmsSetup{nodes: fanoutNodes(), script: "steps:\n" + step("spec", uiSpec(t)), realms: realms, design: design})
+		for i := range r.Setup.Steps { // a request for each
+			r.Setup.Steps[i].Endpoint, r.Setup.Steps[i].Choice.Model = "rack", r.Setup.Steps[i].Name
+		}
+		f := newFake()
+		r.Gateway = f
+		asked := func(position int) string {
+			r.State.Position = position
+			var names []string
+			f.small = func(_ context.Context, step string) (*gateway.Small, error) {
+				names = append(names, step)
+				return &gateway.Small{Status: 200, Passed: true}, nil
+			}
+			if _, err := askSmall(t.Context(), r); err != nil {
+				t.Fatal(err)
+			}
+			return strings.Join(names, " ")
+		}
+		const all = "ui-outline ui-recipes ui-screen"
+		if got := asked(0); got != "spec "+all {
+			t.Errorf("before the spec: %q", got)
+		}
+		spec := strings.ReplaceAll(strings.Trim(uiSpec(t), "'"), "''", "'")
+		if err := keepOutput(r, "spec", schema.ContractSpec, []byte(spec), 1); err != nil {
+			t.Fatal(err)
+		}
+		if got := asked(0); got != "spec "+all {
+			t.Errorf("while the spec is written again: %q", got)
+		}
+		want := all
+		if !ui {
+			want = ""
+		}
+		for position, left := range map[int]string{1: want, 3: strings.TrimPrefix(want, "ui-outline ui-recipes ")} {
+			if ui {
+				r.State.Outputs["ui-outline"] = run.OutputRef{} // it ran
+			}
+			if got := asked(position); got != left {
+				t.Errorf("with a UI realm %v, at the node %d: asked for %q, want %q", ui, position, got, left)
+			}
+		}
 	}
 }

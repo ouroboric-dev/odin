@@ -17,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/gatewayfake"
+	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -253,7 +254,7 @@ func TestTheRefusalsComeFirst(t *testing.T) {
 	for name, c := range map[string]struct{ url, old, new, want string }{
 		"a realm that opens an endpoint's host": {"https://models.example/v1", "egress: [", "egress: [models.example, ", "the realm toy-sandbox opens the host of endpoints.home"},
 		"the same host at another port":         {"http://models.example:8000/v1", "egress: [", "egress: [models.example, ", "endpoints.home"},
-		"a service with an endpoint's host":     {"http://rack:8000/v1", "checks:\n", service("rack") + "checks:\n", "a service has the name of the host of endpoints.home"},
+		"a service with an endpoint's host":     {"http://rack:8000/v1", "checks:\n", service("rack") + "checks:\n", "the realm toy-sandbox has a service with the name of the host of endpoints.home"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -362,6 +363,28 @@ func TestTheNamesThatAreTheGateways(t *testing.T) {
 	}
 	if err := noModelHost(own, "x", []string{"proxy.golang.org", "docs.anthropic.com", "www.models.example"}); err != nil {
 		t.Error(err)
+	}
+	// An endpoint of the operator's own can go too. One that ygg knows is refused whatever the config has.
+	const other = "take endpoints.home out of the config"
+	if err := noModelHost(own, "x", []string{"models.example"}); !strings.Contains(err.Error(), other) || !strings.Contains(err.Error(), "under another name") || !strings.Contains(err.Error(), "take the host out") {
+		t.Errorf("the ways out: %v", err)
+	}
+	if err := noModelHost(own, "x", []string{"openrouter.ai"}); strings.Contains(err.Error(), "out of the config") {
+		t.Errorf("a way that leads nowhere: %v", err)
+	}
+	if err := noTakenName(own, []gungnir.Service{{Name: "rack"}}); !strings.Contains(err.Error(), "take endpoints.rack out of the config") {
+		t.Errorf("the ways out: %v", err)
+	}
+	// It names each realm that has the service, and no other.
+	has := func(name string, services ...string) *realm.Realm {
+		p := &schema.Pack{Services: map[string]schema.PackService{}}
+		for _, v := range services {
+			p.Services[v] = schema.PackService{}
+		}
+		return &realm.Realm{Name: name, Pack: p}
+	}
+	if err := noTakenName(own, []gungnir.Service{{Name: "rack"}}, has("a", "rack"), has("b", "db"), has("c", "rack")); !strings.HasPrefix(err.Error(), "the realms a and c have a service with the name of the host of endpoints.rack,") {
+		t.Errorf("the realms: %v", err)
 	}
 	for _, name := range []string{"ygg-gateway", "ygg-gateway-claude", "YGG-Gateway-home"} {
 		if err := noTakenName(own, []gungnir.Service{{Name: "postgres"}, {Name: name}}); err == nil || !strings.Contains(err.Error(), name) {

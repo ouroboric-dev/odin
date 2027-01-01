@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ouroboric-dev/gungnir/agent"
@@ -25,6 +26,7 @@ func smallRun(t *testing.T, nodes string, places ...string) (*run.Run, *fakeGate
 		script += "  " + string(n) + ":\n" + goodStep + goodStep // the second is of a resume
 	}
 	r := startWith(t, setup{nodes: all, script: "steps:\n" + script})
+	r.Setup.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 	f := newFake()
 	r.Gateway = f
 	atPlaces(r, places...)
@@ -108,6 +110,7 @@ func TestTheSmallRequests(t *testing.T) {
 func TestHowASmallRequestFails(t *testing.T) {
 	t.Parallel()
 	code := func(n int) *gateway.Failure { return &gateway.Failure{Code: &n} }
+	const later = "Such a fault can pass by itself: try again later."
 	for name, c := range map[string]struct {
 		a      gateway.Small
 		err    error
@@ -120,11 +123,14 @@ func TestHowASmallRequestFails(t *testing.T) {
 		"429 inside a 200":    {gateway.Small{Status: 200, Failed: code(429)}, nil, run.StatusPaused, []string{"its answer holds the error 429"}, false},
 		"401":                 {gateway.Small{Status: 401}, nil, run.StatusFailed, []string{"it answered 401", "The config names none: give one in endpoints.rack.credential"}, false},
 		"400":                 {gateway.Small{Status: 400}, nil, run.StatusFailed, []string{"it answered 400. It may not take the effort: change roles.planner.reasoning in "}, false},
-		"500":                 {gateway.Small{Status: 500}, nil, run.StatusFailed, []string{"it answered 500. It may not take the effort"}, false},
+		"500":                 {gateway.Small{Status: 500}, nil, run.StatusFailed, []string{"it answered 500, at the last of 4 tries. It may not take the effort"}, false},
 		"404":                 {gateway.Small{Status: 404}, nil, run.StatusFailed, []string{"it answered 404", "endpoints.rack.models.qwen.as"}, false},
-		"403":                 {gateway.Small{Status: 403}, nil, run.StatusFailed, []string{"it answered 403."}, false},
-		"an error, no code":   {gateway.Small{Status: 200, Failed: &gateway.Failure{}}, nil, run.StatusFailed, []string{"its answer holds an error with no code"}, false},
-		"half an answer":      {gateway.Small{Status: 200}, nil, run.StatusFailed, []string{"not with one whole answer"}, false},
+		"403":                 {gateway.Small{Status: 403}, nil, run.StatusFailed, []string{"it answered 403. This is"}, false},
+		"529":                 {gateway.Small{Status: 529}, nil, run.StatusFailed, []string{"it answered 529, at the last of 4 tries. " + later}, false},
+		"502 inside a 200":    {gateway.Small{Status: 200, Failed: code(502)}, nil, run.StatusFailed, []string{"its answer holds the error 502, at the last of 4 tries. " + later}, false},
+		"an error, no code":   {gateway.Small{Status: 200, Failed: &gateway.Failure{}}, nil, run.StatusFailed, []string{"its answer holds an error with no code, at the last of 4 tries. " + later}, false},
+		"504":                 {gateway.Small{Status: 504}, nil, run.StatusFailed, []string{"it answered 504, at the last of 4 tries. " + later}, false},
+		"half an answer":      {gateway.Small{Status: 200}, nil, run.StatusFailed, []string{"it answered 200, and not with one whole answer, at the last of 4 tries. The url of endpoints.rack may be wrong: look whether it is that of a server which speaks openai."}, false},
 		"a refused name":      {gateway.Small{Refused: "a model's name that lets the provider choose"}, nil, run.StatusFailed, []string{"the gateway sent nothing, since it refuses a model's name that lets the provider choose"}, false},
 		"the gateway is lost": {gateway.Small{}, lostGateway{}, run.StatusFailed, []string{"the gateway ended 4 times in 10 minutes"}, true},
 		"the gateway is mute": {gateway.Small{}, errors.New("the gateway did not answer"), run.StatusFailed, []string{"the gateway did not answer. This is a fault of the factory, and no attempt was spent."}, false},
@@ -148,6 +154,9 @@ func TestHowASmallRequestFails(t *testing.T) {
 				if !strings.Contains(msg, want) {
 					t.Errorf("the message lacks %q: %s", want, msg)
 				}
+			}
+			if c.a.Status == 200 && c.a.Failed == nil && strings.Contains(msg, "again later") {
+				t.Errorf("the message says to wait: %s", msg)
 			}
 			if strings.Contains(msg, "sent-qwen") {
 				t.Errorf("the message holds the endpoint's own name of the model: %s", msg)
@@ -222,5 +231,119 @@ func TestAnInterruptEndsASmallRequest(t *testing.T) {
 	out, err := Advance(ctx, r)
 	if msg := fmt.Sprint(out.Err, err); strings.Contains(msg, "fault of the factory") || !strings.Contains(msg, "context canceled") || len(f.begun) != 0 {
 		t.Errorf("Advance() = %+v, %v; want the interrupt", out, err)
+	}
+}
+
+// A fault that can pass is asked again as a session is, at claude as at each other endpoint, and each try is counted.
+func TestASmallRequestIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	answer := func(status int) gateway.Small { return gateway.Small{Status: status} }
+	inside := func(code int) gateway.Small {
+		return gateway.Small{Status: 200, Failed: &gateway.Failure{Code: &code}}
+	}
+	passed := gateway.Small{Status: 200, Passed: true}
+	for name, c := range map[string]struct {
+		answers []gateway.Small // the last one stays
+		tries   int
+		says    string // "" for a request that passes
+	}{
+		"529, then well":              {[]gateway.Small{answer(529), passed}, 2, ""},
+		"no connection, then well":    {[]gateway.Small{answer(0), answer(0), answer(0), passed}, 4, ""},
+		"cut in its answer":           {[]gateway.Small{answer(200), passed}, 2, ""},
+		"500 inside its answer":       {[]gateway.Small{inside(500), passed}, 2, ""},
+		"an error inside, no code":    {[]gateway.Small{{Status: 200, Failed: &gateway.Failure{}}, passed}, 2, ""},
+		"529 for ever":                {[]gateway.Small{answer(529)}, 4, "it answered 529, at the last of 4 tries"},
+		"502, then a wrong name":      {[]gateway.Small{answer(502), answer(404)}, 2, "it answered 404, at the last of 2 tries"},
+		"400":                         {[]gateway.Small{answer(400)}, 1, "it answered 400."},
+		"404 inside its answer":       {[]gateway.Small{inside(404)}, 1, "holds the error 404."},
+		"a refused name":              {[]gateway.Small{{Refused: "made up"}}, 1, "since it refuses made up"},
+		"signed reasoning, not whole": {[]gateway.Small{{Status: 200, Signed: true}}, 1, "signed reasoning"},
+	} {
+		for _, at := range []string{"claude sonnet  claude-code", "home qwen"} {
+			r, f := smallRun(t, "a", at)
+			r.Setup.Config.Endpoints = setupAt().Config.Endpoints
+			var w []time.Duration
+			r.Setup.Sleep = func(_ context.Context, d time.Duration) error { w = append(w, d); return nil }
+			var said []string
+			r.Say = func(line string) { said = append(said, line) }
+			tries := 0
+			f.small = func(context.Context, string) (*gateway.Small, error) {
+				tries++
+				a := c.answers[min(tries, len(c.answers))-1]
+				a.Size, a.Spent = 5, known(10, 0, 0, 0, nil)
+				return &a, nil
+			}
+			var got smallTries
+			err := smallRequest(t.Context(), r, r.Setup.Steps, &got)
+			counted := int(got.used.InTok / 10)
+			if at != "home qwen" { // claude does not say what a small request used
+				counted = tries
+			}
+			if (err == nil) != (c.says == "") || err != nil && !strings.Contains(err.Error(), c.says) {
+				t.Errorf("%s at %s: %v, want %q", name, at, err, c.says)
+			}
+			want := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second}[:c.tries-1]
+			if tries != c.tries || counted != c.tries || !slices.Equal(w, want) || len(said) != c.tries-1 {
+				t.Errorf("%s at %s: %d tries, %d counted, want %d; it waited %v and said %q", name, at, tries, counted, c.tries, w, said)
+			}
+		}
+	}
+	// An interrupt ends the wait before the next try.
+	r, f := smallRun(t, "a", "rack qwen")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r.Setup.Sleep = func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }
+	f.small = func(context.Context, string) (*gateway.Small, error) { return &gateway.Small{Status: 502}, nil }
+	if err := smallRequest(ctx, r, r.Setup.Steps, &smallTries{}); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "fault") {
+		t.Errorf("an interrupt while it waits: %v", err)
+	}
+}
+
+// What the terminal says after 15 seconds, and a server that took the gateway's five minutes is not asked again. Only a
+// server of the operator's own loads a model.
+func TestASmallRequestThatTakesLong(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"claude sonnet  claude-code", "openrouter qwen", "home qwen"} {
+		for _, takes := range []time.Duration{14 * time.Second, 16 * time.Second, 5 * time.Minute} {
+			r, f := smallRun(t, "a", at)
+			r.Setup.Sleep = nil // the real one, in the bubble's time
+			synctest.Test(t, func(t *testing.T) {
+				tries := 0
+				var mu sync.Mutex
+				var said []string
+				r.Say = func(line string) { mu.Lock(); defer mu.Unlock(); said = append(said, line) }
+				f.small = func(context.Context, string) (*gateway.Small, error) {
+					time.Sleep(takes)
+					if tries++; takes < 5*time.Minute {
+						return &gateway.Small{Status: 200, Passed: true}, nil
+					}
+					return &gateway.Small{Size: 500, Spent: &gateway.Spent{}}, nil // sent, and the time ran out
+				}
+				r.Setup.Config.Endpoints = setupAt().Config.Endpoints
+				var got smallTries
+				err := smallRequest(t.Context(), r, r.Setup.Steps, &got)
+				spent := got.used
+				time.Sleep(time.Minute) // nothing is said once the answer is there
+				synctest.Wait()
+				own := strings.HasPrefix(at, "home")
+				if takes == 5*time.Minute && at == "home qwen" && !near(spent.BilledUSD, 0.0005+shortest) {
+					t.Errorf("no answer in time is billed $%v, want that of one request", spent.BilledUSD)
+				}
+				if tries != 1 || len(said) != min(1, int(takes/(15*time.Second))) {
+					t.Errorf("%s, %s: %d tries, and said %q", at, takes, tries, said)
+				}
+				for _, line := range said {
+					if !strings.Contains(line, "ygg waits for endpoints."+strings.Fields(at)[0]+" to answer") || strings.Contains(line, "loading") != own {
+						t.Errorf("%s: said %q", at, line)
+					}
+				}
+				if takes == 5*time.Minute && (err == nil || !strings.Contains(err.Error(), "no answer came. Look") || strings.Contains(err.Error(), "load the model first") != own) {
+					t.Errorf("%s: %v", at, err)
+				}
+				if takes < 5*time.Minute && err != nil {
+					t.Errorf("%s, %s: %v", at, takes, err)
+				}
+			})
+		}
 	}
 }

@@ -45,7 +45,7 @@ func TestTheRecordHoldsTheJudgementsInTheFile(t *testing.T) {
 // later fails here until it is put in one of the two lists.
 func TestEveryFieldOfTheRecordIsInOrOutOfTheRetrosView(t *testing.T) {
 	in := []string{"ID", "Status", "Mode", "Graph", "GraphVersion", "Factory", "ConfigSHA256", "BriefSHA256", "ResourcesSHA256", "Roles", "Steps", "Realms", "Time",
-		"Usage", "ByRole", "Tasks", "Leaves", "BlockedTasks", "Retries",
+		"Usage", "ByRole", "SmallRequests", "Tasks", "Leaves", "BlockedTasks", "Retries",
 		"Warnings", // without the warning about the judgements
 		"Loops", "Review", "Findings", "Interventions",
 		"Grade",         // the score's totals only
@@ -54,6 +54,7 @@ func TestEveryFieldOfTheRecordIsInOrOutOfTheRetrosView(t *testing.T) {
 		"Routing", "Setup", "Harness",
 		"Process",         // the library run's process: objective, like the setup
 		"ScenariosNotRun", // the scenarios that never ran, and why
+		"did",             // each choice of a step, the last of which Steps has: in no record
 		"RepairPath"}      // objective, from the events: printed with --repair-path, in no record
 	out := []string{"Retro", "Judgements"}
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[Run]()) {

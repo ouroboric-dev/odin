@@ -110,8 +110,8 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 				}
 			}
 			if r.Say != nil {
-				r.Say(fmt.Sprintf("the session %s failed for a reason that is not the agent's: %s. ygg tries it again in %s",
-					sp.key, strings.TrimSuffix(metrics.Clean(why), "."), wait))
+				r.Say(fmt.Sprintf("the session %s failed for a reason that is not the agent's: %s. ygg tries it again in %s (try %d of %d)",
+					sp.key, strings.TrimSuffix(metrics.Clean(why), "."), wait, try+1, r.Setup.Backoff.Retries+1))
 			}
 			return r.Log(gungnir.Event{Name: gungnir.EventRetry, Node: sp.key, Attempt: r.State.Attempts[sp.key],
 				Note: fmt.Sprintf("try %d failed for a reason that is not the agent's; it runs again in %s: %s", try, wait, why)})
@@ -154,6 +154,10 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			return stop(err)
 		}
 		ev := gungnir.Event{Node: sp.key, Attempt: attempt, Role: sp.role, Adapter: st.Choice.Agent, Model: st.Choice.Model}
+		if st.Endpoint != "" { // the place is whole or absent, and never an address
+			paid := r.Setup.Paid(st)
+			ev.Endpoint, ev.EndpointModel, ev.Paid = st.Endpoint, st.SentModel(), &paid
+		}
 		begin := ev
 		begin.Name, begin.Note = gungnir.EventNodeStarted, sp.note
 		if err := r.Log(begin); err != nil {
@@ -177,9 +181,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		task := gungnir.Task{Role: sp.role, Node: sp.key, Attempt: attempt, Prompt: withTurnBudget(sp.text, sp.maxTurns, turns), Workdir: workdir,
 			Model: st.SentModel(), ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
 			TranscriptDir: filepath.Join(r.Dir, "transcripts"), Output: string(sp.output), Images: sp.images, Sandbox: runner}
-		var gs run.GatewaySession
-		var gerr error
-		released(ctx, func() { gs, gerr = beginAtGateway(ctx, r, sp) })
+		gs, gerr := beginCounted(ctx, r, sp)
 		if gerr != nil {
 			return stop(gerr)
 		}
@@ -231,7 +233,11 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		case errors.As(runErr, &se):
 			spent = se.Usage
 		}
-		if err := r.Spend(sp.key, billed(r.Setup.Paid(st), spent)); err != nil {
+		spent = withCost(r.Setup, st, spent, report)
+		if err := sayUnseen(r, st, sp.key, report); err != nil {
+			return stop(err)
+		}
+		if err := r.Spend(sp.key, spent); err != nil {
 			// The journal can't record the spend, so the run stops at budget-cap (review I4). The leaf goes
 			// back to its checkpoint first, as for a retry, so a resume or an approval doesn't refuse it as
 			// changed while the run waited.
@@ -258,6 +264,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			default:
 			}
 		}
+		res, runErr = withoutAddress(r.Setup, st, res, runErr)
 		ev = ev.WithUsage(spent)
 		ev.DurationMS = time.Since(began).Milliseconds()
 		if runErr == nil {
@@ -409,15 +416,6 @@ func warnBudget(r *run.Run, node string) error {
 		}
 	}
 	return nil
-}
-
-// billed sets the part of a session's cost that a paid endpoint billed: the dollar caps count that part (spec §7.4).
-// A subscription's session has a cost figure, what it would cost on the API, and bills nothing.
-func billed(paid bool, u gungnir.Usage) gungnir.Usage {
-	if paid {
-		u.BilledUSD = u.CostUSD
-	}
-	return u
 }
 
 // endingLine is what a person reads at an interrupt while a session runs: ending its processes can take minutes.

@@ -11,7 +11,7 @@ import (
 var updateDoctorGolden = flag.Bool("update-doctor-golden", false, "rewrite testdata/golden/doctor-output.txt")
 
 // ygg doctor's text is the same before and after the adapters answer for themselves (agent-adapters spec §4.2): a
-// config with a claude-code role, an opencode role, which no endpoint serves yet, and a scripted role,
+// config with a claude-code role, an opencode role at openrouter, and a scripted role,
 // with ANTHROPIC_API_KEY and CLAUDE_CODE_OAUTH_TOKEN set, prints the golden file byte for byte (the folders of the test are named {PROJECT}, {TMP} and
 // {STATE}, and the host engine's own error text is {ENGINE}).
 // serial: it sets the process environment.

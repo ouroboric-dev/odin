@@ -1,6 +1,7 @@
 package run
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,8 +41,8 @@ func TestThePinOfTheProjectRefusesBeforeTheCopy(t *testing.T) {
 	}
 }
 
-// The table tells what a run would say of its libraries and of its choice, and why this ygg would refuse it.
-func TestTheTableHasTheNotesAndTheRefusal(t *testing.T) {
+// The table tells what a run would say of its libraries and of its choice.
+func TestTheTableHasTheNotes(t *testing.T) {
 	t.Parallel()
 	flow, parts := replaceLibraries(t)
 	cfg := replaceConfig(t, flow, parts, "replace:\n  flow/toy:\n    planner: { agent: claude-code, model: sonnet }\n")
@@ -55,9 +56,6 @@ func TestTheTableHasTheNotesAndTheRefusal(t *testing.T) {
 		if !strings.Contains(strings.Join(table.Notes, "\n"), want) {
 			t.Errorf("the notes are %q, want %q", table.Notes, want)
 		}
-	}
-	if table.Refused != "" {
-		t.Errorf("refused: %s", table.Refused)
 	}
 }
 
@@ -129,5 +127,74 @@ func TestHowManySessionsOfAStepRunTogether(t *testing.T) {
 	}
 	if !slices.Equal(got, []int{4, 1, 1, 1}) {
 		t.Errorf("sessions at once: %v", got)
+	}
+}
+
+// What the gateways of a run would refuse, a look refuses too: a realm of the project or of the graph's own pack that opens
+// the host of an endpoint, and a server of this machine that no socket can lead to.
+//
+// serial: sets XDG_RUNTIME_DIR.
+func TestALookRefusesWhatTheGatewaysWould(t *testing.T) {
+	opens := variant(t, "pack.yaml", func(s string) string { return strings.Replace(s, "egress: [", "egress: [models.example, ", 1) })
+	store := t.TempDir()
+	put := func(name, egress string) {
+		dir := filepath.Join(store, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pack.yaml"), []byte("name: "+name+"\nversion: 0.1.0\nsandbox:\n  stack: docker.io/library/made-up@sha256:"+strings.Repeat("a", 64)+"\n  egress: ["+egress+"]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("open", "models.example")
+	put("closed", "proxy.golang.org")
+	put("serves", "proxy.golang.org")
+	pack := filepath.Join(store, "serves", "pack.yaml")
+	if err := os.WriteFile(pack, append(mustRead(t, pack), service("rack")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	leaf := func(realm string) *schema.Umbrella {
+		return &schema.Umbrella{Children: map[string]schema.Child{"repos/app": {Kind: schema.ChildLeaf, Realm: realm, RealmVersion: "0.1.0"}}}
+	}
+	scripted := "{ agent: scripted, model: none, options: { script: " + filepath.Join(toySandbox(t), "script.yaml") + " } }"
+	const (
+		glimmer = "{ agent: opencode, model: glimmer }"
+		realm   = "the realm open opens the host of endpoints.far "
+	)
+	long := "/" + strings.Repeat("r", 100)
+	for name, c := range map[string]struct {
+		role, serve, graph string
+		u                  *schema.Umbrella
+		runtime            string
+		want               string
+	}{
+		"nothing to refuse":                     {glimmer, "near", toySandbox(t), leaf("closed"), os.Getenv("XDG_RUNTIME_DIR"), ""},
+		"the realm of a leaf":                   {glimmer, "near", toySandbox(t), leaf("open"), os.Getenv("XDG_RUNTIME_DIR"), realm},
+		"the runtime realm":                     {glimmer, "near", toySandbox(t), &schema.Umbrella{Runtime: "open", RuntimeVersion: "0.1.0"}, os.Getenv("XDG_RUNTIME_DIR"), realm},
+		"the graph's own pack":                  {glimmer, "near", opens, nil, os.Getenv("XDG_RUNTIME_DIR"), "the realm toy-sandbox opens the host of endpoints.far "},
+		"a service of a leaf's realm":           {glimmer, "near", toySandbox(t), leaf("serves"), os.Getenv("XDG_RUNTIME_DIR"), "the realm serves has a service with the name of the host of endpoints.rack,"},
+		"no step needs a gateway":               {scripted, "", opens, leaf("open"), "", ""},
+		"no runtime folder":                     {glimmer, "near", toySandbox(t), nil, "", "endpoints.near: the socket of a model server: XDG_RUNTIME_DIR is not set"},
+		"a runtime folder with too long a path": {glimmer, "near", toySandbox(t), nil, long, "endpoints.near: the socket of a model server: "},
+		"no server of this machine":             {glimmer, "far", toySandbox(t), nil, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_RUNTIME_DIR", c.runtime)
+			server := func(url string) string {
+				return "{ url: '" + url + "', paid: false, models: { glimmer: { context: 32768, output: 4096 } } }\n"
+			}
+			o := Options{Project: "/made/up", Graph: c.graph, Hooks: Hooks{Gateways: &gatewayfake.Engines{}},
+				Config: sandboxConfig(t, c.role, "endpoints:\n  near: "+server("http://127.0.0.1:1/v1")+"  far: "+server("https://models.example/v1")+"  rack: "+server("http://rack:8000/v1")+"realms:\n  dir: "+store+"\n")}
+			if c.serve != "" {
+				o.Serve = &schema.Serve{Default: []string{c.serve}}
+			}
+			_, err := Look(o, c.u)
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Errorf("Look() = %v, want %q", err, c.want)
+			}
+			if err != nil && strings.Contains(err.Error(), "models.example") {
+				t.Errorf("the refusal shows the address: %v", err)
+			}
+		})
 	}
 }

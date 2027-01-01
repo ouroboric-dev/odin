@@ -3,6 +3,7 @@ package metrics
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 
@@ -45,11 +46,12 @@ func ReadLedgerFile(path string) ([]LedgerLine, error) {
 }
 
 // WriteCost writes the two ygg-cost lines of a ledger's session lines: a line that carries a usage key and is not
-// one of the run's own totals (run_finished, run_paused, run_failed), which repeat the sessions.
+// one of the run's own totals (run_finished, run_paused, run_failed), which repeat the sessions. The small requests are in
+// the sums and are no session.
 func WriteCost(w io.Writer, lines []LedgerLine) {
 	var n int
 	var in, out, cache, turns int64
-	var cost float64
+	var cost, small float64
 	var estimated bool
 	for _, l := range lines {
 		switch l.Event.Name {
@@ -59,7 +61,11 @@ func WriteCost(w io.Writer, lines []LedgerLine) {
 		if !l.Keys["gen_ai.usage.input_tokens"] && !l.Keys["gen_ai.usage.output_tokens"] && !l.Keys["ygg.usage.turns"] && !l.Keys["ygg.usage.cost_usd"] {
 			continue
 		}
-		n++
+		if l.Event.Name == gungnir.EventSmallRequest {
+			small += l.Event.CostUSD
+		} else {
+			n++
+		}
 		in += l.Event.InputTokens
 		out += l.Event.OutputTokens
 		cache += l.Event.CacheReadTokens
@@ -71,6 +77,9 @@ func WriteCost(w io.Writer, lines []LedgerLine) {
 	suffix := ""
 	if estimated {
 		suffix = " (at least one session's cost is an estimate)"
+	}
+	if small > 0 {
+		suffix += fmt.Sprintf("; $%.4f of it for small requests", small)
 	}
 	tell(w, "ygg-cost: cost $%.4f%s\n", cost, suffix)
 }

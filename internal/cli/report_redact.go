@@ -30,7 +30,7 @@ var evidenceEvents = map[string]bool{
 	"finding_closed": true, "finding_reopened": true, "retry": true, "escalation": true,
 	"policy_violation": true, "budget_warning": true, "sandbox_up": true, "sandbox_down": true,
 	"realm_loaded": true, "repo_created": true, "docs_published": true, "tasks_ready": true,
-	"node_returned": true, "task_started": true, "task_done": true, "task_blocked": true,
+	"node_returned": true, "small_request": true, "task_started": true, "task_done": true, "task_blocked": true,
 }
 
 var secretPatterns = []*regexp.Regexp{
@@ -262,6 +262,21 @@ func (c *command) foldersOf(dir, config string) []string {
 	return slices.DeleteFunc(folders, func(folder string) bool { return folder == "" })
 }
 
+// pathOfModel reports whether an endpoint's own name of a model is the path of a file, by which llama-server and vLLM call
+// one that got no name. It can name a person. acme/model is no path; more folders than one are taken for one. The report hides such a
+// name, and doctor speaks of it.
+func pathOfModel(name string) bool {
+	return clearlyPath(name) || strings.Count(name, "/") > 1
+}
+
+// clearlyPath is pathOfModel without a name that has folders and nothing else of a path: some providers name their models so.
+func clearlyPath(name string) bool {
+	return pathForm.MatchString(name) || strings.Contains(name, "/") && strings.Contains(strings.ToLower(name), ".gguf")
+}
+
+// pathForm is what a path has and no name: how it begins, with a drive too, or a backslash.
+var pathForm = regexp.MustCompile(`^(/|\./|\.\./|~|\$|[A-Za-z]:/)|\\`)
+
 // reportRedact runs ygg run report --redact: evidence of a run, safe to paste. It writes no file.
 func (c *command) reportRedact(project, id, config, output string) int {
 	if st, err := os.Stat(project); err != nil || !st.IsDir() {
@@ -295,6 +310,25 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		return c.refuse(err)
 	}
 
+	var models, urls []string // the endpoints' own names of them, and where the endpoints are
+	configs := []string{config}
+	if s, err := run.LoadStateToRead(run.Dir(project, id)); err == nil {
+		configs = append(configs, s.ConfigPath)
+		for _, st := range s.Steps {
+			models = append(models, st.EndpointModel)
+		}
+	}
+	for _, path := range configs {
+		if cfg, err := loadOldFactory(path); path != "" && err == nil {
+			for _, e := range cfg.Endpoints {
+				urls = append(urls, e.URL)
+				for _, m := range e.Models {
+					models = append(models, m.As)
+				}
+			}
+		}
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "# ygg evidence: run %s\n\n## status\n\n", id)
 	b.WriteString(c.captured(func(s *command) int {
@@ -315,8 +349,10 @@ func (c *command) reportRedact(project, id, config, output string) int {
 	for sc.Scan() {
 		var ev struct {
 			Event string `json:"event"`
+			Model string `json:"ygg.endpoint.model"`
 		}
 		if json.Unmarshal(sc.Bytes(), &ev) == nil && evidenceEvents[ev.Event] {
+			models = append(models, ev.Model)
 			b.Write(sc.Bytes())
 			b.WriteByte('\n')
 			n++
@@ -341,7 +377,17 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		b.WriteString(strings.Join(lines, "\n"))
 		b.WriteByte('\n')
 	}
+	for _, m := range models {
+		if pathOfModel(m) {
+			hidden = append(hidden, m)
+		}
+	}
 	folders := c.foldersOf(run.Dir(project, id), config)
+	// The addresses last: a path of the others can hold a host's name, and would not be found without it.
+	text := cutAddresses(cutFolders(redact(b.String(), c.env(), hidden), folders), urls)
+	b.Reset()
+	b.WriteString(text)
+	// The one print of this command that a test allows. It cuts what is cut already, and finds nothing more.
 	fmt.Fprint(c.out, cutFolders(redact(b.String(), c.env(), hidden), folders))
 	return ExitDone
 }

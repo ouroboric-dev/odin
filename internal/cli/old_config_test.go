@@ -2,8 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -70,6 +73,14 @@ func TestStatusReadsAnOldConfig(t *testing.T) {
 	if got, want := capsLine(s), "this run 0 of 100000 tokens, 0 of 100 turns, $1.2500 billed of $5.0000; today "; !strings.HasPrefix(got, want) {
 		t.Errorf("capsLine() = %q, want it to begin with %q", got, want)
 	}
+	s.Usage.CostEstimated = true // of a cost that nobody billed
+	if got, want := capsLine(s), "$1.2500 billed of $5.0000; today "; !strings.Contains(got, want) {
+		t.Errorf("capsLine() = %q, want %q in it", got, want)
+	}
+	s.Usage.BilledEstimated = true
+	if got, want := capsLine(s), "$1.2500 (estimated) billed of $5.0000; today "; !strings.Contains(got, want) {
+		t.Errorf("capsLine() = %q, want %q in it", got, want)
+	}
 }
 
 // A redacted report hides each credential of the run's config, and this ygg cannot ask for those of an old one.
@@ -110,6 +121,13 @@ func TestDoctorAndGraphRefuseAnOldConfig(t *testing.T) {
 	if code, out, errOut := ygg(t, "doctor", "--project", dir, "--config", config); code != ExitFailed || !strings.Contains(out, "ERROR config: ") {
 		t.Errorf("doctor: exit %d:\n%s%s", code, out, errOut)
 	}
+	// The lines that take the place of the old ones can be copied, as from the refusal of a run.
+	_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
+	_, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--disposable-clone")
+	lines := "\n  endpoints:\n    claude:\n      credential: {command: [<program>, <argument>]}\n  models: gone, "
+	if !strings.Contains(out, lines) || !strings.Contains(errOut, lines) {
+		t.Errorf("no\n%s\nin what doctor says:\n%s\nor the run:\n%s", lines, out, errOut)
+	}
 	if code, out, errOut := ygg(t, "graph", "--project", dir, "--config", config); code != ExitRefused || !strings.Contains(errOut, "endpoints:") {
 		t.Errorf("graph: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -137,5 +155,115 @@ func TestARunOfAConfigOnAPipe(t *testing.T) {
 	code, out, errOut := ygg(t, "run", "start", "--disposable-clone", "--project", dir, "--config", pipe(t, body), "--graph", toyRealm(t))
 	if code != ExitRefused || !strings.Contains(errOut, "may only be named in a config file whose place can be checked") {
 		t.Errorf("exit %d:\n%s%s", code, out, errOut)
+	}
+}
+
+// before makes the run id of dir one that the ygg from before endpoints started: its run.json lacks what only a start of this
+// one writes, and where the steps are.
+func before(t *testing.T, dir, id string) {
+	t.Helper()
+	path := filepath.Join(run.Dir(dir, id), "run.json")
+	var s map[string]any
+	if err := json.Unmarshal([]byte(read(t, path)), &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"since_endpoints", "steps", "serve", "endpoints"} {
+		delete(s, key)
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, path, string(b))
+}
+
+// The records of a run from before endpoints can hold what only its config of then named. So the run decides, and not the
+// config of today, also when this ygg took it up.
+func TestReportRedactRefusesARunFromBeforeEndpoints(t *testing.T) {
+	t.Parallel()
+	const why = "is from before endpoints, and its records can hold credentials that only a config of that time named, which this ygg cannot ask for"
+	refused := func(t *testing.T, want, not string, args ...string) {
+		t.Helper()
+		code, out, errOut := redactedReport(t, args...)
+		if code != ExitRefused || out != "" || !strings.Contains(errOut, "the report is not written: ") || !strings.Contains(errOut, why) ||
+			!strings.Contains(errOut, want) || strings.Contains(errOut, not) {
+			t.Errorf("%v: exit %d, out %q, err %q; want 2, no report, and %q", args, code, out, errOut, want)
+		}
+	}
+	const old, both = "The ygg from before endpoints can still write it", "This ygg has taken the run up since, so the one from before endpoints cannot read it either"
+	t.Run("a new config", func(t *testing.T) {
+		t.Parallel()
+		dir, config, id := walked(t)
+		before(t, dir, id)
+		refused(t, old, both, id, "--project", dir)
+		refused(t, old, both, id, "--project", dir, "--config", config)
+		refused(t, old, both, "--project", dir) // the newest
+	})
+	t.Run("taken up again", func(t *testing.T) {
+		t.Parallel()
+		dir, config := project(t, "script.yaml", "mode: step-by-step\n")
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
+			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+		}
+		id := runID(t, dir)
+		before(t, dir, id)
+		s, err := run.LoadState(run.Dir(dir, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code, out, errOut := ygg(t, "run", "approve", id, s.Pending, "--project", dir); code != ExitStopped && code != ExitDone {
+			t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
+		}
+		if s, err = run.LoadState(run.Dir(dir, id)); err != nil || s.Steps == nil {
+			t.Fatalf("run.json has no steps after it was taken up: %v", err)
+		}
+		refused(t, both, old, id, "--project", dir)
+		refused(t, both, old, id, "--project", dir, "--config", config)
+	})
+	t.Run("a run of this ygg", func(t *testing.T) {
+		t.Parallel()
+		dir, _, id := walked(t)
+		if code, out, errOut := redactedReport(t, id, "--project", dir); code != ExitDone || !strings.Contains(out, "# ygg evidence: run "+id) || errOut != "" {
+			t.Errorf("exit %d:\n%s%s", code, out, errOut)
+		}
+	})
+	t.Run("a run.json that nobody can read", func(t *testing.T) {
+		t.Parallel()
+		dir, config, id := walked(t)
+		put(t, filepath.Join(run.Dir(dir, id), "run.json"), "{")
+		code, out, errOut := redactedReport(t, id, "--project", dir, "--config", config)
+		if code != ExitRefused || out != "" || !strings.Contains(errOut, "whether the run is from before endpoints is unknown") {
+			t.Errorf("exit %d, out %q, err %q; want 2, no report and the reason", code, out, errOut)
+		}
+	})
+}
+
+// Only a line break of the refusal itself breaks the line: one in the path of the config or in the name of a role
+// stays on its line, and so does all that a refusal repeats of a file that is no YAML.
+func TestARefusedConfigBreaksNoLineByItsWords(t *testing.T) {
+	t.Parallel()
+	const role = "roles:\n  %s: { agent: claude-code, model: opus, images: true }\n"
+	for name, c := range map[string]struct {
+		file, body string
+		lines      bool // of the refusal's own
+	}{
+		"a role":   {"factory.yaml", fmt.Sprintf(role, strconv.Quote(foreign)), true},
+		"the path": {foreign + ".yaml", fmt.Sprintf(role, "planner"), true},
+		"no YAML":  {foreign + ".yaml", "roles: [\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, _ := project(t, "script.yaml", "")
+			config := filepath.Join(t.TempDir(), c.file)
+			put(t, config, c.body)
+			_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
+			onOneLine(t, name, out)
+			if strings.Contains(out, "\n  OK    said") {
+				t.Errorf("a word of the config breaks the line:\n%s", out)
+			}
+			if got := strings.Contains(out, "\n  endpoints:\n    <endpoint>:\n"); got != c.lines {
+				t.Errorf("the lines to copy: %v, want %v, in\n%s", got, c.lines, out)
+			}
+		})
 	}
 }

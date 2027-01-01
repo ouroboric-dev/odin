@@ -133,7 +133,7 @@ func TestARetryIsSaidOnTheTerminal(t *testing.T) {
 	t.Parallel()
 	const at = "http://192.0.2.7:8080/v1"
 	script := "steps:\n  a:\n    - { error: \"dial 192.0.2.7:8080 from 192.0.2.7\\n\\e[2Jrefused\", kind: transient }\n    - { error: down., kind: transient }\n" + goodStep
-	for _, endpoint := range []string{""} {
+	for _, endpoint := range []string{"", schema.EndpointClaude, schema.EndpointOpenRouter, "home"} {
 		t.Run("at "+endpoint, func(t *testing.T) {
 			t.Parallel()
 			r := startWith(t, setup{nodes: oneNode, script: script, hooks: hooks(&waits{})})
@@ -149,8 +149,8 @@ func TestARetryIsSaidOnTheTerminal(t *testing.T) {
 				from = "dial 192.0.2.7:8080 from 192.0.2.7" // of no endpoint: nothing knows it for one
 			}
 			want := []string{
-				"the session a failed for a reason that is not the agent's: " + from + " [2Jrefused. ygg tries it again in 1s",
-				"the session a failed for a reason that is not the agent's: down. ygg tries it again in 2s",
+				"the session a failed for a reason that is not the agent's: " + from + " [2Jrefused. ygg tries it again in 1s (try 2 of 4)",
+				"the session a failed for a reason that is not the agent's: down. ygg tries it again in 2s (try 3 of 4)",
 			}
 			if !slices.Equal(said, want) {
 				t.Errorf("said\n%q, want\n%q", said, want)

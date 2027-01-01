@@ -6,14 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
-	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // modelEntry is one model of the server's GET /models answer.
@@ -95,62 +92,4 @@ func loadedModel(entries []modelEntry) string {
 		}
 	}
 	return "none"
-}
-
-// checkModelServer is the models section of ygg doctor. It returns why the section cannot run (there is no
-// model list at the default place, or no sandbox engine), or "" when it ran. It starts, stops and loads nothing.
-func (c *command) checkModelServer(configPath string, read configReader, report func(level, what, msg string)) (why string) {
-	work, engine, listPath, why := sectionConfig(configPath, read)
-	if why != "" {
-		return why
-	}
-	listData, err := os.ReadFile(listPath) //nolint:gosec // the operator's own model list
-	if err != nil {
-		report("ERROR", "models", err.Error())
-		return ""
-	}
-	list, err := schema.ParseModels(listPath, listData)
-	if err != nil {
-		report("ERROR", "models", err.Error())
-		return ""
-	}
-	env, err := engineenv.Env(os.Environ(), engine, work)
-	if err != nil {
-		report("ERROR", "models", fmt.Sprintf("the engine %s does not answer: %v", engine, err))
-		return ""
-	}
-	state, err := c.containerState(env, list.Server.Name)
-	if err != nil {
-		report("ERROR", "models", fmt.Sprintf("the engine %s does not answer: %v", engine, err))
-		return ""
-	}
-	if state != "running" {
-		report("ERROR", "models", "not running")
-		report("fix", "", "ygg models start")
-		return ""
-	}
-	url := list.HostURL()
-	entries, code, err := c.serverModels(url)
-	if err != nil || code != http.StatusOK {
-		report("ERROR", "models", "running on "+url+", but the server does not answer yet")
-		report("fix", "", "wait for it to load, then run ygg doctor --models (its log: "+shell.Line("podman", "logs", list.Server.Name)+")")
-		return ""
-	}
-	loaded := loadedModel(entries)
-	if loaded == "none" {
-		var names []string
-		for name := range list.Models {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		pick := ""
-		if len(names) > 0 {
-			pick = names[0]
-		}
-		report("ERROR", "models", "running on "+url+", loaded: none")
-		report("fix", "", shell.Line("ygg", "models", "load", pick))
-		return ""
-	}
-	report("OK", "models", "running on "+url+", loaded: "+loaded)
-	return ""
 }

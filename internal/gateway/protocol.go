@@ -77,6 +77,9 @@ type Small struct {
 	Signed   bool     `json:"signed_reasoning,omitempty"` // which the program would not send back
 	Confirms bool     `json:"confirms,omitempty"`         // it followed a 401 to a session, and ygg did not ask for it
 	Refused  string   `json:"refused,omitempty"`          // why nothing was sent
+	// Lost is how often ygg asked a gateway that then ended or gave no answer. It is of no line: Gateway.Small counts it.
+	// Each of these may have been sent, and what it cost is unknown.
+	Lost int `json:"-"`
 }
 
 // Count is one line of a session's counts.

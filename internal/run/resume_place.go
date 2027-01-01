@@ -25,16 +25,20 @@ type goingOn struct {
 }
 
 func goesOnFrom(s *State, g *schema.Graph, named string) *goingOn {
-	return &goingOn{id: s.ID, steps: s.Steps, serve: s.Serve, ends: s.Endpoints, left: stepsLeft(g, s), over: s.Status == StatusDone, named: named}
+	return &goingOn{id: s.ID, steps: s.Steps, serve: s.Serve, ends: s.Endpoints, left: stepsLeft(g, s, nil), over: s.Status == StatusDone, named: named}
 }
 
 // stepsLeft are the steps of the nodes from the position of st on. An expanded foreach node stands for its body once for
-// each task, as in NodesFor, which needs the realms too: a step with a task left is left.
-func stepsLeft(g *schema.Graph, st *State) map[string]bool {
+// each task, as in NodesFor, which needs the realms too: a step with a task left is left. The nodes that skipped names,
+// when it is given, are left out.
+func stepsLeft(g *schema.Graph, st *State, skipped func(schema.Node) bool) map[string]bool {
 	left, i := map[string]bool{}, 0
 	count := func(nodes ...schema.Node) {
 		if i++; i <= st.Position {
 			return
+		}
+		if skipped != nil {
+			nodes = slices.DeleteFunc(nodes, skipped)
 		}
 		for _, step := range stepsOf(&schema.Graph{Nodes: nodes}) {
 			left[step.Name] = true
@@ -62,7 +66,7 @@ func doneSteps(g *schema.Graph, st *State, again bool) map[string]bool {
 		back.Position = i // each node before the first with tasks stands for itself
 		st = &back
 	}
-	left, done := stepsLeft(g, st), map[string]bool{}
+	left, done := stepsLeft(g, st, nil), map[string]bool{}
 	for _, step := range stepsOf(g) {
 		if !left[step.Name] {
 			done[step.Name] = true

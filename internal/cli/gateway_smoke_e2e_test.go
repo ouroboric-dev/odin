@@ -55,11 +55,13 @@ import (
 
 const sandboxLabel = "dev.ouroboric.ygg.run"
 
-// smokeSpec is one run: nodes as "id:session", which run one after the other.
+// smokeSpec is one run: nodes as "id:session" or "id:session:role", which run one after the other. The role is planner
+// when none is named.
 type smokeSpec struct {
 	nodes     []string
 	token     *string // nil: the made-up token
 	model     string  // of the role; "" is sonnet
+	roles     string  // the lines of the config's roles, instead of Claude Code with model for each
 	endpoints string  // the endpoints of the config; claude with its usual variable when empty
 	sandbox   string  // more lines of the realm's pack
 	// loop: a loop in a leaf, with the sessions of its implementer and of its two reviewers, which run side by side
@@ -121,7 +123,11 @@ func (g *gatewayRig) newRun(t *testing.T, spec smokeSpec) *smokeRun {
 	graph := "name: test\nversion: 1.0.0\nschema: 2\nnodes:\n"
 	for _, n := range spec.nodes {
 		f := strings.Split(n, ":")
-		graph += "  - { id: " + f[0] + ", kind: agent, role: planner, prompt: " + f[0] + ".md, scratch: true, input: [rejection], output: ygg.implement/v1 }\n"
+		role := "planner"
+		if len(f) > 2 {
+			role = f[2]
+		}
+		graph += "  - { id: " + f[0] + ", kind: agent, role: " + role + ", prompt: " + f[0] + ".md, scratch: true, input: [rejection], output: ygg.implement/v1 }\n"
 		g.write(filepath.Join(r.realm, f[0]+".md"), "Do the made-up task. [session "+f[1]+"]\n", 0o644)
 	}
 	if l := spec.loop; l != nil {
@@ -142,9 +148,15 @@ func (g *gatewayRig) newRun(t *testing.T, spec smokeSpec) *smokeRun {
 	if endpoints == "" {
 		endpoints = "endpoints:\n  claude: {}\n"
 	}
-	r.config = g.write(filepath.Join(d, "cfg", "factory.yaml"), "mode: unattended\nroles:\n  planner: { agent: claude-code, model: "+model+" }\n"+
-		"  implementer: { agent: claude-code, model: "+model+" }\n  reviewer: { agent: claude-code, model: "+model+" }\n"+
-		"budget:\n  journal: "+r.journal+"\n  per_run: { tokens: 90000000, turns: 1000 }\n  per_day: { tokens: 90000000, turns: 2000 }\n"+
+	roles, usd := spec.roles, ", usd: 10"
+	if roles == "" {
+		usd = "" // claude is no paid endpoint
+		for _, role := range []string{"planner", "implementer", "reviewer"} {
+			roles += "  " + role + ": { agent: claude-code, model: " + model + " }\n"
+		}
+	}
+	r.config = g.write(filepath.Join(d, "cfg", "factory.yaml"), "mode: unattended\nroles:\n"+roles+
+		"budget:\n  journal: "+r.journal+"\n  per_run: { tokens: 90000000, turns: 1000"+usd+" }\n  per_day: { tokens: 90000000, turns: 2000"+usd+" }\n"+
 		"sandbox:\n  engine: "+g.socket+"\n  mounts: [ { host: "+g.tree+", engine: "+g.tree+" } ]\n"+endpoints, 0o644)
 	for _, dir := range []string{r.home, r.work, r.journal} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -1462,19 +1474,33 @@ func models(t *testing.T, g *gatewayRig) {
 }
 
 func rejected(t *testing.T, g *gatewayRig) {
-	g.order(t, map[string]any{"*": map[string]any{"status": 401, "type": "authentication_error"}})
-	own := len(g.reached("none")) // the requests that carry no session
-	r := g.newRun(t, smokeSpec{nodes: []string{"a:all"}}).start()
-	r.ends(ExitFailed, 3*time.Minute, "endpoints.claude", "rejected the token", "Replace it")
-	r.nowhere("after a provider that answers 401")
-	// The first 401 answers the session, and the second the gateway's own small request: the run stops there.
-	confirms := g.reached("none")[own:]
-	if got := len(g.reached("all")); got != 1 || len(confirms) != 1 || confirms[0].Path != "/v1/messages/count_tokens" {
-		t.Errorf("the provider saw %d requests of the session and, with no session, %+v; not one and one count of tokens", got, confirms)
+	refused := map[string]any{"status": 401, "type": "authentication_error"}
+	for _, c := range []struct {
+		when     string
+		session  string         // its name: the stand-in counts the steps of each
+		none     map[string]any // the order for the gateway's own requests, which carry no session
+		sessions int
+		own      int
+		says     string
+	}{
+		// The small request before the first session finds it.
+		{"before the first session", "all-early", refused, 0, 1, "it does not take the credential"},
+		// The small request passes. The first 401 then answers the session, and the second the gateway's own request.
+		{"while a session runs", "all-late", map[string]any{"status": 401, "type": "authentication_error", "after": 2}, 1, 2, "rejected the token"},
+	} {
+		g.order(t, map[string]any{"*": refused, "none": c.none})
+		before, own := len(g.reached(c.session)), len(g.reached("none"))
+		r := g.newRun(t, smokeSpec{nodes: []string{"a:" + c.session}}).start()
+		r.ends(ExitFailed, 3*time.Minute, "endpoints.claude", c.says, "Replace it")
+		r.nowhere("after a provider that answers 401 " + c.when)
+		mine := g.reached("none")[own:]
+		if got := len(g.reached(c.session)) - before; got != c.sessions || len(mine) != c.own || slices.ContainsFunc(mine, func(q request) bool { return q.Path != "/v1/messages/count_tokens" }) {
+			t.Errorf("%s: the provider saw %d requests of the session, want %d, and with no session %+v, want %d counts of tokens", c.when, got, c.sessions, mine, c.own)
+		}
+		g.order(t, map[string]any{"*": steps()})
+		r.start("run", "resume", "--project", r.project, r.id())
+		r.ends(ExitDone, 3*time.Minute)
 	}
-	g.order(t, map[string]any{"*": steps()})
-	r.start("run", "resume", "--project", r.project, r.id())
-	r.ends(ExitDone, 3*time.Minute)
 }
 
 func oneRejected(t *testing.T, g *gatewayRig) {
@@ -1490,8 +1516,12 @@ func oneRejected(t *testing.T, g *gatewayRig) {
 			t.Errorf("%d to one session: the message says to replace the token:\n%s", c.status, r.clean(out))
 		}
 		// Its tool, its submit and its last answer: three requests.
-		if got := len(g.reached(c.stays)); got < 3 {
-			t.Errorf("%d to one session: the session beside it made %d request(s), so it did not complete", c.status, got)
+		if got := g.reached(c.stays); len(got) < 3 {
+			// This failed once, and nobody could tell whether the session or the stand-in's log was short. The gateway's log
+			// has a line for each path of a session, with the requests in n.
+			log, err := os.ReadFile(r.file("gateway.jsonl"))
+			t.Errorf("%d to one session: by the stand-in's log the session beside it made %d request(s), so it did not complete: %+v\nThe gateway's log (%v):\n%s",
+				c.status, len(got), got, err, r.clean(string(log)))
 		}
 		t.Logf("%d to one session: %s", c.status, r.clean(out))
 	}
@@ -1561,7 +1591,7 @@ func (g *gatewayRig) narrower(t *testing.T, field string) string {
 		t.Fatal(err)
 	}
 	var lists map[string]any
-	if err := json.Unmarshal([]byte(g.read(filepath.Join(dir, "lists.json"))), &lists); err != nil {
+	if err := json.Unmarshal([]byte(g.read(filepath.Join(dir, "lists", "claude-code.json"))), &lists); err != nil {
 		t.Fatal(err)
 	}
 	delete(lists["paths"].(map[string]any)["/v1/messages"].(map[string]any)["fields"].(map[string]any), field)
@@ -1569,7 +1599,7 @@ func (g *gatewayRig) narrower(t *testing.T, field string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.write(filepath.Join(dir, "lists.json"), string(b), 0o644)
+	g.write(filepath.Join(dir, "lists", "claude-code.json"), string(b), 0o644)
 	image := "localhost/" + g.mine + "-narrower:test"
 	g.podman("build", "--pull=never", "--network=none", "--layers=false", "--memory", "1g", "--memory-swap", "1g", "--cpu-quota", "100000", "-t", image,
 		"--build-arg", "BASE="+g.base, "--build-arg", g.link, dir)
@@ -1642,7 +1672,9 @@ func (r *smokeRun) gone() time.Duration {
 
 // killed: ygg is killed in the middle of a session, then doctor and run clean, with another run live, then resume.
 func killed(t *testing.T, g *gatewayRig) {
-	g.order(t, map[string]any{"doomed": steps(bash("mkdir -p out; touch out/in; sleep 30")), "live": steps(bash("mkdir -p out; touch out/in; sleep 150"))})
+	// The session of the live run waits for the file go, and keeps its orders: with none it would end without an answer.
+	waits := steps(bash("mkdir -p out; touch out/in; for i in $(seq 500); do test -e out/go && break; sleep 1; done"))
+	g.order(t, map[string]any{"doomed": steps(bash("mkdir -p out; touch out/in; sleep 30")), "live": waits})
 	live := g.newRun(t, smokeSpec{nodes: []string{"a:live"}}).start()
 	r := g.newRun(t, smokeSpec{nodes: []string{"a:doomed"}}).start()
 	in := func(r *smokeRun) func() bool { return func() bool { return r.has("a", "in") } }
@@ -1657,11 +1689,11 @@ func killed(t *testing.T, g *gatewayRig) {
 	}
 	r.nowhere("after a killed ygg")
 	// A resume, with no clean before it, takes the run up and completes it.
-	g.order(t, map[string]any{"doomed": steps(), "live": steps(bash("mkdir -p out; touch out/in; sleep 150"))})
+	g.order(t, map[string]any{"doomed": steps(), "live": waits})
 	r.start("run", "resume", "--project", r.project, r.id())
 	r.ends(ExitDone, 4*time.Minute)
 	// A second killed ygg, for doctor and run clean.
-	g.order(t, map[string]any{"again": steps(bash("mkdir -p out; touch out/in; sleep 30"))})
+	g.order(t, map[string]any{"again": steps(bash("mkdir -p out; touch out/in; sleep 30")), "live": waits})
 	r = g.newRun(t, smokeSpec{nodes: []string{"a:again"}}).start()
 	r.until("its session", in(r))
 	_ = r.cmd.Process.Kill()
@@ -1680,9 +1712,10 @@ func killed(t *testing.T, g *gatewayRig) {
 	if regexp.MustCompile(`(?m)^ *(would|stopped|removed) .*`+live.id()).MatchString(plan) || len(live.containers(gleipnir.Label)) != 1 || len(live.containers(sandboxLabel)) == 0 {
 		t.Error("ygg run clean touched the live run")
 	}
-	g.order(t, map[string]any{"again": steps(), "live": steps()})
+	g.order(t, map[string]any{"again": steps(), "live": waits})
 	r.start("run", "resume", "--project", r.project, r.id())
 	r.ends(ExitDone, 4*time.Minute)
+	g.write(live.file("scratch", "a", "out", "go"), "", 0o644)
 	live.ends(ExitDone, 5*time.Minute)
 }
 
@@ -1947,6 +1980,8 @@ var smokeChecks = []smokeCheck{
 	{"refused before the first session", refusedAtStart},
 	{"a session at its limits", limits},
 	{"an unreachable provider", unreachable},
+	{"one run with three stand-ins, each credential planted, found and in its own gateway alone", threeStandIns},
+	{"one graph wholly at home, wholly at openrouter and split by step, with three run files", threeRunFiles},
 	{"five minutes under load", load},
 }
 

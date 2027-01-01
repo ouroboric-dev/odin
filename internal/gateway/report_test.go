@@ -252,6 +252,13 @@ func TestWhatWasSentBeforeARestart(t *testing.T) {
 	if n, size, tokens, cost := summed(r.Sent); n != 2 || size != 30 || tokens.Input != 14 || cost != 1 {
 		t.Errorf("sent %+v; want the request of each gateway", r.Sent)
 	}
+	// It went on, so nothing else says that a request may have been open when the first gateway ended.
+	if r.Died != nil || r.Gone != nil || !r.Restarted {
+		t.Errorf("died %v, gone %v, restarted %v; want the last alone", r.Died, r.Gone, r.Restarted)
+	}
+	if next := begin(t, g).Finish(t.Context()); next.Restarted {
+		t.Error("a session that began after the restart says that it saw it")
+	}
 }
 
 // A session of many thousand requests: past 200 they are added up, those of one status with the same figures known.
@@ -279,6 +286,10 @@ func TestWhatWasSentIsBounded(t *testing.T) {
 	one := Answer{Status: 200, Size: 1, Spent: &Spent{Tokens: &Tokens{Input: 7}, Cost: &cost}} // it can be the last answer, too
 	if all := addSent(addSent(r.Sent[:200:200], one), one); all[200].N != 2 || one.Spent.Tokens.Input != 7 || cost != 0.5 {
 		t.Errorf("a sum changed the answer that began it: %+v, %v", one.Spent.Tokens, cost)
+	}
+	zero := Answer{Status: 200, Size: 1, Spent: &Spent{Tokens: &Tokens{}, Cost: &cost}} // it says nothing, and is no part of a sum that does
+	if all := addSent(addSent(r.Sent[:200:200], one), zero); len(all) != 202 || all[201].Spent.Tokens != nil || zero.Spent.Tokens == nil {
+		t.Errorf("an answer of 0 tokens is summed with those that say some: %+v", all[200:])
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/gateway"
+	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/relay"
 	"github.com/ouroboric-dev/odin/internal/services"
 	"github.com/ouroboric-dev/odin/internal/shell"
@@ -62,25 +63,27 @@ func gatewayModels(st Step) ([]string, error) {
 // the kind of its endpoint: the command of the credential inherits the limit. resumed says that the run goes on, with the realms and the graph that
 // it kept.
 func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
-	s.needsGateway = len(s.Endpoints()) > 0
-	if err := checkReached(s.gateways, s.Steps); err != nil {
-		return err
+	if s.needsGateway = len(s.Endpoints()) > 0; !s.needsGateway {
+		return nil
+	}
+	for _, x := range s.realmList() { // no need of a step: also when the endpoints are spare, or none is left to open
+		if err := RefusedRealm(s.Config, x); err != nil {
+			return orNewRun(err, resumed)
+		}
 	}
 	needed, spare := s.toOpen()
 	for _, name := range slices.Concat(needed, spare) {
-		if s.Config.Endpoints[name].OnThisMachine() {
-			if err := relay.Check(runtimeFolder(), aRunID); err != nil {
-				if slices.Contains(needed, name) {
-					return fmt.Errorf("endpoints.%s: %w", name, err)
-				}
-				s.without(name, err)
+		if err := RefusedServer(s.Config.Endpoints[name]); err != nil {
+			if slices.Contains(needed, name) {
+				return fmt.Errorf("endpoints.%s: %w", name, err)
 			}
+			s.without(name, err)
 		}
 	}
 	if needed, spare = s.toOpen(); len(needed)+len(spare) == 0 {
 		return nil
 	}
-	if err := s.checkEngine(ctx, resumed); err != nil {
+	if err := s.checkEngine(ctx); err != nil {
 		if len(needed) > 0 || ctx.Err() != nil {
 			return err
 		}
@@ -96,16 +99,9 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 }
 
 // checkEngine is the part of checkGateway that is no endpoint's own.
-func (s *Setup) checkEngine(ctx context.Context, resumed bool) error {
+func (s *Setup) checkEngine(ctx context.Context) error {
 	if s.Sandbox == nil {
 		return errors.New("a role needs the gateway, and the config has no sandbox section")
-	}
-	for _, name := range slices.Sorted(maps.Keys(s.Realms.Realms)) {
-		if p := s.Realms.Realms[name].Pack.Sandbox; p != nil {
-			if err := noModelHost(s.Config.Endpoints, "the realm "+name, p.Egress); err != nil {
-				return orNewRun(err, resumed)
-			}
-		}
 	}
 	byUmbrella := s.byUmbrella(sortedUnique(slices.Concat(s.projectLeaves(), s.Create)))
 	for _, u := range s.umbrellas() { // each alone: two of them may have different services of one name
@@ -114,7 +110,7 @@ func (s *Setup) checkEngine(ctx context.Context, resumed bool) error {
 		if err != nil && !errors.As(err, &unmet) {
 			return u.names(err)
 		}
-		if err := noTakenName(s.Config.Endpoints, svcs); err != nil {
+		if err := noTakenName(s.Config.Endpoints, svcs, s.realmList()...); err != nil {
 			return u.names(err)
 		}
 	}
@@ -126,6 +122,39 @@ func (s *Setup) checkEngine(ctx context.Context, resumed bool) error {
 		return fmt.Errorf("the gateway's image %s is not there; build it: %s", gleipnir.Image(), s.buildCommand())
 	}
 	return nil
+}
+
+// RefusedRealm says why a run with a gateway does not take the realm r: it opens the host of an endpoint. It is nil for one
+// that it takes.
+func RefusedRealm(f *schema.Factory, r *realm.Realm) error {
+	if r.Pack.Sandbox == nil {
+		return nil
+	}
+	return noModelHost(f.Endpoints, "the realm "+r.Name, r.Pack.Sandbox.Egress)
+}
+
+// RefusedService says why a run with a gateway does not take a sandbox with the services of the realm r: one has the name of
+// the host of an endpoint, or of a gateway. It is nil when none has.
+func RefusedService(f *schema.Factory, r *realm.Realm) error {
+	return noTakenName(f.Endpoints, r.Pack.ServiceList(), r)
+}
+
+// realmList is the realms of the run, by name.
+func (s *Setup) realmList() []*realm.Realm {
+	var out []*realm.Realm
+	for _, name := range s.Realms.Names() {
+		out = append(out, s.Realms.Realms[name])
+	}
+	return out
+}
+
+// RefusedServer says why no gateway could reach the server of e, which is on this machine: there is no place for its
+// socket. It is nil for a server elsewhere, and when there is a place.
+func RefusedServer(e schema.Endpoint) error {
+	if !e.OnThisMachine() {
+		return nil
+	}
+	return relay.Check(runtimeFolder(), aRunID)
 }
 
 // runtimeFolder is where the sockets to the servers of this machine are.
@@ -182,11 +211,11 @@ func noModelHost(endpoints map[string]schema.Endpoint, whose string, hosts []str
 		if name == "" {
 			continue
 		}
-		what := "the host of endpoints." + name
+		what, other := "the host of endpoints."+name, "take endpoints."+name+" out of the config, or, if the realm needs something else at that host, serve that under another name; else "
 		if _, known := schema.KnownEndpoint(name); known {
-			what = h
+			what, other = h, ""
 		}
-		return fmt.Errorf("%s opens %s to a sandbox, which a run with a gateway reaches through the gateway alone: take the host out", whose, what)
+		return fmt.Errorf("%s opens %s to a sandbox, which a run with a gateway reaches through the gateway alone: %stake the host out", whose, what, other)
 	}
 	return nil
 }
@@ -200,14 +229,28 @@ func orNewRun(err error, resumed bool) error {
 }
 
 // noTakenName refuses a service with the name of a gateway, or with that of the host of an endpoint, which would stand for
-// the model server inside the sandbox.
-func noTakenName(endpoints map[string]schema.Endpoint, svcs []gungnir.Service) error {
+// the model server inside the sandbox. The error names those of realms that have the service.
+func noTakenName(endpoints map[string]schema.Endpoint, svcs []gungnir.Service, realms ...*realm.Realm) error {
 	for _, v := range svcs {
+		var names []string
+		for _, r := range realms {
+			if _, has := r.Pack.Services[v.Name]; has {
+				names = append(names, r.Name)
+			}
+		}
+		whose := "a sandbox has"
+		switch len(names) {
+		case 0:
+		case 1:
+			whose = "the realm " + names[0] + " has"
+		default:
+			whose = "the realms " + strings.Join(names, " and ") + " have"
+		}
 		if name := hostOf(endpoints, v.Name); name != "" {
-			return fmt.Errorf("a service has the name of the host of endpoints.%s, which a sandbox reaches through the gateway alone: give it another", name)
+			return fmt.Errorf("%[2]s a service with the name of the host of endpoints.%[1]s, which a sandbox reaches through the gateway alone: give it another, or take endpoints.%[1]s out of the config", name, whose)
 		}
 		if gateway.IsHost(v.Name) {
-			return fmt.Errorf("a service is named %s, and names that begin so are those of the run's gateways: give it another", v.Name)
+			return fmt.Errorf("%s a service named %s, and names that begin so are those of the run's gateways: give it another", whose, v.Name)
 		}
 	}
 	return nil
@@ -234,7 +277,7 @@ func (r *Run) sessionGateways(ctx context.Context, hosts []string, svcs []gungni
 		return nil, nil // no step needs one
 	}
 	// A realm is recorded by the run before its sandbox starts, so taking the host out does not let this run go on.
-	if err := errors.Join(orNewRun(noModelHost(s.Config.Endpoints, "this sandbox's realm", hosts), true), noTakenName(s.Config.Endpoints, svcs)); err != nil {
+	if err := errors.Join(orNewRun(noModelHost(s.Config.Endpoints, "this sandbox's realm", hosts), true), noTakenName(s.Config.Endpoints, svcs, s.realmList()...)); err != nil {
 		return nil, err
 	}
 	if r.gateways == nil {
@@ -336,9 +379,10 @@ func (g *gateways) sayWithout() {
 	}
 }
 
-// StepsLeft are the steps with work from the run's position on that ask a model at an endpoint.
-func (r *Run) StepsLeft() []Step {
-	left := stepsLeft(r.Setup.Graph, r.State)
+// StepsLeft are the steps with work from the run's position on that ask a model at an endpoint, without those of the nodes
+// that skipped says will not run.
+func (r *Run) StepsLeft(skipped func(schema.Node) bool) []Step {
+	left := stepsLeft(r.Setup.Graph, r.State, skipped)
 	return slices.DeleteFunc(slices.Clone(r.Setup.Steps), func(st Step) bool { return st.Endpoint == "" || !left[st.Name] })
 }
 
@@ -502,7 +546,8 @@ func (g *gateways) of(st Step) (gateway.Running, error) {
 		why = errors.New("the choice of the endpoints that this ygg started with does not name it")
 	}
 	return nil, &NotOpenError{fmt.Sprintf("the step %s has work again, and endpoints.%s, where it runs, is not open, since only steps that were done used it: %s. "+
-		"To open it, run: %s. To give the step another place, add --serve <endpoint> to that command",
+		"What sent the work back is recorded, such as a rejection: do not give it again. "+
+		"To open the endpoint and go on, run: %s. To give the step another place, add --serve <endpoint> to that command",
 		st.Name, st.Endpoint, strings.TrimSuffix(why.Error(), "."), g.run.State.Command("run resume"))}
 }
 

@@ -41,7 +41,7 @@ const (
 
 const usage = `usage:
   ygg init       [--folder <dir>] [--engine <socket>] [--yes]
-  ygg doctor     [--host] [--gpu] [--models] [--project <dir>] [--config <factory.yaml>] [--root <dir>]
+  ygg doctor     [--host] [--gpu] [--project <dir>] [--config <factory.yaml>] [--root <dir>]
   ygg project    init [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]
   ygg project    sync [--project <dir>] [--depth <n>] [--dry-run]
   ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
@@ -207,7 +207,7 @@ type flags struct {
 	part                                                                                                              engine.PartAnswer // approve: --live and --merged
 	ledger                                                                                                            string            // metrics: --ledger
 	realms, rollout                                                                                                   []string          // sandbox build: every --realm given; deps bump: every --rollout given
-	all, host, gpu, models, json                                                                                      bool              // sandbox build: --all; deps bump: --host; metrics: --json
+	all, host, gpu, json                                                                                              bool              // sandbox build: --all; deps bump: --host; metrics: --json
 	repairPath                                                                                                        bool              // metrics: --repair-path
 	replace, dryRun                                                                                                   bool              // starter: --replace, --dry-run; run: --dry-run
 	score                                                                                                             int               // score: --score
@@ -1225,8 +1225,8 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 		shell.Tell(c.out, "error:    %s\n", oneLine(s.Error))
 	}
 	u := s.Usage
-	shell.Tell(c.out, "usage:    %d tokens in, %d out, %d from cache; %d turns; $%.4f\n",
-		u.InTok, u.OutTok, u.CacheTok, u.Turns, u.CostUSD)
+	shell.Tell(c.out, "usage:    %d tokens in, %d out, %d from cache; %d turns; $%.4f%s\n",
+		u.InTok, u.OutTok, u.CacheTok, u.Turns, u.CostUSD, estimated(u.CostEstimated))
 	if line := capsLine(s); line != "" {
 		shell.Tell(c.out, "caps:     %s\n", line)
 	}
@@ -1346,13 +1346,21 @@ func capsLine(s *run.State) string {
 	return describeCaps(cfg, s.Usage, day)
 }
 
+// estimated marks a sum of which a part, or all, is an estimate.
+func estimated(is bool) string {
+	if is {
+		return " (estimated)"
+	}
+	return ""
+}
+
 // describeCaps is the run's and the day's use of each cap, in words.
 func describeCaps(cfg *schema.Factory, runUse, dayUse gungnir.Usage) string {
 	one := func(c schema.Cap, u gungnir.Usage) string {
 		out := fmt.Sprintf("%d of %d tokens, %d of %d turns", u.CapTokens(), c.Tokens, u.Turns, c.Turns)
 		// A config from before endpoints does not say here who was paid, but its dollar cap does.
 		if cfg.PaysPerToken() || len(cfg.Endpoints) == 0 && c.USD > 0 {
-			out += fmt.Sprintf(", $%.4f billed of $%.4f", u.BilledUSD, c.USD)
+			out += fmt.Sprintf(", $%.4f%s billed of $%.4f", u.BilledUSD, estimated(u.BilledEstimated), c.USD)
 		}
 		return out
 	}

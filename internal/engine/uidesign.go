@@ -107,6 +107,33 @@ func uiRealmsOf(r *run.Run, leaves *schema.Leaves) ([]*realm.Realm, *realm.Set, 
 	return uis, set, nil
 }
 
+// knownToSkip says whether the run knows by now that node n, which is still ahead, will not run for its condition. It errs
+// on the side of a node that runs: what cannot be told yet, the node itself says when its turn comes.
+func knownToSkip(r *run.Run, n schema.Node) bool {
+	nodes := r.Nodes()
+	if n.Kind == schema.KindFanout && n.Over != n.ID {
+		i := indexOf(nodes, n.Over)
+		return i >= 0 && (i < r.State.Position && skipped(r, n.Over) || i >= r.State.Position && knownToSkip(r, nodes[i]))
+	}
+	if n.When != schema.WhenUIRealm {
+		return false
+	}
+	i := slices.IndexFunc(n.Input, func(in string) bool { return schema.Contract(r.State.Outputs[in].Contract) == schema.ContractSpec })
+	// A spec that is written again can name other leaves.
+	return i >= 0 && indexOf(nodes, n.Input[i]) < r.State.Position && namesNoUIRealm(r, n.Input[i])
+}
+
+// namesNoUIRealm says whether the spec that node kept names no leaf of a UI realm. An error stops the run at the node that
+// reads it, so it counts as no here.
+func namesNoUIRealm(r *run.Run, node string) bool {
+	spec, err := loadOutput[schema.Spec](r, node)
+	if err != nil {
+		return false
+	}
+	ui, _, err := namesUIRealm(r, &spec.Leaves)
+	return err == nil && !ui
+}
+
 // skip records that node n did not run, and why.
 func skip(r *run.Run, n schema.Node, why string) error {
 	r.State.Summaries[n.ID] = "skipped: " + why
