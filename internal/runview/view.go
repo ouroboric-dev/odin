@@ -92,6 +92,12 @@ func makeView(in input) (*schema.RunView, *builder) {
 	v := &schema.RunView{Pack: in.pack, Ledger: in.ledger, Nodes: []schema.RunViewNode{}, Tasks: []schema.RunViewTask{}, Sessions: []schema.RunViewSession{},
 		Unplaced: []schema.RunViewUnplaced{}}
 	v.Run = b.head(in.lock)
+	for name, s := range st.Steps {
+		if v.Steps == nil {
+			v.Steps = map[string]schema.StepChoice{}
+		}
+		v.Steps[name] = s.StepChoice
+	}
 	// The tasks first: a foreach takes its state from its tasks' copies.
 	for _, f := range st.Features {
 		v.Tasks = append(v.Tasks, b.task(f))

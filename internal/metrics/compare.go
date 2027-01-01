@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ouroboric-dev/gungnir/schema"
 )
 
 // Direction says which way a metric improves.
@@ -86,8 +88,14 @@ func (c *Comparison) differences() {
 	for _, name := range union(maps.Keys(a.Realms), maps.Keys(b.Realms)) {
 		c.differ("realm "+name, orNone(a.Realms[name]), orNone(b.Realms[name]))
 	}
-	for _, name := range union(maps.Keys(a.Roles), maps.Keys(b.Roles)) {
-		c.differ("role "+name, setting(a.Roles, name), setting(b.Roles, name))
+	if a.Steps != nil && b.Steps != nil {
+		for _, name := range union(maps.Keys(a.Steps), maps.Keys(b.Steps)) {
+			c.differ("step "+name, stepSetting(a.Steps, name), stepSetting(b.Steps, name))
+		}
+	} else { // a run of an older ygg has its roles alone
+		for _, name := range union(maps.Keys(a.Roles), maps.Keys(b.Roles)) {
+			c.differ("role "+name, setting(a.Roles, name), setting(b.Roles, name))
+		}
 	}
 	if a.Grade != nil && b.Grade != nil && a.Grade.Suite != "" && b.Grade.Suite != "" {
 		// A refused grade has no suite or task version: it is compared with nothing.
@@ -249,6 +257,14 @@ func setting(m map[string]Setting, name string) string {
 		return "none"
 	}
 	return s.Agent + " " + s.Model
+}
+
+func stepSetting(m map[string]schema.StepChoice, name string) string {
+	c, ok := m[name]
+	if !ok {
+		return "none"
+	}
+	return stepText(c, "")
 }
 
 func union(a, b func(func(string) bool)) []string {

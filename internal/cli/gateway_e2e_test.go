@@ -207,9 +207,9 @@ func main() {
 // stack is the toy realm's (testdata/toy-sandbox/pack.yaml): `ygg sandbox build --realm` builds its images.
 const stack = "docker.io/library/golang:1.26.7-bookworm@sha256:e8c859f5632dcfde7b32d2012b4351728f6437930887c2f6a91ea242459e5514"
 
-// named adds a name of what the test makes to the file that YGG_SMOKE_NAMES names: the script removes by these what an
+// noteName adds a name of what the test makes to the file that YGG_SMOKE_NAMES names: the script removes by these what an
 // interrupted test leaves.
-func named(kind, name string) {
+func noteName(kind, name string) {
 	f, err := os.OpenFile(os.Getenv("YGG_SMOKE_NAMES"), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		return // no script asks
@@ -273,7 +273,7 @@ func newGatewayRig(t *testing.T, limit time.Duration) *gatewayRig {
 		t.Fatal(err)
 	}
 	token, mine := "made-up-token-"+hex.EncodeToString(random[:12]), "oj-t015-"+hex.EncodeToString(random[12:])
-	named("prefix", mine) // every container and image that the test names begins with it
+	noteName("prefix", mine) // every container and image that the test names begins with it
 	dir := t.TempDir()
 	write := func(path, body string, mode os.FileMode) string {
 		t.Helper()
@@ -437,8 +437,8 @@ func newGatewayRig(t *testing.T, limit time.Duration) *gatewayRig {
 		work: work, image: image, base: base[1], link: link, standIn: name, address: address, ctl: ctl, own: &sync.Map{}, podman: podman, try: try}
 }
 
-// named is named, for a helper that has the rig.
-func (g *gatewayRig) named(kind, name string) { named(kind, name) }
+// named is noteName, for a helper that has the rig.
+func (g *gatewayRig) named(kind, name string) { noteName(kind, name) }
 
 // starts counts the gateways that the wrapper was asked to start.
 func (g *gatewayRig) starts() int {

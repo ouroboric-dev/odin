@@ -87,7 +87,7 @@ func scratchSession(ctx context.Context, r *run.Run, n schema.Node, extra map[st
 	// The session hands back one document of the node's contract, through the output channel: an output that
 	// does not validate is asked for once more, with the errors, and a second one fails the node. A gate reads a
 	// design-conformance verdict from there (spec §4.6).
-	sp := sessionSpec{key: n.ID, role: n.Role, text: text, output: schema.Contract(n.Output), maxTurns: n.MaxTurns, maxTokens: n.MaxTokens,
+	sp := sessionSpec{key: n.ID, step: stepOf(n, nil, extra), role: n.Role, text: text, output: schema.Contract(n.Output), maxTurns: n.MaxTurns, maxTokens: n.MaxTokens,
 		timeout: time.Duration(n.Timeout), scratch: dir, reseed: reseed, note: note}
 	switch sp.output {
 	case schema.ContractUI:

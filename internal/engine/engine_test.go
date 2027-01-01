@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -84,6 +85,24 @@ func startOptions(t *testing.T, o setup) run.Options {
 		}
 	}
 	return run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: realm, Resources: o.resources, Hooks: o.hooks}
+}
+
+// agentOf is the adapter of the first step of role, and setAgent gives every step of role the adapter a.
+func agentOf(r *run.Run, role string) gungnir.Agent {
+	for _, st := range r.Setup.Steps {
+		if st.Role == role {
+			return r.Setup.Agents[st.Name]
+		}
+	}
+	return nil
+}
+
+func setAgent(r *run.Run, role string, a gungnir.Agent) {
+	for _, st := range r.Setup.Steps {
+		if st.Role == role {
+			r.Setup.Agents[st.Name] = a
+		}
+	}
 }
 
 func ledgerText(t *testing.T, r *run.Run) string {

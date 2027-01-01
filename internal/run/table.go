@@ -11,6 +11,7 @@ import (
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/agents"
+	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -96,7 +97,7 @@ func (st Step) remarks() []string {
 	}
 	if st.Endpoint != "" && spec.Remarks != nil {
 		for _, r := range spec.Remarks(st.Place) {
-			out = append(out, r+".")
+			out = append(out, st.byKey(r)+".")
 		}
 	}
 	return out
@@ -152,7 +153,7 @@ func (t *Table) Lines() []string {
 // Table is the table of the run's steps.
 func (s *Setup) Table() *Table { return newTable(s.Config, s.graphName(), s.Steps) }
 
-// Look says who would do each step of a new run and where, and refuses what CheckGraph refuses but for canRun, which
+// Look says who would do each step of a new run and where, and refuses what CheckGraph refuses but for checkReached, which
 // the table tells. It starts nothing and writes nothing, and no credential is asked for. u is as for CheckGraph.
 func Look(o Options, u *schema.Umbrella) (*Table, error) {
 	c, err := readGraph(o, u)
@@ -161,7 +162,38 @@ func Look(o Options, u *schema.Umbrella) (*Table, error) {
 	}
 	t := newTable(c.cfg, c.name, c.steps)
 	t.Notes = slices.Concat(c.notes, choiceNotes(c.cfg, o.Config, c.name, c.steps))
-	if err := canRun(o.Hooks.Gateways, c.steps); err != nil {
+	if err := checkReached(o.Hooks.Gateways, c.steps); err != nil {
+		t.Refused = err.Error()
+	}
+	return t, nil
+}
+
+// GraphOfLibrary is the library graph name as a new run of project would run it: with the parameters of the config f
+// alone, and the libraries as the project file u pins them. A pin of u that refuses the run comes first, as in readGraph.
+func GraphOfLibrary(f *schema.Factory, u *schema.Umbrella, project, name string) (*schema.Graph, error) {
+	if err := refuseGraphPin(u, project, name); err != nil {
+		return nil, err
+	}
+	rv, err := resolveProcess(Options{Graph: name}, f, u)
+	if err != nil {
+		return nil, err
+	}
+	return rv.res.Flat, nil
+}
+
+// CheckPackPin refuses the graph pack of a store by the pins of the project file u, as a run of project does.
+func CheckPackPin(u *schema.Umbrella, project string, pack *realm.Realm) error {
+	return refusePack(u, project, pack)
+}
+
+// LookAt is Look for the graph g, which is run as graph, with no --serve and without the notes: what the config f, which was read at cfgPath, tells of any run of it.
+func LookAt(f *schema.Factory, cfgPath, graph string, g *schema.Graph) (*Table, error) {
+	steps, err := planSteps(f, cfgPath, graph, nil, g)
+	if err != nil {
+		return nil, err
+	}
+	t := newTable(f, graph, steps)
+	if err := checkReached(nil, steps); err != nil {
 		t.Refused = err.Error()
 	}
 	return t, nil

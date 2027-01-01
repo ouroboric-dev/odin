@@ -499,3 +499,96 @@ func TestFoldersAreCutWhole(t *testing.T) {
 		t.Errorf("through a link: %q", got)
 	}
 }
+
+// The doctor of a redacted report names each endpoint and shows no host and no address of one, whatever is wrong with it.
+func TestReportRedactShowsNoAddressOfAnEndpoint(t *testing.T) {
+	t.Parallel()
+	dir, config, id := walked(t)
+	here := listOn(t, "127.0.0.2", `{"data": [{"id": "a"}]}`)
+	prepend(t, config, "endpoints:\n  home: { url: '"+here+"', paid: false }\n  rack: { url: 'http://rack.example:8443/v1', paid: false }\n"+
+		"  far: { url: 'https://models.example/v1', paid: false }\n")
+	code, out, errOut := redactedReport(t, id, "--project", dir, "--config", config)
+	if code != ExitDone {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	for _, want := range []string{"endpoints.home: a run refuses its url", "endpoints.rack: its url is http", "endpoints.far: its models are not checked"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	_, port, _ := strings.Cut(strings.TrimSuffix(here, "/v1"), "127.0.0.2:")
+	for _, not := range []string{"127.0.0.2", port, "rack.example", "8443", "models.example"} {
+		if !strings.Contains(read(t, config), not) {
+			t.Fatalf("%q is not in the config", not)
+		}
+		if strings.Contains(out+errOut, not) {
+			t.Errorf("%q in\n%s%s", not, out, errOut)
+		}
+	}
+}
+
+// Nor does it show the endpoint's own name of a model, whatever quotes it, or a folder that the config of --config names
+// and the run's own config does not (review of T016).
+func TestReportRedactShowsNoOwnNameOfAModel(t *testing.T) {
+	t.Parallel()
+	dir, _, id := walked(t)
+	_, config := project(t, "script.yaml", paid)
+	hidden := t.TempDir()
+	broken, tasks, suites := filepath.Join(hidden, "acme-library"), filepath.Join(hidden, "acme-tasks"), filepath.Join(hidden, "acme-suites")
+	for _, d := range []string{broken, tasks, suites} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := read(t, config)
+	for _, c := range []struct{ name, as, choice, want string }{
+		{"the refusal of a run", "acme-merger/hush:online", "agent: opencode, model: blind", "endpoints.home.models.blind.as: has :online"},
+		{"the refusal of the adapter", "acme-gpt-5", "agent: opencode, model: blind", "it would choose a reasoning effort for endpoints.home.models.blind.as by itself"},
+		{"a remark of the adapter", "acme-hush", "agent: pi, model: blind", "the name endpoints.home.models.blind.as shows no maker"},
+	} {
+		put(t, config, "default_graph: flows/site\nlibraries: { flows: { dir: "+siteLibrary(t, "roles:\n  reviewer: { "+c.choice+" }\n")+" }, gone: { dir: "+broken+" } }\nreplace: { gone/site: { planner: { agent: scripted, model: none } } }\n"+
+			"grader: { tasks_dir: "+tasks+", suite_dir: "+suites+", timeout: 1m, memory: none, cpus: 0 }\n"+
+			"endpoints: { home: { url: 'http://127.0.0.1:1/v1', paid: false, models: { blind: { as: '"+c.as+"', context: 8192, output: 1024 } } } }\n"+old)
+		code, out, errOut := redactedReport(t, id, "--project", dir, "--config", config)
+		if code != ExitDone || !strings.Contains(out, c.want) || !strings.Contains(out, "gone/site: not looked at: ") {
+			t.Errorf("%s: exit %d, no %q in\n%s%s", c.name, code, c.want, out, errOut)
+		}
+		for _, not := range []string{"acme", hidden, filepath.Dir(config)} {
+			if strings.Contains(out, not) {
+				t.Errorf("%s: %q in\n%s", c.name, not, out)
+			}
+		}
+	}
+}
+
+// Free text of the config that doctor quotes: a value of params that the graph refuses, and the path of a script.
+func TestReportRedactShowsNoValueOfParamsAndNoScript(t *testing.T) {
+	t.Parallel()
+	dir, _, id := walked(t)
+	_, config := project(t, "script.yaml", "")
+	library := t.TempDir()
+	libRepo(t, library, map[string]string{"library.yaml": "name: flows\nlevels: [graphs]\n", "graphs/site/p.md": "Build.\n", "graphs/plain/p.md": "Build.\n",
+		"graphs/plain/graph.yaml": "name: plain\nversion: 1.0.0\nschema: 3\nserves: [toy]\n" +
+			"nodes:\n  - { id: spec, kind: agent, role: ghost, prompt: p.md, scratch: true, input: [decisions, refusal], output: ygg.spec/v1 }\n",
+		"graphs/site/graph.yaml": "name: site\nversion: 1.0.0\nschema: 3\nserves: [toy]\nparams:\n  turns: { kind: count, default: 2, min: 1, max: 5, sets: spec.max_turns }\n" +
+			"nodes:\n  - { id: spec, kind: agent, role: planner, prompt: p.md, scratch: true, max_turns: 2, input: [decisions, refusal], output: ygg.spec/v1 }\n"})
+	old := read(t, config)
+	for _, script := range []string{filepath.Join(t.TempDir(), "acme-scripts", "gone.yaml"), "acme-scripts/gone.yaml"} {
+		put(t, config, "default_graph: flows/plain\nlibraries: { flows: { dir: "+library+" } }\nparams: { flows/site: { turns: acme-secret-value } }\n"+
+			strings.Replace(old, "roles:\n", "roles:\n  ghost: { agent: scripted, model: none, options: { script: "+script+" } }\n", 1))
+		// Both stand in what doctor says to the person at the terminal.
+		said := doctorWith(t, nil, "--project", dir, "--config", config)
+		for _, want := range []string{"acme-secret-value", script} {
+			if !strings.Contains(said, want) {
+				t.Fatalf("no %q in\n%s", want, said)
+			}
+		}
+		code, out, errOut := redactedReport(t, id, "--project", dir, "--config", config)
+		if code != ExitDone || !strings.Contains(out, "flows/site: not looked at: ") || !strings.Contains(out, "no such file") {
+			t.Errorf("exit %d, not both lines in\n%s%s", code, out, errOut)
+		}
+		if strings.Contains(out, "acme") {
+			t.Errorf("a value of the config in\n%s", out)
+		}
+	}
+}

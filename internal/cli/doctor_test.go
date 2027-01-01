@@ -153,7 +153,7 @@ func TestDoctorSaysEachAdaptersWarningOnce(t *testing.T) {
 	f := &schema.Factory{Privacy: "strict", Roles: map[string]schema.Role{"a": {Agent: "fake"}, "b": {Agent: "fake"}, "c": {}}}
 	c := &command{environ: func() []string { return []string{"MADE_UP=first", "MADE_UP=last"} }}
 	var said []string
-	c.checkAdapters(reg, f, "/made/up/factory.yaml", func(level, what, msg string) { said = append(said, level+" "+what+": "+msg) })
+	c.checkAdapters(reg, f, choicesOf(f, nil), "/made/up/factory.yaml", func(level, what, msg string) { said = append(said, level+" "+what+": "+msg) })
 	if want := []string{"WARN env: last", "WARN adapter: no colon"}; !slices.Equal(said, want) {
 		t.Errorf("said %q, want %q", said, want)
 	}
@@ -173,7 +173,7 @@ func TestDoctorSaysEachAdaptersWarningOnce(t *testing.T) {
 			t.Error("an adapter cannot read a variable that is no credential")
 		}
 		return nil
-	}}}, f, "/made/up/factory.yaml", func(string, string, string) {})
+	}}}, f, choicesOf(f, nil), "/made/up/factory.yaml", func(string, string, string) {})
 	if len(got) != 2 || got[0].Privacy != "strict" || got[0].ConfigDir != "/made/up" {
 		t.Errorf("the adapter was given %+v", got)
 	}

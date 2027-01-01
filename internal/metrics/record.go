@@ -28,6 +28,10 @@ type record struct {
 		Agent string `json:"agent"`
 		Model string `json:"model"`
 	} `json:"roles"`
+	Steps map[string]struct { // none in a run of an older ygg
+		Role string `json:"role"`
+		schema.StepChoice
+	} `json:"steps"`
 	Realms map[string]struct {
 		Version string `json:"version"`
 		SHA256  string `json:"sha256"`

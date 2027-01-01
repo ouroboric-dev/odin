@@ -643,7 +643,7 @@ func TestAParallelFanoutDrawsOneScreenAtATime(t *testing.T) {
 	c := newDrawnRun(t, drawnSetup{nodes: drawnNodes("parallel: 1", "parallel: 3"), screens: withScript("viewer", touching(t, "viewer"), goodPart(t, "viewer"))})
 	c.fixture(t, "slow", nil)
 	r := c.r
-	r.Setup.Agents["planner"] = newTogether(r.Setup.Agents["planner"], 3)
+	setAgent(r, "planner", newTogether(agentOf(r, "planner"), 3))
 	advanceDone(t, r)
 	sessionsOf(t, r, map[string]int{"home": 1, "viewer": 2, "login": 1}, "only the screen with a measured fault is asked again")
 	b, err := os.ReadFile(filepath.Join(c.fix, "log"))

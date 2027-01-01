@@ -28,14 +28,14 @@ const maxOutput = 1 << 20
 // contract, through the submit tool or as its strict whole answer. Odin validates it, asks once more with the
 // errors when it does not validate, and keeps the document. Nothing is read out of prose.
 
-// readOutput reads the output of a session of role, a document of contract c: the document it submitted, when
-// the role's adapter submits (gungnir.Submitter) and it did, read with Decode; otherwise its whole final answer,
+// readOutput reads the output of a session of step, a document of contract c: the document it submitted, when
+// the step's adapter submits (gungnir.Submitter) and it did, read with Decode; otherwise its whole final answer,
 // read with DecodeAnswer, which takes one JSON document, bare or in one code fence, and nothing else. It returns
 // the document as it came. Odin validates a submitted document again: the tool helps the model, and is never
 // trusted. An output over maxOutput is refused unread, with an error the model can act on.
-func readOutput[T any](r *run.Run, role string, c schema.Contract, res gungnir.Result) (T, []byte, error) {
+func readOutput[T any](r *run.Run, step string, c schema.Contract, res gungnir.Result) (T, []byte, error) {
 	var zero T
-	if len(res.Submitted) > 0 && submits(r, role) {
+	if len(res.Submitted) > 0 && submits(r, step) {
 		if err := withinCap(res.Submitted); err != nil {
 			return zero, nil, err
 		}
@@ -71,9 +71,9 @@ func withinCap(data []byte) error {
 	return nil
 }
 
-// submits reports whether the adapter of role hands its output back through the submit tool.
-func submits(r *run.Run, role string) bool {
-	s, ok := r.Setup.Agents[role].(gungnir.Submitter)
+// submits reports whether the adapter of step hands its output back through the submit tool.
+func submits(r *run.Run, step string) bool {
+	s, ok := r.Setup.Agents[step].(gungnir.Submitter)
 	return ok && s.Submits()
 }
 
@@ -108,7 +108,7 @@ func sessionWithOutput[T any](ctx context.Context, r *run.Run, sp sessionSpec) (
 	var rerr error
 	var stop *verifyStop
 	read := func(again bool) {
-		if v, raw, rerr = readOutput[T](r, sp.role, sp.output, res); rerr == nil && sp.verify != nil {
+		if v, raw, rerr = readOutput[T](r, sp.step, sp.output, res); rerr == nil && sp.verify != nil {
 			rerr = sp.verify(raw, again)
 		}
 	}

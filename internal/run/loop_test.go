@@ -53,7 +53,7 @@ func TestPrepareAcceptsALoopAndBuildsTheRolesOfItsReviewers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Agents["implementer"] == nil || s.Agents["reviewer"] == nil {
+	if adapterOf(s, "implementer") == "" || adapterOf(s, "reviewer") == "" {
 		t.Errorf("agents = %v; a loop's reviewers run as roles too", s.Agents)
 	}
 	if got := s.Leaves(); len(got) != 1 || got[0] != "repos/app" || len(s.Create) != 0 {
@@ -206,7 +206,7 @@ func TestTheLoopSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := s.Graph.Nodes[0]
-	if n.Kind != "loop" || s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" ||
+	if n.Kind != "loop" || adapterOf(s, "implementer") != "claude-code" || adapterOf(s, "reviewer") != "opencode" ||
 		len(n.Reviewers) != 1 || n.Attempts != 2 {
 		t.Errorf("node %+v, agents %v", n, s.Agents)
 	}

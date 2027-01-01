@@ -49,8 +49,9 @@ const usage = `usage:
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
   ygg layers     check [--children] [--parent <owner>/<repository>]
   ygg layers     show
+  ygg endpoint   models <name> [--config <factory.yaml>]
   ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait] [--dry-run [--json]]
-  ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
+  ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--mode <mode>] [--wait | --no-wait]
   ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
   ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
   ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
@@ -129,7 +130,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 	cmds := map[string]func([]string) int{
 		"run": c.runGroup, "graph": c.graph,
-		"doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "bridge": c.bridge, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "layers": c.layersGroup, "view": c.viewGroup, "backlog": c.backlogGroup, "runs": c.runs, "init": c.init, "project": c.project,
+		"doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "bridge": c.bridge, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "layers": c.layersGroup, "endpoint": c.endpointGroup, "view": c.viewGroup, "backlog": c.backlogGroup, "runs": c.runs, "init": c.init, "project": c.project,
 	}
 	switch args[0] {
 	case "--help", "-h", "help":
@@ -347,7 +348,7 @@ func (c *command) runStart(args []string) int {
 		fs.BoolVar(&f.disposable, "disposable-clone", false, "the project is a clone made for this run: work in it, in place, make no copy and deliver nothing; the dashboard's delete may remove it with the run")
 		fs.StringVar(&f.from, "from", "", "the `commit` of the project that the run starts from: an id, a branch or a tag (default the head of the project's default branch)")
 		fs.StringVar(&f.serve, "serve", "", "which endpoints of the config serve the run: their `names` with commas between, where a step goes to the first that serves its model, or a run file (an argument with a / or ending in .yaml or .yml), which can name the endpoint of a step; it takes the place of the config's serve (default that, else the one endpoint that serves a model)")
-		fs.BoolVar(&f.dryRun, "dry-run", false, "print each step with its agent, its model and the endpoint that would serve it, and start nothing; the brief, the item, the realms and the credentials are not looked at")
+		fs.BoolVar(&f.dryRun, "dry-run", false, "print each step with its agent, its model and the endpoint that would serve it, and start nothing; the config, the graph and the places are all it looks at, so a run can still be refused, such as for its brief or a credential")
 		fs.BoolVar(&f.json, "json", false, "with --dry-run: print the steps as JSON, with the other endpoints that could serve each and how many of its sessions may run side by side")
 		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
 			f.sets = append(f.sets, v)
@@ -573,7 +574,7 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	if err != nil {
 		return nil, c.refuse(err)
 	}
-	r, err := run.OpenWith(c.ctx, f.project, id, mode, c.hooks, run.WithOperator(operatorOf(f.place)), run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
+	r, err := run.OpenWith(c.ctx, f.project, id, mode, c.hooks, run.WithOperator(operatorOf(f.place)), run.WithCredentials(holder), run.WithConfig(f.config), run.WithServe(f.serve), run.WithCommandProject(f.named()))
 	if err != nil {
 		return nil, c.refuse(err)
 	}
@@ -594,10 +595,14 @@ func (c *command) sayOfGateway(line string) { shell.Tell(c.err, "%s\n", line) }
 func (c *command) resume(args []string) int {
 	f, pos, ok := c.parse("run resume", args, 1, func(fs *flag.FlagSet, f *flags) {
 		continuedConfigFlag(fs, f)
+		fs.StringVar(&f.serve, "serve", "", "which endpoints of the config serve the steps that are left, as for ygg run start: `names` with commas between, or a run file (default the places that the run recorded)")
 		waitFlags(fs, f)
 	})
 	if !ok {
 		return ExitRefused
+	}
+	if f.set["serve"] && f.serve == "" {
+		return c.refuse(errors.New("--serve needs the names of endpoints, or a run file"))
 	}
 	if err := c.findRun(f, pos[0]); err != nil {
 		return c.refuse(err)

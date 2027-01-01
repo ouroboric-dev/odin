@@ -17,12 +17,13 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// RoleSetup is one role's agent, model, CLI version and reasoning.
+// RoleSetup is one role's agent, model, CLI version and reasoning. A role whose steps have not the same agent and model has
+// none: Run.Steps has them.
 type RoleSetup struct {
 	Agent      string `json:"agent"`
 	Model      string `json:"model"`
 	CLIVersion string `json:"cli_version,omitempty"` // what the role's sessions reported; none for an adapter that reports none
-	Reasoning  string `json:"reasoning,omitempty"`   // as factory.yaml set it; none is the adapter's default
+	Reasoning  string `json:"reasoning,omitempty"`   // the effort its steps were sent, none when they differ; of a run of an older ygg, as factory.yaml set it
 }
 
 // Setup is what a run was set up with: each role, and a fingerprint of each thing its agents were given. Two runs
@@ -44,8 +45,8 @@ func newSetup() Setup {
 }
 
 // setup fills the record's setup, from what run.json kept when the run started: the graph's and the realms' hashes,
-// which a resume checks, and the hash of each prompt and skill the run read. Only the roles' reasoning is read from
-// factory.yaml, and only while the file is the one the run last used.
+// which a resume checks, and the hash of each prompt and skill the run read. Only the roles' reasoning of a run of an
+// older ygg is read from factory.yaml, and only while the file is the one the run last used.
 func (r *Run) setup(state *record, events []gungnir.Event) {
 	s := newSetup()
 	cli := map[string]string{}
@@ -77,9 +78,20 @@ func (r *Run) setup(state *record, events []gungnir.Event) {
 	r.Setup = s
 }
 
-// reasoning reads each role's reasoning from factory.yaml, if the file is still the one the run last used.
+// reasoning is each role's reasoning: the effort that all its steps were sent, or, for a run of an older ygg, what
+// factory.yaml says, if the file is still the one the run last used.
 func (r *Run) reasoning(state *record) map[string]string {
 	out := map[string]string{}
+	if state.Steps != nil {
+		differ := map[string]bool{}
+		for _, st := range state.Steps {
+			was, ok := out[st.Role]
+			differ[st.Role] = differ[st.Role] || ok && was != st.Effort
+			out[st.Role] = st.Effort
+		}
+		maps.DeleteFunc(out, func(role, _ string) bool { return differ[role] })
+		return out
+	}
 	if state.ConfigPath == "" {
 		return out
 	}

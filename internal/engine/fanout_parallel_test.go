@@ -70,7 +70,7 @@ func parallelRun(t *testing.T, parallel int, budget string) *run.Run {
 func TestParallelFanoutPassesTheRaceDetector(t *testing.T) {
 	t.Parallel()
 	r := parallelRun(t, 3, "")
-	r.Setup.Agents["planner"] = newTogether(r.Setup.Agents["planner"], 3)
+	setAgent(r, "planner", newTogether(agentOf(r, "planner"), 3))
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v; want the run done, its three screen sessions run together", out, err)
 	}
@@ -113,7 +113,7 @@ func TestACapStopsTheNextLaunchOnly(t *testing.T) {
 	t.Parallel()
 	// One turn is all the run may use: the two sessions that start together finish, and the third never starts.
 	r := parallelRun(t, 2, caps(1000000, 1, 2000000, 2000))
-	r.Setup.Agents["planner"] = newTogether(r.Setup.Agents["planner"], 2)
+	setAgent(r, "planner", newTogether(agentOf(r, "planner"), 2))
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateBudgetCap {
 		t.Fatalf("Advance() = %+v, %v, gate %s; want a stop at budget-cap", out, err, r.State.PendingGate)
@@ -136,7 +136,7 @@ func TestAParallelFanoutAsksARefusedScreenAgainAlone(t *testing.T) {
 	bad := scriptedBad(t, "viewer")
 	nodes := strings.Replace(fanoutNodes(), "parallel: 1", "parallel: 3", 1)
 	r, _, _ := fanoutRun(t, nodes, withScript("viewer", bad, goodPart(t, "viewer")))
-	r.Setup.Agents["planner"] = newTogether(r.Setup.Agents["planner"], 3)
+	setAgent(r, "planner", newTogether(agentOf(r, "planner"), 3))
 	advanceDone(t, r)
 	for id, want := range map[string]int{"home": 1, "viewer": 2, "login": 1} {
 		if got := r.State.Attempts["ui-screen-"+id]; got != want {

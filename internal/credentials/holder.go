@@ -242,7 +242,7 @@ func (h *Holder) Settle() { h.running.Wait() }
 
 // CanGive says whether the holder can take f and give the credentials of the endpoints and of the tracker entries with no
 // command run. It says no when Add would refuse f with ErrAddedLate, so that a caller has this one question to ask.
-// An endpoint's source is the one of the config the holder was made from, and a tracker entry is wholly an entry of that
+// An endpoint has the address, the protocol and the source of the config the holder was made from, and a tracker entry is wholly an entry of that
 // config; its command has answered or its variable is set. A token_env variable that is set and empty passes, as for
 // Need. A nil f is no config, as for Add. It runs no command and waits for none.
 func (h *Holder) CanGive(f *schema.Factory, endpoints []string, trackers ...schema.FactoryTracker) bool {
@@ -260,6 +260,10 @@ func (h *Holder) CanGive(f *schema.Factory, endpoints []string, trackers ...sche
 	}
 	for _, name := range endpoints {
 		command, env := SourceOf(f, name)
+		// What was asked for one server is never used at another.
+		if is, was := f.Endpoints[name], h.made.Endpoints[name]; is.URL != was.URL || is.API != was.API {
+			return false
+		}
 		if c, e := SourceOf(h.made, name); !slices.Equal(command, c) || env != e {
 			return false
 		}

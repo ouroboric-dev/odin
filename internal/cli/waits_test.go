@@ -110,6 +110,13 @@ func TestWhoWaits(t *testing.T) {
 			t.Error("a command with no input waits")
 		}
 	})
+	t.Run("a dry run", func(t *testing.T) {
+		t.Parallel()
+		p := detaching(t)
+		if code, said, started := p.ran(t, nil, p.start(t, "--wait", "--dry-run")...); code != ExitDone || started {
+			t.Errorf("exit %d, started %t:\n%s", code, started, said)
+		}
+	})
 	t.Run("both flags", func(t *testing.T) {
 		t.Parallel()
 		p := detaching(t)

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/ouroboric-dev/gungnir/schema"
 )
 
 const labelWidth = 14
@@ -46,10 +48,21 @@ func (r *Run) writeText(w io.Writer, c *PerRunCap) {
 		line(w, "factory:", "%s", strings.Join(r.Factory, "; "))
 	}
 	line(w, "config:", "%s  brief: %s%s", short(r.ConfigSHA256), short(r.BriefSHA256), realms(r.Realms))
-	label := "roles:"
-	for _, name := range slices.Sorted(maps.Keys(r.Roles)) {
-		line(w, label, "%s = %s %s", name, r.Roles[name].Agent, r.Roles[name].Model)
+	label := "steps:"
+	for _, name := range slices.Sorted(maps.Keys(r.Steps)) {
+		at := ""
+		if e := r.Steps[name].Endpoint; e != "" {
+			at = " at " + e
+		}
+		line(w, label, "%s = %s", name, stepText(r.Steps[name], at))
 		label = ""
+	}
+	if r.Steps == nil {
+		label = "roles:"
+		for _, name := range slices.Sorted(maps.Keys(r.Roles)) {
+			line(w, label, "%s = %s %s", name, r.Roles[name].Agent, r.Roles[name].Model)
+			label = ""
+		}
 	}
 	line(w, "time:", "%s active of %s elapsed (approval waits %s, stopped %s)", dur(r.Time.Active), dur(r.Time.Elapsed), dur(r.Time.ApprovalWait), dur(r.Time.Stopped))
 	u := r.Usage
@@ -251,6 +264,15 @@ func num(n int64) string {
 		s = s[:i] + "," + s[i:]
 	}
 	return s
+}
+
+// stepText is who does a step: the agent, the model, at and the effort that was sent.
+func stepText(c schema.StepChoice, at string) string {
+	text := c.Agent + " " + c.Model + at
+	if c.Effort != "" {
+		text += ", effort " + c.Effort
+	}
+	return text
 }
 
 // Clean makes text an agent may have written safe to print: one line, and no control or format character, which a

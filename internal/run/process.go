@@ -19,7 +19,6 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/credentials"
-	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/library"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/shell"
@@ -349,23 +348,14 @@ func (s *Setup) writeProcessRecord(rec schema.Process) error {
 }
 
 // CheckGraph refuses for a new run what its graph and its config alone tell: a graph that is not there or does not
-// resolve, and a step with no agent and model or no place (planSteps). ygg run asks it before it copies the project; Prepare
-// refuses the same later. u is the project file of the commit that the run starts from, which pins the libraries.
+// resolve, or that the project's pin refuses, and a step with no agent and model or no place (planSteps). ygg run asks it before it copies the project; Prepare
+// refuses the same later. u is the project file of the commit that the run starts from, which pins the graph or the libraries.
 func CheckGraph(o Options, u *schema.Umbrella) error {
 	c, err := readGraph(o, u)
 	if err != nil {
 		return err
 	}
-	return canRun(o.Hooks.Gateways, c.steps)
-}
-
-// canRun refuses steps that have their places, and that this ygg cannot run all the same yet.
-func canRun(engines gateway.Engines, steps []Step) error {
-	if err := checkReached(engines, steps); err != nil {
-		return err
-	}
-	_, err := agentsOf(steps)
-	return err
+	return checkReached(o.Hooks.Gateways, c.steps)
 }
 
 // checked is what a new run's config and graph alone tell: the name of the graph as it is run, and its steps with their
@@ -385,6 +375,9 @@ func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
 	var notes []string
 	name, graph := o.Graph, (*schema.Graph)(nil)
 	if lib {
+		if err := refuseGraphPin(u, o.Project, o.Graph); err != nil {
+			return nil, err
+		}
 		rv, err := resolveProcess(o, cfg, u)
 		if err != nil {
 			return nil, err
@@ -408,6 +401,9 @@ func readGraph(o Options, u *schema.Umbrella) (*checked, error) {
 		}
 		if pack.Pack.Graph == "" {
 			return nil, noGraph(pack)
+		}
+		if err := refusePack(u, o.Project, pack); err != nil {
+			return nil, err
 		}
 		name = pack.Name
 		file := filepath.Join(pack.Dir, pack.Pack.Graph)
@@ -449,7 +445,7 @@ func startProcess(ctx context.Context, o Options, cfg *schema.Factory, cfgData [
 	if err != nil {
 		return nil, "", err
 	}
-	if err := canRun(o.Hooks.Gateways, steps); err != nil {
+	if err := checkReached(o.Hooks.Gateways, steps); err != nil {
 		return nil, "", err
 	}
 	id, err := newDir(ctx, where.Project, o.ID)

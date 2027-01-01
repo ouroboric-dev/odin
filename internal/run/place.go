@@ -62,19 +62,30 @@ func Servers(f *schema.Factory, c schema.Choice) []string {
 	return out
 }
 
-// CheckServed says why no run could use the entry of roles for role: no endpoint of f serves it, or none that this ygg can
-// reach does.
-func CheckServed(f *schema.Factory, cfgPath, role string) error {
-	c := schema.Choice{Agent: f.Roles[role].Agent, Model: f.Roles[role].Model}
+// CheckServed says why no run of graph could use the choice of st: no endpoint of f serves it, each that does refuses it
+// (placeAt), or this ygg can reach none of them. graph is "" for an entry of roles, which is for every graph.
+func CheckServed(f *schema.Factory, cfgPath, graph string, st Step) error {
+	c := schema.Choice{Agent: st.Choice.Agent, Model: st.Choice.Model}
 	if spec, _ := adapters.All.Find(c.Agent); !spec.NeedsPlace() {
 		return nil
 	}
 	at := Servers(f, c)
 	if len(at) == 0 {
-		return fmt.Errorf("%s. %s", choiceText(c), servedNowhere(f, cfgPath, c, Step{Role: role}.change("model", cfgPath, "")))
+		return fmt.Errorf("%s. %s", choiceText(c), servedNowhere(f, cfgPath, c, st.change("model", cfgPath, graph)))
 	}
-	if !slices.ContainsFunc(at, func(name string) bool { return gateway.Podman{}.Serves(agent.KindOf(name)) }) {
-		return notReached(c.Agent, at[0])
+	var refused error
+	usable := slices.DeleteFunc(slices.Clone(at), func(name string) bool {
+		_, err := placeAt(f, name, st.Choice, st.change("reasoning", cfgPath, graph))
+		if refused == nil {
+			refused = err
+		}
+		return err != nil
+	})
+	if len(usable) == 0 {
+		return fmt.Errorf("%s: %w", choiceText(st.Choice), refused)
+	}
+	if !slices.ContainsFunc(usable, func(name string) bool { return gateway.Podman{}.Serves(agent.KindOf(name)) }) {
+		return notReached(c.Agent, usable[0])
 	}
 	return nil
 }
@@ -114,8 +125,15 @@ func checkReached(engines gateway.Engines, steps []Step) error {
 // An endpoint that the choice does not name is never used. Without any choice, a model that one endpoint serves goes there. The endpoint is settled before anything else is looked
 // at: one that then cannot give what the step asks for refuses the run, since the next one may be in the cloud. The
 // steps without a place are all in one message.
-func place(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, steps []Step) error {
-	if serve == nil {
+// was is what a run that goes on has of its places, nil for a new one (goingOn).
+func place(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, was *goingOn, steps []Step) error {
+	pick := func(st Step) (at, why string) { return settle(f, cfgPath, graph, serve, st) }
+	if was != nil {
+		was.now = steps
+	}
+	if was != nil && was.steps != nil {
+		pick = func(st Step) (at, why string) { return was.settle(f, cfgPath, graph, serve, st) }
+	} else if serve == nil {
 		serve = f.Serve
 	}
 	if serve != nil {
@@ -129,7 +147,7 @@ func place(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, steps 
 		if spec, _ := adapters.All.Find(st.Choice.Agent); !spec.NeedsPlace() {
 			continue
 		}
-		at, why := settle(f, cfgPath, graph, serve, *st)
+		at, why := pick(*st)
 		if why != "" {
 			none = append(none, fmt.Sprintf("\n  %s: %s. %s", st.Name, choiceText(schema.Choice{Agent: st.Choice.Agent, Model: st.Choice.Model}), why))
 			continue
@@ -236,7 +254,7 @@ func placeAt(f *schema.Factory, at string, c schema.Choice, change string) (agen
 		return p, nil // its program knows its models, and claude lists no efforts, so none is sent
 	}
 	m := f.Endpoints[at].Models[c.Model]
-	if err := checkSentName(p.Kind, m.As); err != nil {
+	if err := CheckSentName(p.Kind, m.As); err != nil {
 		return agent.Place{}, fmt.Errorf("endpoints.%s.models.%s.as: %w", at, c.Model, err)
 	}
 	effort, err := m.Effort(c.Reasoning)
@@ -247,17 +265,17 @@ func placeAt(f *schema.Factory, at string, c schema.Choice, change string) (agen
 	return p, nil
 }
 
-// checkSentName refuses a name of a model that the gateway refuses in a request (choosesModel there), so that no run
-// fails at its first one. A leading ~ is dropped first, as there: it marks a name that moves within one maker's models.
-func checkSentName(kind, as string) error {
+// CheckSentName refuses a name of a model that the gateway refuses in a request (choosesModel there), so that no run
+// fails at its first one. The reason leaves the name out: it is the operator's, and a report to paste may hold the text. A leading ~ is dropped first, as there: it marks a name that moves within one maker's models.
+func CheckSentName(kind, as string) error {
 	name := strings.TrimLeft(strings.ToLower(as), "~")
 	switch {
 	case name == "auto", name == "openrouter/auto", kind == schema.EndpointOpenRouter && strings.HasPrefix(name, "openrouter/"):
-		return fmt.Errorf("%q lets the endpoint pick the model, so the run would not know which one answers: name the model itself", as)
+		return errors.New("lets the endpoint pick the model, so the run would not know which one answers: name the model itself")
 	case strings.Contains(name+":", ":online:"):
-		return fmt.Errorf("%q has :online, which has the endpoint search the web with what is in the prompt: leave it out", as)
+		return errors.New("has :online, which has the endpoint search the web with what is in the prompt: leave it out")
 	case strings.Contains(name, "@preset/"):
-		return fmt.Errorf("%q names a @preset/, whose settings are kept at the endpoint and could change what the run asks for: name the model itself", as)
+		return errors.New("names a @preset/, whose settings are kept at the endpoint and could change what the run asks for: name the model itself")
 	}
 	return nil
 }
@@ -269,12 +287,12 @@ func planSteps(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, g 
 	if err != nil {
 		return nil, err
 	}
-	return steps, placeSteps(f, cfgPath, graph, serve, steps)
+	return steps, placeSteps(f, cfgPath, graph, serve, nil, steps)
 }
 
 // placeSteps is place, and makes the adapter of each step for its place.
-func placeSteps(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, steps []Step) error {
-	if err := place(f, cfgPath, graph, serve, steps); err != nil {
+func placeSteps(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, was *goingOn, steps []Step) error {
+	if err := place(f, cfgPath, graph, serve, was, steps); err != nil {
 		return err
 	}
 	for i := range steps {
@@ -286,10 +304,19 @@ func placeSteps(f *schema.Factory, cfgPath, graph string, serve *schema.Serve, s
 			if st.Endpoint != "" {
 				where = " at " + st.Endpoint
 			}
-			return fmt.Errorf("the step %s (role %s)%s: %w", st.Name, st.Role, where, err)
+			return fmt.Errorf("the step %s (role %s)%s: %s", st.Name, st.Role, where, st.byKey(err.Error()))
 		}
 	}
 	return nil
+}
+
+// byKey is a text of the step's adapter with the key of the model's entry in place of the endpoint's own name for it. That
+// name is the operator's, and a report to paste may hold the text.
+func (st Step) byKey(text string) string {
+	if st.Place.Model == "" || st.Place.Model == st.Choice.Model {
+		return text
+	}
+	return strings.ReplaceAll(text, " "+st.Place.Model+" ", fmt.Sprintf(" endpoints.%s.models.%s.as ", st.Endpoint, st.Choice.Model))
 }
 
 // checkServed refuses a graph with a step that no endpoint of f serves, whatever --serve says: what the graph editor can

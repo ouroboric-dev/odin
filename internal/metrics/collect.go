@@ -43,6 +43,12 @@ func Collect(dir string) (*Run, error) {
 	for name, rr := range state.Roles {
 		r.Roles[name] = Setting{Agent: rr.Agent, Model: rr.Model}
 	}
+	for name, st := range state.Steps {
+		if r.Steps == nil {
+			r.Steps = map[string]schema.StepChoice{}
+		}
+		r.Steps[name] = st.StepChoice
+	}
 	for name, rl := range state.Realms {
 		r.Realms[name] = rl.Version
 	}

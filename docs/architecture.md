@@ -31,10 +31,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the older lines; an older git ignores it). At the start of a run this lasts until no run can work in place; for the commands below that ask a run's engine, and for `ygg run clean --workspace`, it stays.
 - Holds a run to its config (`continued`, `run.KeptConfig`): a command that goes on with a run, and one that starts the run's
   tracker adapter, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
-  `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`.
+  `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`,
+  in place of its own, and a run that is done beside its own.
   A config outside every project may change between commands, and is logged. What asks only the engine that the config
   names (`run rm --config`, `run clean`, `view status`) also takes a changed file that is committed (`run.EngineConfig`), and `run rm`
-  a `--config` file with the recorded bytes. With no `--config`, `run rm` asks the engine of the first config that the runs recorded and that can be used, then of `factory.yaml` in the current folder; inside a project either counts only with the bytes that a run recorded (`run.KeptConfig`). `run.json` keeps each earlier config of the run (`earlier_configs`: path and hash),
+  a `--config` file with the recorded bytes. With no `--config`, `run rm` asks the engine of the first config that the runs recorded and that can be used, then of `factory.yaml` in the current folder; inside a project either counts only with the bytes that a run recorded (`run.KeptConfig`). `run.json` keeps each other config that the run used, and each that a grade read after its end (`earlier_configs`: path and hash),
   and `run report --redact` hides the values of all of them: it is refused when the current one lies inside a project and changed or is
   gone, unless `--config` names a copy of it, and it warns when any other changed or is gone, or when the run recorded none.
 - Guards every file named `factory.yaml` in each repository of a run (`internal/guardrail`), with no list to name it:
@@ -280,6 +281,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   checkout for now. A refusal names the umbrella and its file. A graph or a library that such an umbrella pins does not count, since a run takes both from the project. A commit that the operator's checkout lacks stops the run, with the fetch to give.
 - Makes a library graph again to compare it (`newRun.libraryGraph`), with the config, the `--set` values and the `--library` folders of the run (`set`, `local_libraries` in `run.json`) and those pins. A library that the config
   does not name, or that lacks the commit of the run, and a graph that can't be made, stop the run.
+  The agent and the model that the graph chooses for a step are no guard, and have a refusal of their own: it names each
+  step with what it was and is, and the ways on, which are the old graph, a new run, or a choice under `replace`. A role
+  that `replace` has for the graph is not compared.
 - Ends each refusal with the way back: `git checkout --detach` at the commit that `run.json` has, for a realm that is the top of its repository; `git restore --source <commit> -- .` for one that is a folder in
   it, so the rest stays; for a folder without git a copy from `kept/`, with the newer folder set aside; `ygg library pin` for a library that the project pins. Where there are changes that are not committed it gives no command.
 - Compares nothing for a run that is done, or that is opened only to be read (`newRun.over`): no stage uses it any more. A run that waits is compared as above. So is a run that is done when it gave up a task: `ygg view status` says when `ygg run retry` is refused (`RetryRefused`). Guardrails and the hierarchy are read from the repositories'
@@ -873,8 +877,45 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   what it was, and which words of an entry in `roles` and which entries of `replace` it does not use. A refusal names what
   chose the value: `replace`, the graph or `roles`. Only the graph of a process pack is read with a
   choice at a step (`schema.ParseRunGraph`, `graphmap.Parse`); in a pack that a person writes, it stands under `roles`.
-  The sessions still find their adapter by the role, so a role whose steps have two models or two
-  endpoints is refused.
+- Starts every session with the adapter of its step (`Setup.Agents`, by the step's name), so two steps with one role run
+  with two models, at two places. The engine finds the step from what names the session (`stepOf`): the copy of a node for
+  a task, a loop's reviewer and a screen of a fanout belong to the node of the graph. The model that is sent, the gateway,
+  the price and whether pictures are read go by the step too.
+- Keeps who does each step in `run.json` (`steps`, `internal/run/state.go`): what the table says of it, so the agent, the
+  model, the effort that is sent, the endpoint with its own name of the model, its context and longest answer, whether it is
+  paid or private, and the remarks. `serve` has what said which endpoints may serve the run, `--serve` or the config, and
+  the endpoints. `roles` stays for a reader from before `steps`, and leaves out a role whose steps have not the same agent
+  and model. A run of an older `ygg` has no `steps`, and still reads and goes on.
+  In a run that goes on, `steps` says what a step uses from now on, and the ledger what each session used. A run that is
+  done is never rewritten from the config of today: a grade leaves its steps, its places and its config as they were, and
+  adds the config that it read to `earlier_configs`.
+  `ygg view metrics`, the experiment record and the view of a run have the choice of each step from there. The effort of a
+  role is that of its steps; only for a run with no `steps` is it read from the config.
+- Keeps the places of a run that goes on (`internal/run/resume_place.go`): a resume, an answer or a retry reads the agent and
+  the model of each step again, with `replace`, and serves each step at the endpoint that `run.json` recorded. The config's
+  `serve` of today changes nothing. A step whose agent asked no model before goes by the recorded `serve`.
+  - An endpoint that the config lacks, or that does not serve the step's model any more, refuses the command. It names the
+    step, the place, and the `ygg run resume --serve` that gives a place. That command moves no step that is left and has a
+    good place: its names stand in an order that keeps each, and where no order does, the message gives the lines of a run
+    file (`goingOn.again`). It sends a step without a place where its sessions are billed by use only
+    when nothing else serves it, and never to an endpoint that the run would refuse, as in a strict run.
+  - `ygg run resume --serve` gives new places to the steps of the nodes from the run's position on, by the checks of a new
+    run, and takes the place of the recorded `serve`. A step that is done keeps its place while that serves it, since a
+    rejection can send the work back to it; a line says so when `--serve` names another one.
+  - A server that changed under its name does not stop the run, since the operator wrote it: for each step at the
+    endpoint, also one that is done, since a rejection can send the work back to it, a line says what is new there, of its address, protocol, `paid`, `private`, the context and where its
+    credential comes from. `run.json` holds no address: `endpoints` has a mark of it and one of the credential's source
+    (`endpoint_mark.go`), made with a key in the folder of the spend journal (`endpoint-marks.key`), which no run's folder
+    has. The key is no credential: it opens nothing, and only keeps an address from being guessed out of its mark. Losing it
+    costs that one line alone: the next resume says that `ygg` cannot tell, and makes another key. One that cannot be read,
+    is not whole, is a link, belongs to another user or is open to others is not used and not replaced, and stops no run: a
+    line names the file and what to do, and the run keeps the marks that it had.
+  - A process that waits gives an answer back to its sender when the address, the protocol or the credential's source of one of
+    the run's endpoints changed (`Holder.CanGive`): a credential is used only at the server that it was asked for.
+  - Each step that goes on with another agent, model or place is said in a line, which the ledger keeps in the note of
+    `config_changed`; the event stands there for `--serve` alone too. The lines come once: `run.json` then has the new ones.
+  - A run of an older `ygg` recorded no places: it takes them from the config, says so and records them.
+  - A run that is opened to run no session keeps its record as it is.
 - Says where each step is served, in one function (`place`, `internal/run/place.go`), before a copy of the project, the
   run's folder, a container or a credential's command. `ygg run --serve` takes names of endpoints with commas between, or
   a run file: an argument that holds a `/` or ends in `.yaml` or `.yml` (`ReadServe`). A path is the caller's, also in the
@@ -900,7 +941,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   adapter says of the place (`agent.Spec.Remarks`), and which endpoints the config alone calls not billed or private.
 - `ygg run --dry-run` prints that table and starts nothing (`run.Look`). It refuses what a run refuses for its config, its
   graph and its places, and makes no copy, run folder or container, asks for no credential and leaves no process that
-  waits. It does not look at the brief, the item, the realms or the credentials, and says so. With `--json` it also gives the
+  waits. The project's pin of a graph or of libraries counts, as for a run, which is refused for it before the project is
+  copied (`readGraph`). It does not look at the brief, the item, the design, the resources, the prompts and repositories that
+  the graph names, the realms or the credentials, and says so. With `--json` it also gives the
   other endpoints that could serve each step, and how many of its sessions may run side by side. A run that only this
   build of `ygg` cannot do yet is shown, with the reason why it would be refused.
 - Builds the adapter of each step in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
@@ -1606,6 +1649,15 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - `ygg` refuses an endpoint's `url` that no gateway can serve when it reads the config for a run: an `https` address of this machine,
   and an IPv6 address. With `privacy: strict`, a run whose graph uses a role at an endpoint of the operator's own needs
   `private: true` there, and an address that is `https` or on this machine (`run.checkPrivacy`).
+- `ygg endpoint models <name>` (`internal/cli/endpoint.go`) prints entries for the config from an endpoint's own list. `internal/endpoint`
+  asks: `GET <url>/models` with no credential and no proxy, over IPv4, no redirect followed, 16 MiB and 10 seconds at most. No message holds the
+  address or a text of the answer. The context is `meta.n_ctx`, else vLLM's `max_model_len`, else the smaller of `context_length` and the `--ctx-size` among the
+  arguments that the list reports, which `--parallel` divides unless `--kv-unified` is there. A `context_length` alone may be the most that the weights allow, so the context is then missing. At `openrouter`
+  it is the smaller of `context_length` and that of `top_provider`. `off` is an effort only where the list has `none` and the model
+  does not always reason. A model that the config's own reader (`schema.ParseFactory`) or a run (`run.CheckSentName`) would refuse gets no
+  entry, with the reason. The first 2,000 models of a list are taken. An address of this machine or of its network may be asked, since a person
+  asks by hand; a link-local one may not. A run refuses a name that leads to this machine (`internal/gateway`), so this command and `ygg doctor`
+  then say so in a line, which shows no address.
 - A config from before endpoints, with `credentials`, `models` or a role's `price` or `images`, starts nothing: it is refused
   with the lines that take their place. What only reads or cleans a run still takes it (`credentials.LoadOld`), less those keys:
   `ygg view status`, `ygg run rm`, `ygg run clean`, the dashboard's clean-up and the metrics. A tracker's token is asked for
@@ -1615,6 +1667,18 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   and runs no credential's command: `endpoints.claude.credential: from the command op` or `endpoints.claude.credential: from the
   environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source`, with a warning when that variable is not set. A tracker's
   line is `trackers.<project>.token`. It prints the program alone, never an argument or a value.
+- `ygg doctor` asks each endpoint of the config for its list of models, as `ygg endpoint models` does, with no credential and at no cost
+  (`internal/cli/doctor_endpoints.go`). It warns when a `context` is above what the server runs with, when the price of an OpenRouter model
+  differs from the public list or its `efforts` have `off` while the model always reasons, when an endpoint of the operator's own on another machine has a credential and says `paid: false`, and when
+  its `url` there is `http`. A `SKIP` line says what it could not check: all of `claude`, which gives no list without a credential, and a
+  context that the list does not name. A server that wants a credential, and whose entry names none, is a warning. An endpoint that does not answer is a warning, never an error.
+- What `ygg doctor` says of credentials, places, adapters and the gateway's image goes by the choices of `roles`, of `replace` and of the
+  library graphs that the config names in `default_graph`, `params` or `replace`. Of those graphs and of the packs in `graphs.dir` it prints the
+  remarks of the run's own table (`run.LookAt`), such as a step that may get pictures and whose model reads none, or why a
+  run would be refused. The pins of the project are asked first, by the functions of a run (`run.GraphOfLibrary`, `run.CheckPackPin`). It says that it looks at no
+  other graph of a library, and names a library that the config lacks. A choice that each of its endpoints would refuse (`run.CheckServed`) is an error, such as at one that is not private in a strict config.
+- An endpoint's own name for a model (`as`) is the operator's. No refusal, remark or line of doctor holds it, but the key of its entry: they
+  can end in a redacted report. The table of `ygg run --dry-run` shows it.
 
 ## A run that waits
 
@@ -1628,6 +1692,9 @@ process comes to stay.
   terminal, so they start none. Once a process waits, it waits at each later stop, until its time, `ygg run stop` or an
   answer with `--no-wait`, also when that answer comes from a command with no terminal. A refused answer ends nothing. A
   command that takes the place of a waiting process leaves a new one, unless it has `--no-wait`.
+- **Which credentials it has.** Those of the places that the run recorded (`Setup.EndpointsWith`). It runs no command for an
+  answer. An answer whose config needs another credential, or leaves a step without its place, goes back to its sender,
+  which runs it or refuses it (`Holder.CanGive`).
 - **What shows it.** Once its wait began, and again at each new stop, the output says until when `ygg` waits and the command
   that ends the wait. `ygg view status` and the run page say so too. The run stays `stopped`.
 - **The decisions file** of `--decisions` is read once, by the command that was given it. The process that acts on the
@@ -2103,7 +2170,8 @@ The editor has three parts:
   in the drawing's bounds, not by moving boxes. The page never closes a frame that is in a stage, and a stage that
   closes with the pick inside leaves nothing picked.
 
-The server has three `api` routes for the packs, all `GET`, all under the key: `api/store` lists the packs, the roles (with the
+The server has three `api` routes for the packs, all `GET`, all under the key: `api/store` lists the packs (each with who does
+the steps of its graph, and where, as far as the config alone tells: `run.StepChoices`), the roles (with the
 reasoning, images and inactivity `factory.yaml` sets for each) and the realms, with the contract's words (`about`);
 `api/view` gives the view of one pack; and `api/prompt?pack=&node=&realm=` gives the text of the prompt a run gives the
 session of one node, as `text/plain`. The route finds the file from the graph it parses, by the node's id or a

@@ -3,6 +3,8 @@ ERROR role planner: this build of ygg cannot reach the endpoint openrouter for o
 OK    endpoints.claude.credential: from the environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source
 OK    endpoints.openrouter.credential: from the environment (OPENROUTER_API_KEY), the weakest source
 WARN  endpoints.openrouter.credential: OPENROUTER_API_KEY is not set
+SKIP  endpoints.claude: its models are not checked: it gives its list only with a credential, and ygg sends none for a list
+OK    endpoints.openrouter: its list has the models of its entry (1)
 OK    tree: {PROJECT}: 1 nodes, 1 checked out
 WARN  realms: no realms section: a project can't pin a realm leaf
 WARN  graphs: no graphs section: --graph takes a path, and a project can't pin a graph

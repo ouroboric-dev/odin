@@ -51,6 +51,9 @@ func (st Step) text() string {
 	return choiceText(st.Choice) + " at " + st.Endpoint
 }
 
+// SentModel is the name by which the step's endpoint knows its model.
+func (st Step) SentModel() string { return cmp.Or(st.Place.Model, st.Choice.Model) }
+
 // change says what to change for another key of the step's choice, such as model: where what chose it stands.
 func (st Step) change(key, cfgPath, graph string) string {
 	switch {
@@ -106,16 +109,7 @@ func choose(f *schema.Factory, cfgPath, graph string, g *schema.Graph) ([]Step, 
 	var none []Step
 	for i := range steps {
 		st := &steps[i]
-		if st.Graph == "" {
-			entry := f.Roles[st.Role]
-			st.Choice = schema.Choice{Agent: entry.Agent, Model: entry.Model, Reasoning: entry.Reasoning}
-		}
-		if by, ok := f.Replace[graph][st.Role]; ok {
-			if was := st.Choice; was.Agent != "" {
-				st.Was = &was
-			}
-			st.Choice, st.Replaced = by, true
-		}
+		st.decide(f, graph)
 		if st.Choice.Agent == "" {
 			none = append(none, *st)
 			continue
@@ -130,6 +124,50 @@ func choose(f *schema.Factory, cfgPath, graph string, g *schema.Graph) ([]Step, 
 		return nil, noChoice(f, none, cfgPath, graph)
 	}
 	return steps, nil
+}
+
+// decide gives the step, which has the choice of a graph if one made it, the choice that counts in a run of graph; none
+// when nobody made one.
+func (st *Step) decide(f *schema.Factory, graph string) {
+	if st.Graph == "" {
+		entry := f.Roles[st.Role]
+		st.Choice = schema.Choice{Agent: entry.Agent, Model: entry.Model, Reasoning: entry.Reasoning}
+	}
+	if by, ok := f.Replace[graph][st.Role]; ok {
+		if was := st.Choice; was.Agent != "" {
+			st.Was = &was
+		}
+		st.Choice, st.Replaced = by, true
+	}
+}
+
+// StepChoices is who does each step of g, which is run as graph, and where, as far as the config f alone tells: a step that
+// nobody gives an agent and a model is left out, and one for which only --serve can name a place has none.
+func StepChoices(f *schema.Factory, graph string, g *schema.Graph) map[string]schema.StepChoice {
+	out := map[string]schema.StepChoice{}
+	for _, st := range stepsOf(g) {
+		st.decide(f, graph)
+		if st.Choice.Agent == "" {
+			continue
+		}
+		if at, why := settle(f, "", graph, f.Serve, st); why == "" {
+			if p, err := placeAt(f, at, st.Choice, ""); err == nil {
+				st.Endpoint, st.Place = at, p
+			}
+		}
+		out[st.Name] = st.view(f)
+	}
+	return out
+}
+
+// view is the step as a record and a view have it.
+func (st Step) view(f *schema.Factory) schema.StepChoice {
+	c := schema.StepChoice{Agent: st.Choice.Agent, Model: st.Choice.Model, Effort: st.Place.Effort}
+	if st.Endpoint != "" {
+		paid := f.Endpoints[st.Endpoint].Paid
+		c.Endpoint, c.EndpointModel, c.Paid = st.Endpoint, st.SentModel(), &paid
+	}
+	return c
 }
 
 // checkAgent refuses an agent that this ygg does not have, or that needs a sandbox where the config has none.

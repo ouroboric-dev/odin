@@ -61,6 +61,24 @@ type RoleRecord struct {
 	Model string `json:"model"`
 }
 
+// StepRecord is who does a step of the run from now on and where, as its line in the table says (Row). What each session
+// used is in the ledger. The effort is as it is sent.
+type StepRecord struct {
+	Role string `json:"role"`
+	schema.StepChoice
+	Context int      `json:"context,omitempty"`
+	Output  int      `json:"output,omitempty"`
+	Private bool     `json:"private,omitempty"` // the operator's word on the endpoint
+	Remarks []string `json:"remarks,omitempty"`
+}
+
+// ServeRecord is which endpoints may serve the steps of a run, and By what said so: --serve, or serve of a config, by its path.
+type ServeRecord struct {
+	By      string            `json:"by"`
+	Default []string          `json:"default,omitempty"`
+	Steps   map[string]string `json:"steps,omitempty"`
+}
+
 // UsedConfig is a config that a run used, as its bytes were then.
 type UsedConfig struct {
 	Path   string `json:"path"`
@@ -73,58 +91,61 @@ type State struct {
 	// this command was given with --project. "" is a run that its id finds from where the person stands. It is not kept.
 	CommandProject string `json:"-"`
 
-	Schema          string                 `json:"schema"`
-	ID              string                 `json:"id"`
-	Status          Status                 `json:"status"`
-	Mode            gungnir.Mode           `json:"mode"`
-	Graph           string                 `json:"graph"`                     // the graph pack's name
-	GraphVersion    string                 `json:"graph_version"`             // the graph pack's version
-	GraphCommit     string                 `json:"graph_commit,omitempty"`    // of a plain graph, as RealmRecord.Commit
-	GraphDir        string                 `json:"graph_dir"`                 // the graph pack's folder, absolute: a resume loads it from there
-	GraphNamed      *bool                  `json:"graph_named,omitempty"`     // it was named, and found in the config's store: what a new run takes is looked for there. nil in a run of an older ygg
-	Set             []string               `json:"set,omitempty"`             // a library graph: each --set as given
-	LocalLibraries  map[string]string      `json:"local_libraries,omitempty"` // a library graph: the folder of each --library, absolute
-	GraphPackSHA256 string                 `json:"graph_pack_sha256"`         // of every file of the graph pack a run could read
-	GraphSHA256     string                 `json:"graph_sha256"`              // of graph.yaml
-	Realms          map[string]RealmRecord `json:"realms,omitempty"`          // every realm of the run, by name
-	Factory         string                 `json:"factory,omitempty"`         // the build of ygg that started the run (version.Factory)
-	ConfigPath      string                 `json:"config_path"`
-	ConfigSHA256    string                 `json:"config_sha256"`
-	EarlierConfigs  []UsedConfig           `json:"earlier_configs,omitempty"` // each other config the run used before that one
-	Brief           string                 `json:"brief,omitempty"`
-	BriefSHA256     string                 `json:"brief_sha256,omitempty"`
-	Reference       string                 `json:"reference,omitempty"`         // the brief's reference (a ticket id), from the factory config's run_name pattern
-	Title           string                 `json:"title,omitempty"`             // the run's title, when one is given
-	Name            string                 `json:"name,omitempty"`              // the name the run was given
-	Item            string                 `json:"item,omitempty"`              // the tracker item the run started from (--item)
-	ItemSHA256      string                 `json:"item_sha256,omitempty"`       // of item.json
-	ItemRevision    string                 `json:"item_revision,omitempty"`     // gungnir.TrackerRevision of the item as the tracker answered
-	ItemState       string                 `json:"item_state,omitempty"`        // the item's state in the copy
-	ItemSent        string                 `json:"item_sent,omitempty"`         // the last stop or end sent to the tracker: moment, status, gate or node, position
-	DesignSHA256    string                 `json:"design_sha256,omitempty"`     // of the design input copied to .factory/design (spec §4.1)
-	ResourcesSHA256 string                 `json:"resources_sha256,omitempty"`  // of the resource files copied to .factory/resources
-	EarlierUISHA256 string                 `json:"earlier_ui_sha256,omitempty"` // of earlier-ui.json, what the run read of the earlier UI designs (spec §4.2)
-	Roles           map[string]RoleRecord  `json:"roles"`
-	Root            string                 `json:"root"`                    // the tree's root: the project, or an umbrella above it
-	ProjectPath     string                 `json:"project"`                 // the project's path from the root
-	Leaves          map[string]LeafRecord  `json:"leaves"`                  // leaf path from the project: the run's branch and checkpoint in it
-	Position        int                    `json:"position"`                // index of the next node to run
-	Attempts        map[string]int         `json:"attempts"`                // node id: attempts started
-	Pending         string                 `json:"pending,omitempty"`       // the node waiting for a decision
-	PendingGate     gungnir.Gate           `json:"pending_gate,omitempty"`  // the approval point it waits at
-	Reviewing       string                 `json:"reviewing,omitempty"`     // at the ui approval point: the node whose UI design waits there for review
-	Reasons         map[string]string      `json:"reasons,omitempty"`       // node id: rejection reason for its next attempt
-	Rulings         map[string]string      `json:"rulings,omitempty"`       // loop id: the note of an approval at its escalation, which its sessions read as the operator's ruling when it runs again
-	ReasonsGiven    map[string]int         `json:"reasons_given,omitempty"` // key of Reasons, for a loop's sessions: the loop's attempt before which the person gave the reason (change review-loop, §7.2); none for a node that is no loop, or in a state written before the field, and the reason then reads as it did
-	RulingsGiven    map[string]int         `json:"rulings_given,omitempty"` // loop id: the loop's attempt before which the person gave the note in Rulings; a later attempt reads either text as an earlier ruling
-	Summaries       map[string]string      `json:"summaries,omitempty"`     // node id: its last result
-	Waived          map[string]bool        `json:"waived,omitempty"`        // pointer node id: shrink-guard approved for its next move
-	GuardWaived     map[string]bool        `json:"guard_waived,omitempty"`  // node id: guardrail-change approved for its next land, move, publication or change of init
-	GuardShown      map[string]string      `json:"guard_shown,omitempty"`   // node id: the guarded change its last stop at guardrail-change showed, by hash; an approval covers that change alone
-	Judged          map[string]string      `json:"judged,omitempty"`        // pointer node id: the commit the pointer-contract gate judged, which the move must be to
-	Skills          skills.Record          `json:"skills"`                  // every skill the graph names, with the set's hash (spec §5.1)
-	PromptSHA256    map[string]string      `json:"prompt_sha256,omitempty"` // a prompt (its path in the graph pack, or <realm>:<path>): the sha256 of the bytes the run read (ruling R55)
-	SkillSHA256     map[string]string      `json:"skill_sha256,omitempty"`  // a skill the run may load: the sha256 of its files, havamal.SetHash of the one skill
+	Schema          string                    `json:"schema"`
+	ID              string                    `json:"id"`
+	Status          Status                    `json:"status"`
+	Mode            gungnir.Mode              `json:"mode"`
+	Graph           string                    `json:"graph"`                     // the graph pack's name
+	GraphVersion    string                    `json:"graph_version"`             // the graph pack's version
+	GraphCommit     string                    `json:"graph_commit,omitempty"`    // of a plain graph, as RealmRecord.Commit
+	GraphDir        string                    `json:"graph_dir"`                 // the graph pack's folder, absolute: a resume loads it from there
+	GraphNamed      *bool                     `json:"graph_named,omitempty"`     // it was named, and found in the config's store: what a new run takes is looked for there. nil in a run of an older ygg
+	Set             []string                  `json:"set,omitempty"`             // a library graph: each --set as given
+	LocalLibraries  map[string]string         `json:"local_libraries,omitempty"` // a library graph: the folder of each --library, absolute
+	GraphPackSHA256 string                    `json:"graph_pack_sha256"`         // of every file of the graph pack a run could read
+	GraphSHA256     string                    `json:"graph_sha256"`              // of graph.yaml
+	Realms          map[string]RealmRecord    `json:"realms,omitempty"`          // every realm of the run, by name
+	Factory         string                    `json:"factory,omitempty"`         // the build of ygg that started the run (version.Factory)
+	ConfigPath      string                    `json:"config_path"`
+	ConfigSHA256    string                    `json:"config_sha256"`
+	EarlierConfigs  []UsedConfig              `json:"earlier_configs,omitempty"` // each other config the run used before that one, or that a command read after its end, such as ygg run grade
+	Brief           string                    `json:"brief,omitempty"`
+	BriefSHA256     string                    `json:"brief_sha256,omitempty"`
+	Reference       string                    `json:"reference,omitempty"`         // the brief's reference (a ticket id), from the factory config's run_name pattern
+	Title           string                    `json:"title,omitempty"`             // the run's title, when one is given
+	Name            string                    `json:"name,omitempty"`              // the name the run was given
+	Item            string                    `json:"item,omitempty"`              // the tracker item the run started from (--item)
+	ItemSHA256      string                    `json:"item_sha256,omitempty"`       // of item.json
+	ItemRevision    string                    `json:"item_revision,omitempty"`     // gungnir.TrackerRevision of the item as the tracker answered
+	ItemState       string                    `json:"item_state,omitempty"`        // the item's state in the copy
+	ItemSent        string                    `json:"item_sent,omitempty"`         // the last stop or end sent to the tracker: moment, status, gate or node, position
+	DesignSHA256    string                    `json:"design_sha256,omitempty"`     // of the design input copied to .factory/design (spec §4.1)
+	ResourcesSHA256 string                    `json:"resources_sha256,omitempty"`  // of the resource files copied to .factory/resources
+	EarlierUISHA256 string                    `json:"earlier_ui_sha256,omitempty"` // of earlier-ui.json, what the run read of the earlier UI designs (spec §4.2)
+	Roles           map[string]RoleRecord     `json:"roles"`                       // for a reader from before Steps: a role whose steps have not the same agent and model is left out
+	Steps           map[string]StepRecord     `json:"steps,omitempty"`             // by the step's name; none for a run that an older ygg started
+	Serve           *ServeRecord              `json:"serve,omitempty"`             // nil when neither --serve nor the config said it, and for an older run
+	Endpoints       map[string]EndpointRecord `json:"endpoints,omitempty"`         // those that serve the steps, by name; none for an older run
+	Root            string                    `json:"root"`                        // the tree's root: the project, or an umbrella above it
+	ProjectPath     string                    `json:"project"`                     // the project's path from the root
+	Leaves          map[string]LeafRecord     `json:"leaves"`                      // leaf path from the project: the run's branch and checkpoint in it
+	Position        int                       `json:"position"`                    // index of the next node to run
+	Attempts        map[string]int            `json:"attempts"`                    // node id: attempts started
+	Pending         string                    `json:"pending,omitempty"`           // the node waiting for a decision
+	PendingGate     gungnir.Gate              `json:"pending_gate,omitempty"`      // the approval point it waits at
+	Reviewing       string                    `json:"reviewing,omitempty"`         // at the ui approval point: the node whose UI design waits there for review
+	Reasons         map[string]string         `json:"reasons,omitempty"`           // node id: rejection reason for its next attempt
+	Rulings         map[string]string         `json:"rulings,omitempty"`           // loop id: the note of an approval at its escalation, which its sessions read as the operator's ruling when it runs again
+	ReasonsGiven    map[string]int            `json:"reasons_given,omitempty"`     // key of Reasons, for a loop's sessions: the loop's attempt before which the person gave the reason (change review-loop, §7.2); none for a node that is no loop, or in a state written before the field, and the reason then reads as it did
+	RulingsGiven    map[string]int            `json:"rulings_given,omitempty"`     // loop id: the loop's attempt before which the person gave the note in Rulings; a later attempt reads either text as an earlier ruling
+	Summaries       map[string]string         `json:"summaries,omitempty"`         // node id: its last result
+	Waived          map[string]bool           `json:"waived,omitempty"`            // pointer node id: shrink-guard approved for its next move
+	GuardWaived     map[string]bool           `json:"guard_waived,omitempty"`      // node id: guardrail-change approved for its next land, move, publication or change of init
+	GuardShown      map[string]string         `json:"guard_shown,omitempty"`       // node id: the guarded change its last stop at guardrail-change showed, by hash; an approval covers that change alone
+	Judged          map[string]string         `json:"judged,omitempty"`            // pointer node id: the commit the pointer-contract gate judged, which the move must be to
+	Skills          skills.Record             `json:"skills"`                      // every skill the graph names, with the set's hash (spec §5.1)
+	PromptSHA256    map[string]string         `json:"prompt_sha256,omitempty"`     // a prompt (its path in the graph pack, or <realm>:<path>): the sha256 of the bytes the run read (ruling R55)
+	SkillSHA256     map[string]string         `json:"skill_sha256,omitempty"`      // a skill the run may load: the sha256 of its files, havamal.SetHash of the one skill
 	// KeptSkillsSHA256 is the sha256 of the run's copy of its skills (kept/skills.json); empty before there is one.
 	KeptSkillsSHA256 string                   `json:"kept_skills_sha256,omitempty"`
 	Sandboxes        map[string]gungnir.Env   `json:"sandboxes,omitempty"` // leaf path: its sandbox, while one is up, so a leftover can be stopped

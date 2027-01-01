@@ -25,8 +25,9 @@ ygg project    guardrails [--project <dir>]
 ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
 ygg layers     check [--children] [--parent <owner>/<repository>]
 ygg layers     show
+ygg endpoint   models <name> [--config <factory.yaml>]
 ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone] [--wait | --no-wait] [--dry-run [--json]]
-ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
+ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--serve <endpoint>[,<endpoint>]... | --serve <run file>] [--mode <mode>] [--wait | --no-wait]
 ygg run        approve <run-id> <gate> --seen <code> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
 ygg run        reject  <run-id> <gate> --seen <code> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
 ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>] [--wait | --no-wait]
@@ -63,8 +64,9 @@ Exit codes: 0 done, 1 a node failed, or a branch could not be delivered, 2 refus
 provider takes no more requests for now), 5 done with tasks given up (unattended). A run that gave up tasks and could not deliver a
 branch gives 1, and the list of the tasks is printed all the same.
 
-`ygg run --dry-run` prints who does each step of the graph, with which model and at which endpoint, and starts nothing. When
-several endpoints of the config serve a model, `--serve` says which one does: `--serve home,openrouter` takes the first that
+`ygg run --dry-run` prints who does each step of the graph, with which model and at which endpoint, and starts nothing. It looks
+at the config, the graph and the places alone: with exit code 0 a run can still be refused, such as for its brief or a
+credential. `--json` prints the same as data. When several endpoints of the config serve a model, `--serve` says which one does: `--serve home,openrouter` takes the first that
 serves it, and `--serve ./run.yaml` reads a file, which can also name the endpoint of one step:
 
 ```yaml
@@ -72,6 +74,10 @@ default: [home, openrouter]
 steps:
   review: openrouter
 ```
+
+A run keeps its places when it goes on, whatever the config's `serve` says by then. The agents and models are read again,
+and the run says which changed. When an endpoint no longer serves a step, `ygg run resume <run-id> --serve <endpoint>` gives
+the steps that are left new places.
 
 A run that you start in a terminal, or with `--wait`, leaves a process behind at each stop. It holds the run's
 credentials, so an answer does not ask for them again, also an answer from a command with no terminal. It waits 12 hours
@@ -194,6 +200,12 @@ library was read from its folder as it is (`local`), and the parts and parameter
 (40 hex digits; default its `HEAD`), in a commit of `umbrella.yaml` alone, and prints the old commit and the new one (the old one is `none` for a
 library never pinned). It refuses an `umbrella.yaml` with changes that are not committed. A run in flight does not read the pin again: it resumes on its process pack.
 
+`ygg endpoint models <name>` asks an endpoint of `factory.yaml` for its list of models, and prints an entry for each, to paste into that file.
+To set up a server of your own, write an entry such as `home` under `endpoints` first, with its `url`, such as `http://127.0.0.1:8080/v1`, and `paid: false`, each on its own line; then run `ygg endpoint models home`.
+What the list does not say, such as the longest answer, is printed as missing: a key with no value stops the config until you write it. The context is what the server runs
+with; a number that may be the most that a model's weights allow is only named beside it. The command sends no credential, follows no redirect, changes no file and costs nothing. `openrouter` can be
+asked before the config has an entry for it. `claude` needs no models there.
+
 `ygg layers check` checks the repository that holds the current folder against the layers above it: their rules, and the limits in their data
 files, which a lower layer may only tighten. It prints a line for each problem and each warning, and last the chain, such as
 `ygg layers: ok (0 warnings); chain: ouroboric > yggdrasil > odin`. The exit code is 0 with no problem, 1 with one, and 2 when it could not check
@@ -225,7 +237,8 @@ before typed boundaries changes nothing in its `run.json` but the ledger's ancho
 refuses.
 
 `ygg view metrics --compare <runA> <runB>` prints what differed between two runs of one project (the factory build, the
-config hash, the agent and model of each role, the realm versions, the mode, the graph) and the deltas, B minus A.
+config hash, the agent, model and effort of each step, or the agent and model of each role when a run is of an older `ygg`,
+the realm versions, the mode, the graph) and the deltas, B minus A.
 Runs of another brief, task version, suite or mode are marked as not comparable, with the reason, and the deltas are
 still printed. A comparable pair names the metrics that improved and the ones that got worse, and says whether the
 hidden score held: a factory change counts only if it did (design doc §2.3, criterion 7). A pair that is not comparable
@@ -253,11 +266,11 @@ the engine. `--folder` and `--engine` together ask nothing; `--yes` takes the so
 The config folder is `$YGG_HOME`, else `~/.ygg`, and holds `config.yaml`, `workspaces.yaml`, `projects.yaml`, the dashboard
 key and index and the operator's model list and credentials file. The XDG variables are not read for it. A `YGG_HOME` that is not
 an absolute path is refused. One file set is outside the config folder: the spend journal, which the daily caps read. It is in
-the folder `budget.journal` of `factory.yaml` names, else `$XDG_STATE_HOME/ygg/spend`, else `~/.local/state/ygg/spend`. `YGG_HOME`
+the folder `budget.journal` of `factory.yaml` names, else `$XDG_STATE_HOME/ygg/spend`, else `~/.local/state/ygg/spend`. That folder also has `endpoint-marks.key`, with which a resume sees that an endpoint has another address, since no run records one. `YGG_HOME`
 does not move it, on purpose: a run with another `YGG_HOME` still counts against the same daily caps. To move to another
 machine, copy that folder with the config folder, or the day's spend starts at zero there.
 
-`ygg doctor` checks the machine and the project, and prints one line per finding. It has four sections, each with a flag: `ygg doctor --host` checks the engine, the devcontainer CLI, git (2.38 or later), subuid and cgroups, and says how many copies of projects the work folder holds, their size, and which folders there a killed `ygg` left behind (nothing changed in them for a day), each with the `rm -r` that removes it, or are damaged, with none (in `runs/` it names only folders whose name is a run id, and one in `push/` whose name `ygg run push` did not give has no command); `ygg doctor --gpu` checks the GPU toolkit, the CDI spec and a CUDA container; `ygg doctor --models` checks that the model server runs and a model is loaded; `--project <dir>` checks the project's config, tree, realms, graphs, budget and grader, and the leftovers of runs, the project being the one the current folder is in by default. The flags combine. With no flag it runs all four, and a section that cannot run shows as `SKIP  <section>: skipped: <why>`; a section whose flag was named and cannot run is an `ERROR` and exit 2. Exit codes: 0 no error, 1 an error found, 2 the command or a named section cannot run. `ygg doctor --root <dir>` checks a tree without a project. The command is read-only: it reports the leftovers of a killed `ygg` (containers, empty pods, processes) and names `ygg run clean`, which removes them. Of the gateway, which holds Claude Code's token outside the sandboxes, it says whether the image that `ygg sandbox build` builds is there, when a role needs it.
+`ygg doctor` checks the machine and the project, and prints one line per finding. It has four sections, each with a flag: `ygg doctor --host` checks the engine, the devcontainer CLI, git (2.38 or later), subuid and cgroups, and says how many copies of projects the work folder holds, their size, and which folders there a killed `ygg` left behind (nothing changed in them for a day), each with the `rm -r` that removes it, or are damaged, with none (in `runs/` it names only folders whose name is a run id, and one in `push/` whose name `ygg run push` did not give has no command); `ygg doctor --gpu` checks the GPU toolkit, the CDI spec and a CUDA container; `ygg doctor --models` checks that the model server runs and a model is loaded; `--project <dir>` checks the project's config, endpoints, tree, realms, graphs, budget and grader, and the leftovers of runs, the project being the one the current folder is in by default. The flags combine. With no flag it runs all four, and a section that cannot run shows as `SKIP  <section>: skipped: <why>`; a section whose flag was named and cannot run is an `ERROR` and exit 2. Exit codes: 0 no error, 1 an error found, 2 the command or a named section cannot run. `ygg doctor --root <dir>` checks a tree without a project. The command is read-only: it reports the leftovers of a killed `ygg` (containers, empty pods, processes) and names `ygg run clean`, which removes them. Of each endpoint it asks the list of models, with no credential and at no cost, and warns when an entry says more than the server does. Of the gateway, which holds Claude Code's token outside the sandboxes, it says whether the image that `ygg sandbox build` builds is there, when a role needs it.
 
 ygg run clean removes those leftovers: the processes, containers and empty pods that a killed `ygg` left, the runs' sandboxes, and the gateway containers and networks of runs that no `ygg` works on (one that still runs is left, and named). `--project <dir>` or `--workspace <name>` chooses what it looks at (the project the current folder is in by default; a workspace's projects from the run index, a run in a copy under the project that it is a copy of, each with the config of its newest run, else with the project's `factory.yaml`, taken as `ygg run` takes one that it finds: a project whose config is not taken is skipped, with the reason and the command that names the file). It prints the plan, one line per leftover, and changes nothing unless `--apply` is given. A run that is live is skipped and said so, and so is one whose id a live run has in another place, in a copy or in place, since a container names the id alone. When it cannot tell whether a run is live, it names the run and removes nothing (exit code 2). Exit codes: 0 done or nothing to do, 1 a removal failed, 2 refused or bad usage, 3 needs `--apply`.
 
@@ -451,7 +464,8 @@ a run's branch its name: switch back, or name the file with `--config`. The byte
 that `core.autocrlf` rewrote at the checkout is refused too: name it with `--config`. A file that `--config` names and the work folder's
 are used as they are. A command that goes on with a run (`resume`, `approve`, `reject`, `retry`, `grade`) reads the config
 that the run recorded. When that file lies in a project and has changed since, the command is refused before it does
-anything: put the file back, or name it with `--config`, and the run records the file you name. The other commands still take the
+anything: put the file back, or name it with `--config`, and the run records the file you name. A run that is done
+keeps its own config on record, and `grade` adds the one that it read. The other commands still take the
 current folder for `--project`, unless they say otherwise, and `factory.yaml` in it for `--config`.
 
 `ygg run` works in a copy of its own, `runs/<run-id>/` in the work folder that `config.yaml` names. Your checkout stays as it is: no

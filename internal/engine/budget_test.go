@@ -304,7 +304,7 @@ func TestASpendTheJournalCannotTakeStopsAtBudgetCapWithTheWorkSetAside(t *testin
 	again := "    - actions: [ { write: { path: a.txt, content: \"a again\\n\" } } ]\n      result: { status: ok, summary: did a again, usage: { in: 5, out: 1, turns: 1 }, output: '{\"summary\": \"done\"}' }\n"
 	script := strings.Replace(spendScript, "  b:\n", again+"  b:\n", 1)
 	r := startWith(t, setup{nodes: twoNodes, script: script, journal: journal})
-	r.Setup.Agents["planner"] = journalBreaker{Agent: r.Setup.Agents["planner"], dir: journal}
+	setAgent(r, "planner", journalBreaker{Agent: agentOf(r, "planner"), dir: journal})
 	r.Saved = []string{"repos/app: an earlier discard in this process"} // not this stop's: the gate must not list it
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateBudgetCap || out.Gate != "a" {
@@ -375,12 +375,12 @@ func TestASessionTheCapsLeaveNoTurnsForDoesNotStart(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	r := startWith(t, setup{nodes: twoNodes, script: spendScript, budget: caps(100000, 100, 200000, 5)})
 	var calls int
-	r.Setup.Agents["planner"] = countingAgent{Agent: r.Setup.Agents["planner"], calls: &calls}
+	setAgent(r, "planner", countingAgent{Agent: agentOf(r, "planner"), calls: &calls})
 	// The meter has let the session start; then another run spends the day's last turns.
 	spend := func() error {
 		return r.Setup.Journal.Append(budget.Entry{Run: "20261016-090000-aaaaaa", Project: "/another/project", Node: "x", Usage: gungnir.Usage{InTok: 10, OutTok: 1, Turns: 5}})
 	}
-	_, _, err := session(context.Background(), r, sessionSpec{key: "a", role: "planner", repo: "repos/app", text: "Do the work.", started: spend})
+	_, _, err := session(context.Background(), r, sessionSpec{key: "a", step: "a", role: "planner", repo: "repos/app", text: "Do the work.", started: spend})
 	if calls != 0 {
 		t.Errorf("the agent ran %d session(s) though the caps left no turns", calls)
 	}
@@ -418,7 +418,7 @@ func TestACappedSessionInterruptedAsItEndsIsLogged(t *testing.T) {
 	r := startWith(t, setup{nodes: nodes, script: script})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	r.Setup.Agents["planner"] = interrupter{Agent: r.Setup.Agents["planner"], cancel: cancel}
+	setAgent(r, "planner", interrupter{Agent: agentOf(r, "planner"), cancel: cancel})
 	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusFailed {
 		t.Fatalf("Advance() = %+v, %v; want a run failed by the interrupt", out, err)
 	}
@@ -486,7 +486,7 @@ func TestACappedSessionErrorInterruptedAsItEndsIsLoggedWithItsError(t *testing.T
 	r := startWith(t, setup{nodes: nodes, script: "steps:\n  a:\n    - result: { status: ok, output: '{\"summary\": \"unused\"}' }\n"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	r.Setup.Agents["planner"] = errCapper{Agent: r.Setup.Agents["planner"], cancel: cancel}
+	setAgent(r, "planner", errCapper{Agent: agentOf(r, "planner"), cancel: cancel})
 	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusFailed {
 		t.Fatalf("Advance() = %+v, %v; want a run failed by the interrupt", out, err)
 	}

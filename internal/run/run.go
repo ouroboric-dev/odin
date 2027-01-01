@@ -66,6 +66,7 @@ type Options struct {
 	ID             string       // a new run: its id, which names the folder of a copy that is there already; "" makes one
 	Hooks          Hooks        // tests only
 
+	serveArg  string            // a resume: the argument of --serve, which replaces the places of the steps that are left; "" keeps all
 	Serve     *schema.Serve     // a new run: --serve, which endpoints serve its steps (ReadServe); nil takes the config's serve
 	Set       []string          // a library graph: --set <name>=<value>, as given
 	Libraries map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
@@ -111,7 +112,8 @@ type Setup struct {
 	BriefSHA256  string
 	Mode         gungnir.Mode
 	Steps        []Step                   // the steps of the graph, each with its agent, its model and its place (planSteps)
-	Agents       map[string]gungnir.Agent // role: adapter, for every role the graph uses
+	Agents       map[string]gungnir.Agent // step: its adapter, which starts the step's sessions
+	serve        *ServeRecord             // which endpoints may serve them; nil when nothing said it
 	skills       []keptSkill              // each skill the graph names, as a session gets it
 	Skills       skills.Record            // every skill the graph names, with the set's hash
 	Sandbox      *SandboxSetup            // nil: no sandbox section, so leaf commands run on the host
@@ -140,6 +142,7 @@ type Setup struct {
 	procSHA256   string                                           // a new library run: the hash of its process.json
 	fingerprint  string                                           // a new library run: the fingerprint of its process
 	pinLibs      map[string]string                                // a new library run: the libraries Start pins, at their commits
+	stepsChanged []string                                         // a resume: which steps go on with another agent, model or place, a line each
 	notes        []string                                         // a new run: what Start says on one line each
 	credentials  *credentials.Holder                              // what the agents read their credentials from
 	ownsHolder   bool                                             // Prepare made the holder, so the run closes it
@@ -238,12 +241,34 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	if s.Steps, err = choose(s.Config, s.ConfigPath, s.graphName(), s.Graph); err != nil {
 		return nil, err
 	}
+	var was *goingOn
+	if o.Resume != nil {
+		was = goesOnFrom(o.Resume, s.Graph, o.CommandProject)
+		if s.ConfigPath != o.Resume.ConfigPath || s.ConfigSHA256 != o.Resume.ConfigSHA256 {
+			was.config = []string{"--config", s.ConfigPath}
+		}
+	}
+	if o.serveArg != "" {
+		if o.Serve, err = ReadServe(o.serveArg, s.Config); err != nil {
+			return nil, refusalBeforeSessions{err}
+		}
+	}
 	// A run that is opened to run no session needs no place, such as a done one whose endpoint has gone since.
-	if err := placeSteps(s.Config, s.ConfigPath, s.graphName(), o.Serve, s.Steps); err != nil && !o.noSessions {
+	if err := placeSteps(s.Config, s.ConfigPath, s.graphName(), o.Serve, was, s.Steps); err != nil && !o.noSessions {
 		return nil, refusalBeforeSessions{err}
 	}
-	if s.Agents, err = agentsOf(s.Steps); err != nil && !o.noSessions {
-		return nil, err
+	for _, st := range s.Steps {
+		s.Agents[st.Name] = st.adapter
+	}
+	s.serve = serveRecord(s.Config, s.ConfigPath, o.Serve)
+	if was != nil {
+		if o.Serve == nil && was.steps != nil {
+			s.serve = was.serve
+		}
+		if !o.noSessions {
+			ends, _ := s.endpointRecords(false, was.ends)
+			s.stepsChanged = was.changes(s.Config, s.ConfigPath, s.graphName(), o.Serve, s.stepRecords(), ends)
+		}
 	}
 	if err := s.findProject(ctx, o.Project); err != nil {
 		return nil, err
@@ -393,14 +418,8 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 	return nil
 }
 
-// EndpointOf is the endpoint that serves the sessions of role, or "" for a role that asks no model.
-func (s *Setup) EndpointOf(role string) string { return s.stepOf(role).Endpoint }
-
-// Paid says whether the sessions of role cost money by use, so that the dollar caps count them.
-func (s *Setup) Paid(role string) bool { return s.Config.Endpoints[s.EndpointOf(role)].Paid }
-
-// Roles are the roles that the graph of the run uses, sorted.
-func (s *Setup) Roles() []string { return slices.Sorted(maps.Keys(s.Agents)) }
+// Paid says whether the sessions of st cost money by use, so that the dollar caps count them.
+func (s *Setup) Paid(st Step) bool { return s.Config.Endpoints[st.Endpoint].Paid }
 
 // Endpoints are the endpoints that serve the run, sorted.
 func (s *Setup) Endpoints() []string {
@@ -413,10 +432,14 @@ func (s *Setup) Endpoints() []string {
 	return slices.Sorted(maps.Keys(used))
 }
 
-// EndpointsWith are the endpoints that would serve the steps of the run with the config f, sorted.
-func (s *Setup) EndpointsWith(f *schema.Factory, cfgPath string) ([]string, error) {
-	steps, err := planSteps(f, cfgPath, s.graphName(), nil, s.Graph)
+// EndpointsWith are the endpoints that serve the steps of the run when it goes on from st with the config f, sorted: those
+// that it recorded.
+func (s *Setup) EndpointsWith(f *schema.Factory, cfgPath string, st *State) ([]string, error) {
+	steps, err := choose(f, cfgPath, s.graphName(), s.Graph)
 	if err != nil {
+		return nil, err
+	}
+	if err := placeSteps(f, cfgPath, s.graphName(), nil, goesOnFrom(st, s.Graph, st.CommandProject), steps); err != nil {
 		return nil, err
 	}
 	return (&Setup{Steps: steps}).Endpoints(), nil
@@ -433,8 +456,8 @@ func TrackerOf(f *schema.Factory, key string) []schema.FactoryTracker {
 
 // ReadyCredentials asks for the credentials of run id as Open would, or as OpenForRetry when goesOn, and writes
 // nothing: for a command that takes a run over from the process that waits for it, which it ends only once it has them.
-// Every refusal is returned. The setup is nil for a run that Open refuses as it stands.
-func ReadyCredentials(ctx context.Context, project, id string, goesOn bool, opts ...OpenOption) (*Setup, error) {
+// Every refusal is returned. The setup is nil for a run that Open refuses as it stands. h replaces parts, for tests.
+func ReadyCredentials(ctx context.Context, project, id string, goesOn bool, h Hooks, opts ...OpenOption) (*Setup, error) {
 	var opened openOptions
 	for _, opt := range opts {
 		opt(&opened)
@@ -450,7 +473,7 @@ func ReadyCredentials(ctx context.Context, project, id string, goesOn bool, opts
 	if s.Outputs == nil || s.Status == StatusDone && !goesOn {
 		return nil, nil // Open refuses it, and it asks for nothing
 	}
-	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, Hooks{}, opened, false)
+	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, h, opened, false)
 	if err != nil {
 		return nil, err
 	}
@@ -754,40 +777,13 @@ func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 	return nil
 }
 
-// agentsOf is the adapter of each role: that of its steps. The sessions still find their adapter by the role
-// (model-endpoints-T013 gives each step its own), so a role whose steps do not agree on the model or on the place is
-// refused here, before one of them runs with the other's.
-func agentsOf(steps []Step) (map[string]gungnir.Agent, error) {
-	of, first := map[string]gungnir.Agent{}, map[string]Step{}
-	for _, st := range steps {
-		was, ok := first[st.Role]
-		if !ok {
-			of[st.Role], first[st.Role] = st.adapter, st
-			continue
-		}
-		if was.Choice != st.Choice || was.Endpoint != st.Endpoint {
-			return of, fmt.Errorf("this build of ygg runs a role with one model at one endpoint: the role %s is %s in the step %s, and %s in the step %s",
-				st.Role, was.text(), was.Name, st.text(), st.Name)
-		}
+// Step is the step of the run's graph with that name.
+func (s *Setup) Step(name string) (Step, bool) {
+	i := slices.IndexFunc(s.Steps, func(st Step) bool { return st.Name == name })
+	if i < 0 {
+		return Step{}, false
 	}
-	return of, nil
-}
-
-// stepOf is the first step of role, whose steps agree on the choice and the place (agentsOf).
-func (s *Setup) stepOf(role string) Step {
-	if i := slices.IndexFunc(s.Steps, func(st Step) bool { return st.Role == role }); i >= 0 {
-		return s.Steps[i]
-	}
-	return Step{}
-}
-
-// Choice is the agent and the model of role.
-func (s *Setup) Choice(role string) schema.Choice { return s.stepOf(role).Choice }
-
-// SentModel is the name by which the endpoint of role knows its model.
-func (s *Setup) SentModel(role string) string {
-	st := s.stepOf(role)
-	return cmp.Or(st.Place.Model, st.Choice.Model)
+	return s.Steps[i], true
 }
 
 // checkGraphPin checks the graph the run was given against the project's graph pin, by name or by path,
@@ -802,17 +798,25 @@ func (s *Setup) checkGraphPin(byName bool) error {
 	if s.process {
 		return refuseGraphPin(u, s.Project.Dir, s.GraphPack.Name)
 	}
-	if len(u.Libraries) > 0 {
-		return fmt.Errorf("the project pins the libraries %s (%s): it is built with libraries, so the graph pack %s is refused; run --graph <library>/<graph>",
-			pinList(u.Libraries), filepath.Join(s.Project.Dir, schema.UmbrellaFile), s.GraphPack.Name)
+	if err := refusePack(u, s.Project.Dir, s.GraphPack); err != nil {
+		return err
 	}
-	if u.Graph == "" {
-		s.PinGraph = byName
+	s.PinGraph = u.Graph == "" && byName
+	return nil
+}
+
+// refusePack refuses a graph pack in a project that pins libraries, or another graph pack.
+func refusePack(u *schema.Umbrella, project string, pack *realm.Realm) error {
+	if u == nil {
 		return nil
 	}
-	if u.Graph != s.GraphPack.Name || u.GraphVersion != s.GraphPack.Version {
+	if len(u.Libraries) > 0 {
+		return fmt.Errorf("the project pins the libraries %s (%s): it is built with libraries, so the graph pack %s is refused; run --graph <library>/<graph>",
+			pinList(u.Libraries), filepath.Join(project, schema.UmbrellaFile), pack.Name)
+	}
+	if u.Graph != "" && (u.Graph != pack.Name || u.GraphVersion != pack.Version) {
 		return fmt.Errorf("the project is built with the graph %s %s, not %s %s: a run uses the graph its project pins (%s)",
-			u.Graph, u.GraphVersion, s.GraphPack.Name, s.GraphPack.Version, filepath.Join(s.Project.Dir, schema.UmbrellaFile))
+			u.Graph, u.GraphVersion, pack.Name, pack.Version, filepath.Join(project, schema.UmbrellaFile))
 	}
 	return nil
 }
@@ -1698,6 +1702,10 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		unlock()
 		return nil, err
 	}
+	ends, trouble := setup.endpointRecords(true, nil)
+	if trouble != "" {
+		setup.notes = append(setup.notes, trouble)
+	}
 	now := time.Now().UTC()
 	r := &Run{Project: project, Dir: dir, Setup: setup, Ledger: l, unlock: unlock, State: &State{
 		ID: id, Status: StatusRunning, Mode: setup.Mode,
@@ -1705,7 +1713,7 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		Realms: realmRecords(setup), GraphNamed: &setup.graphNamed, LocalLibraries: setup.localDirs, Set: setup.set, GraphSHA256: setup.GraphSHA256, ProcessSHA256: setup.procSHA256, Fingerprint: setup.fingerprint,
 		Factory:    version.Factory(),
 		ConfigPath: setup.ConfigPath, ConfigSHA256: setup.ConfigSHA256,
-		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: roles(setup), Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
+		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: rolesOf(setup.Steps), Steps: setup.stepRecords(), Serve: setup.serve, Endpoints: ends, Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
 		Root: setup.Root, ProjectPath: setup.ProjectPath, Leaves: map[string]LeafRecord{},
 		Attempts: map[string]int{}, Reasons: map[string]string{}, Rulings: map[string]string{}, ReasonsGiven: map[string]int{}, RulingsGiven: map[string]int{}, Summaries: map[string]string{},
 		Waived: map[string]bool{}, GuardWaived: map[string]bool{}, GuardShown: map[string]string{}, Judged: map[string]string{}, Warned: map[string]bool{}, Loops: map[string]*LoopRecord{}, Expanded: map[string]bool{}, NewLeaves: map[string]bool{}, Returns: map[string]int{}, Refusals: map[string]string{}, Outputs: map[string]OutputRef{}, Created: now, Updated: now,
@@ -1749,12 +1757,39 @@ func realmRecords(setup *Setup) map[string]RealmRecord {
 	return out
 }
 
-func roles(setup *Setup) map[string]RoleRecord {
-	roles := map[string]RoleRecord{}
-	for name := range setup.Agents {
-		c := setup.Choice(name)
-		roles[name] = RoleRecord{Agent: c.Agent, Model: c.Model}
+// stepRecords is what run.json keeps of each step.
+func (s *Setup) stepRecords() map[string]StepRecord {
+	out := map[string]StepRecord{}
+	for _, st := range s.Steps {
+		out[st.Name] = StepRecord{Role: st.Role, StepChoice: st.view(s.Config), Context: st.Place.Context, Output: st.Place.Output,
+			Private: s.Config.Endpoints[st.Endpoint].Private, Remarks: st.remarks()}
 	}
+	return out
+}
+
+// serveRecord is what run.json keeps of given, which is --serve, or else of the serve of the config.
+func serveRecord(f *schema.Factory, cfgPath string, given *schema.Serve) *ServeRecord {
+	switch {
+	case given != nil:
+		return &ServeRecord{By: "--serve", Default: given.Default, Steps: given.Steps}
+	case f.Serve != nil:
+		return &ServeRecord{By: cfgPath, Default: f.Serve.Default, Steps: f.Serve.Steps}
+	}
+	return nil
+}
+
+// rolesOf is the agent and the model of each role. A role whose steps have not the same ones is left out: State.Steps has
+// them.
+func rolesOf(steps []Step) map[string]RoleRecord {
+	roles, differ := map[string]RoleRecord{}, map[string]bool{}
+	for _, st := range steps {
+		rec := RoleRecord{Agent: st.Choice.Agent, Model: st.Choice.Model}
+		if was, ok := roles[st.Role]; ok && was != rec {
+			differ[st.Role] = true
+		}
+		roles[st.Role] = rec
+	}
+	maps.DeleteFunc(roles, func(role string, _ RoleRecord) bool { return differ[role] })
 	return roles
 }
 
@@ -1831,6 +1866,7 @@ type OpenOption func(*openOptions)
 type openOptions struct {
 	credentials *credentials.Holder
 	config      string
+	serve       string
 	project     string
 	operator    Operator
 }
@@ -1852,6 +1888,9 @@ func WithOperator(from Operator) OpenOption { return func(o *openOptions) { o.op
 
 // WithConfig has the run go on with the config at path, which it records in place of its own; "" is its own.
 func WithConfig(path string) OpenOption { return func(o *openOptions) { o.config = path } }
+
+// WithServe gives the steps that are left their places again, by the argument of --serve (ReadServe); "" keeps them.
+func WithServe(arg string) OpenOption { return func(o *openOptions) { o.serve = arg } }
 
 // WithCredentials takes the run's credentials from h, which is the caller's to close. Without it the run has a
 // holder of its own, which reads no environment (Options.Credentials).
@@ -1915,7 +1954,8 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 // CheckCredentials makes the checks of the places, the gateway and the credentials of Open, or of OpenForRetry when goesOn, and
 // writes nothing: for a command that does something for the run before it opens it. It returns their refusal alone; whatever
 // else refuses the run, Open says.
-func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts ...OpenOption) error {
+// h replaces parts, for tests.
+func CheckCredentials(ctx context.Context, project, id string, goesOn bool, h Hooks, opts ...OpenOption) error {
 	var opened openOptions
 	for _, opt := range opts {
 		opt(&opened)
@@ -1928,7 +1968,7 @@ func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts
 	if err != nil || s.Outputs == nil || s.Status == StatusDone && !goesOn {
 		return nil //nolint:nilerr // Open refuses a run that cannot be read, and a done one asks for nothing
 	}
-	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, Hooks{}, opened, false)
+	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, h, opened, false)
 	var refusal refusalBeforeSessions
 	switch {
 	case errors.As(err, &refusal):
@@ -1959,7 +1999,7 @@ func prepareResumed(ctx context.Context, project, dir string, s *State, mode gun
 	}
 	return Prepare(ctx, Options{Project: project, Operator: opened.operator.Project, Config: cmp.Or(opened.config, s.ConfigPath), Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
 		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process, graphRef: record.Graph, localLibs: record.Local, kept: dir,
-		Credentials: opened.credentials, noSessions: noSessions})
+		Credentials: opened.credentials, noSessions: noSessions, CommandProject: opened.project, serveArg: opened.serve})
 }
 
 // open loads and checks the run in dir. goesOn opens a run that is done as one that goes on (OpenForRetry).
@@ -2074,13 +2114,35 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	}
 	// The switches apply in memory now, and reach the ledger and run.json with the command's first
 	// write (Log or Save). A refused command writes nothing, so it switches nothing.
-	if setup.ConfigSHA256 != s.ConfigSHA256 || setup.ConfigPath != s.ConfigPath {
-		if u := (UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256}); !slices.Contains(s.EarlierConfigs, u) {
-			s.EarlierConfigs = append(s.EarlierConfigs, u) // a report hides the values of each
+	// A run that has ended keeps its own config on record, and the one of now beside it: a report hides the values of each.
+	is, now := UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256}, UsedConfig{Path: setup.ConfigPath, SHA256: setup.ConfigSHA256}
+	if now != is && !(ended && slices.Contains(s.EarlierConfigs, now)) {
+		other := is
+		if ended {
+			other = now
+		} else {
+			s.ConfigPath, s.ConfigSHA256 = now.Path, now.SHA256
 		}
-		s.ConfigSHA256, s.ConfigPath = setup.ConfigSHA256, setup.ConfigPath
-		s.Roles = roles(setup)
+		if !slices.Contains(s.EarlierConfigs, other) {
+			s.EarlierConfigs = append(s.EarlierConfigs, other)
+		}
 		r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventConfigChanged, ConfigHash: setup.ConfigSHA256})
+	}
+	// What a step uses from now on; the ledger has what each session used. The steps of a run that has ended, or that is only
+	// exported, stay as they were: none runs.
+	if ready && !ended {
+		ends, trouble := setup.endpointRecords(true, s.Endpoints)
+		s.Roles, s.Steps, s.Serve, s.Endpoints = rolesOf(setup.Steps), setup.stepRecords(), setup.serve, ends
+		r.Moved = append(r.Moved, setup.stepsChanged...)
+		if note := strings.Join(setup.stepsChanged, " "); note != "" {
+			if len(r.changes) == 0 { // --serve alone changed them
+				r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventConfigChanged, ConfigHash: setup.ConfigSHA256})
+			}
+			r.changes[0].Note = note
+		}
+		if trouble != "" { // for the person alone: the ledger has what changed
+			r.Moved = append(r.Moved, trouble)
+		}
 	}
 	if mode != s.Mode {
 		r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventModeChanged, Mode: mode, Looser: mode.Looser(s.Mode)})

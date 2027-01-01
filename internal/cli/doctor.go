@@ -17,9 +17,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
-	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/credentials"
-	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/ledger"
@@ -181,9 +179,21 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 		}
 		factory = checkConfig(path, read, report)
 	}
+	var choices []schema.Choice // of an agent and a model, that a run could use
+	var pins *schema.Umbrella   // the project file
 	if factory != nil {
 		checkPlaces(path, factory, report)
-		c.checkCredentials(factory, report)
+		if rootOnly {
+			project = f.root // no project was asked about
+		}
+		pins, _ = run.ProjectFile(c.ctx, project) // checkTree reports one that cannot be read
+		graphs := c.libraryGraphs(path, factory, pins, project, report)
+		for _, g := range graphs {
+			checkGraphChoices(path, factory, g.name, g.graph, report)
+		}
+		choices = choicesOf(factory, graphs)
+		c.checkCredentials(factory, choices, report)
+		c.checkEndpoints(path, factory, report)
 	}
 	root := f.root
 	if root == "" {
@@ -198,7 +208,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 	if rootOnly {
 		// An instance root alone has no runs of its own to read, but the engine's leftovers are named all the same.
 		if factory != nil && factory.Sandbox != nil {
-			c.checkSandbox(root, nil, f.config, factory, report)
+			c.checkSandbox(root, nil, f.config, factory, choices, report)
 		}
 		return
 	}
@@ -206,10 +216,10 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 	settled := false                  // no containers of a bump hold a product: git in a product is safe only when this is true
 	if factory != nil {
 		checkRealms(factory, report)
-		checkGraphs(factory, report)
+		checkGraphs(path, factory, pins, project, report)
 		checkBudget(factory, report)
 		checkGrader(factory, report)
-		settled = c.checkSandbox(project, all, f.config, factory, report)
+		settled = c.checkSandbox(project, all, f.config, factory, choices, report)
 	}
 	named := "" // the project of a printed command (run.State.CommandProject), which evidence leaves out
 	if f.set["project"] && !c.noFolders {
@@ -387,7 +397,7 @@ func checkRealms(f *schema.Factory, report func(level, what, msg string)) {
 // takes a path, and a project can't pin a graph. When graphs.dir is realms.dir (ruling R16), a pack with no
 // graph is a realm, not a broken graph pack: it is left out, and the store is an error only when it holds
 // no graph pack at all.
-func checkGraphs(f *schema.Factory, report func(level, what, msg string)) {
+func checkGraphs(configPath string, f *schema.Factory, pins *schema.Umbrella, project string, report func(level, what, msg string)) {
 	if f.Graphs == nil {
 		report("WARN", "graphs", "no graphs section: --graph takes a path, and a project can't pin a graph")
 		return
@@ -416,7 +426,7 @@ func checkGraphs(f *schema.Factory, report func(level, what, msg string)) {
 			report("ERROR", "graphs", e.Name()+": the pack holds no graph, so --graph "+e.Name()+" would be refused")
 		default:
 			found = append(found, r.Name+" "+r.Version)
-			checkGraphPrompts(f, r, report)
+			checkGraph(configPath, f, pins, project, r, report)
 		}
 	}
 	if len(found) == 0 {
@@ -467,13 +477,13 @@ func checkBudget(f *schema.Factory, report func(level, what, msg string)) {
 	report("OK", "budget", describeCaps(f, gungnir.Usage{}, day)+" (journal "+j.Dir+")")
 }
 
-// checkCredentials names the source of the credential of each endpoint that serves a role of f, and of each tracker,
+// checkCredentials names the source of the credential of each endpoint that serves one of choices, and of each tracker,
 // and warns of one that is to come from a variable that is not set. It runs no credential's command.
-func (c *command) checkCredentials(f *schema.Factory, report func(level, what, msg string)) {
+func (c *command) checkCredentials(f *schema.Factory, choices []schema.Choice, report func(level, what, msg string)) {
 	if c.holder == nil {
 		c.holder = c.newHolder(f)
 	}
-	for _, s := range c.holder.Sources(f, endpointsOf(f)) {
+	for _, s := range c.holder.Sources(f, endpointsOf(f, choices)) {
 		what := s.Key
 		if s.Program != "" {
 			report("OK", what, "from the command "+s.Program)
@@ -486,11 +496,18 @@ func (c *command) checkCredentials(f *schema.Factory, report func(level, what, m
 	}
 }
 
-// checkPlaces reports each role that no endpoint of the config serves: no run could use it.
+// checkPlaces reports each choice of roles and of replace that no endpoint of the config serves: no run could use it.
 func checkPlaces(configPath string, f *schema.Factory, report func(level, what, msg string)) {
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		if err := run.CheckServed(f, configPath, name); err != nil {
+		if err := run.CheckServed(f, configPath, "", run.Step{Role: name, Choice: choiceOf(f.Roles[name])}); err != nil {
 			report("ERROR", "role "+name, err.Error())
+		}
+	}
+	for _, graph := range slices.Sorted(maps.Keys(f.Replace)) {
+		for _, name := range slices.Sorted(maps.Keys(f.Replace[graph])) {
+			if err := run.CheckServed(f, configPath, graph, run.Step{Role: name, Choice: f.Replace[graph][name], Replaced: true}); err != nil {
+				report("ERROR", "replace."+graph+"."+name, err.Error())
+			}
 		}
 	}
 }
@@ -500,37 +517,20 @@ func choiceOf(r schema.Role) schema.Choice {
 	return schema.Choice{Agent: r.Agent, Model: r.Model, Reasoning: r.Reasoning}
 }
 
-// readsNoImages says that no endpoint which could serve a choice gives it a model that reads images, or that its agent,
-// which asks no model, reads none. checkPlaces reports a choice that no endpoint serves.
-func readsNoImages(f *schema.Factory, role string) bool {
-	c := choiceOf(f.Roles[role])
-	at := run.Servers(f, c)
-	if len(at) == 0 {
-		return run.CheckServed(f, "", role) == nil && !agents.ReadsImages(c.Agent, agent.Place{})
-	}
-	return !slices.ContainsFunc(at, func(name string) bool {
-		return agents.ReadsImages(c.Agent, agent.Place{Kind: agent.KindOf(name), Images: f.Endpoints[name].Models[c.Model].Images})
-	})
-}
-
-// endpointsOf is the endpoints of f that could serve one of its roles, sorted. Which one does is each run's to say.
-func endpointsOf(f *schema.Factory) []string {
+// endpointsOf is the endpoints of f that could serve one of choices, sorted. Which one does is each run's to say.
+func endpointsOf(f *schema.Factory, choices []schema.Choice) []string {
 	used := map[string]bool{}
-	for _, r := range f.Roles {
-		for _, name := range run.Servers(f, choiceOf(r)) {
+	for _, choice := range choices {
+		for _, name := range run.Servers(f, choice) {
 			used[name] = true
 		}
 	}
 	return slices.Sorted(maps.Keys(used))
 }
 
-// checkGatewayImage says whether the engine has the gateway's image, when a role needs a gateway.
-func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *schema.Factory, report func(level, what, msg string)) {
-	needed := false
-	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		needed = needed || len(run.Servers(f, choiceOf(f.Roles[name]))) > 0
-	}
-	if !needed {
+// checkGatewayImage says whether the engine has the gateway's image, when a choice needs a gateway.
+func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *schema.Factory, choices []schema.Choice, report func(level, what, msg string)) {
+	if len(endpointsOf(f, choices)) == 0 {
 		return
 	}
 	image := gleipnir.Image()
@@ -548,9 +548,9 @@ func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *sch
 	}
 }
 
-// checkAdapters reports what the adapter of each role warns of on this machine (agent.Spec.Doctor), each text once: each
+// checkAdapters reports what the adapter of each choice warns of on this machine (agent.Spec.Doctor), each text once: each
 // is "<what>: <message>". An adapter reads a variable from the environment that ygg was started with, but no credential's.
-func (c *command) checkAdapters(reg agent.Registry, f *schema.Factory, configPath string, report func(level, what, msg string)) {
+func (c *command) checkAdapters(reg agent.Registry, f *schema.Factory, choices []schema.Choice, configPath string, report func(level, what, msg string)) {
 	if c.holder == nil {
 		c.holder = c.newHolder(f)
 	}
@@ -568,8 +568,8 @@ func (c *command) checkAdapters(reg agent.Registry, f *schema.Factory, configPat
 		return value
 	}}
 	var seen []string
-	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
-		spec, ok := reg.Find(f.Roles[name].Agent)
+	for _, choice := range choices {
+		spec, ok := reg.Find(choice.Agent)
 		if !ok || spec.Doctor == nil {
 			continue
 		}
@@ -591,8 +591,8 @@ func (c *command) checkAdapters(reg agent.Registry, f *schema.Factory, configPat
 // engine answers and is rootless, the devcontainer CLI is the version the factory was tested with,
 // and no container a killed ygg left is still running. It names what it finds and changes nothing: ygg run clean
 // stops it.
-func (c *command) checkSandbox(project string, runs []runcopy.Run, configPath string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
-	c.checkAdapters(adapters.All, f, configPath, report)
+func (c *command) checkSandbox(project string, runs []runcopy.Run, configPath string, f *schema.Factory, choices []schema.Choice, report func(level, what, msg string)) (settled bool) {
+	c.checkAdapters(adapters.All, f, choices, configPath, report)
 	if f.Sandbox == nil {
 		report("WARN", "sandbox", "no sandbox section: leaf commands run on the host, and checkpoints aren't scanned for secrets (only scripted roles can run)")
 		return true // no container of a bump can hold a product
@@ -609,7 +609,7 @@ func (c *command) checkSandbox(project string, runs []runcopy.Run, configPath st
 	} else {
 		report("OK", "devcontainer", "CLI "+v)
 	}
-	c.checkGatewayImage(d, configPath, f, report)
+	c.checkGatewayImage(d, configPath, f, choices, report)
 	// What the engine's labels say is in these lines, so no control character of it is printed.
 	left, _, settled := c.findLeftovers(d, project, runs, f, func(level, what, msg string) { report(level, what, shown(msg)) })
 	for _, l := range left {
@@ -753,25 +753,24 @@ func (c *command) checkTree(root string, report func(level, what, msg string)) {
 	report("OK", "tree", fmt.Sprintf("%s: %d nodes, %d checked out", root, nodes, present))
 }
 
-// checkGraphPrompts reports each prompt of the graph pack that names, in backticks, an input its session does not
+// checkGraph reports what checkGraphChoices does of the graph pack, or that a pin of the project refuses it, and each prompt of the graph pack that names, in backticks, an input its session does not
 // declare (ruling R66): the prompts of the pack, and the implementer prompts of the realms of the store, which
 // the pack's loops with no prompt of their own take. A run would refuse the same graph at its start.
-func checkGraphPrompts(f *schema.Factory, pack *realm.Realm, report func(level, what, msg string)) {
+func checkGraph(configPath string, f *schema.Factory, pins *schema.Umbrella, project string, pack *realm.Realm, report func(level, what, msg string)) {
 	g, err := schema.LoadGraph(filepath.Join(pack.Dir, pack.Pack.Graph))
 	if err != nil {
 		report("ERROR", "graphs", pack.Name+": "+err.Error())
 		return
 	}
+	if err := run.CheckPackPin(pins, project, pack); err == nil {
+		checkGraphChoices(configPath, f, pack.Name, g, report)
+	} else if pins.Graph != "" && pins.Graph != pack.Name {
+		report("SKIP", "graphs", pack.Name+": a run of it is refused: "+err.Error()) // as for the other packs of any store
+	} else {
+		report("WARN", "graphs", pack.Name+": a run of it is refused: "+err.Error())
+	}
 	if err := g.CheckPrompts(pack.Dir); err != nil {
 		report("ERROR", "graphs", pack.Name+": "+err.Error())
-	}
-	// A role that declares screens needs an adapter that reads images: a run with a user interface is refused without one.
-	for _, role := range engine.ScreenRoles(g) {
-		cfg := f.Roles[role]
-		if cfg.Agent != "" && readsNoImages(f, role) {
-			report("WARN", "graphs", fmt.Sprintf("%s: the role %s (model %s) declares the input screens, and its adapter %s reads no images, so a run with a user interface is refused; "+
-				"give the role a model that reads images", pack.Name, role, cfg.Model, cfg.Agent))
-		}
 	}
 	// A store that cannot be read, a realm that does not load, and a config with no realms section are reported by
 	// checkRealms, so this walk leaves them out rather than report them twice.

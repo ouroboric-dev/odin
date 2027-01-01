@@ -132,6 +132,29 @@ func TestGradeGradesADoneRunAndPrintsTheScore(t *testing.T) {
 	}
 }
 
+// A grade after the model was changed in the config says nothing new of who did the steps.
+// serial: uses a helper that changes the process environment or a package variable.
+func TestGradeKeepsWhoDidTheSteps(t *testing.T) {
+	dir, config, id, _ := gradedRun(t, true)
+	engineStub(t, tasktest.Results(nil), "[]")
+	was, err := run.LoadState(run.Dir(dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, config, strings.Replace(read(t, config), "model: none", "model: next-one", 1))
+	if code, out, errOut := ygg(t, "run", "grade", id, "--project", dir); code != ExitDone {
+		t.Fatalf("grade: exit %d\n%s%s", code, out, errOut)
+	}
+	is, err := run.LoadState(run.Dir(dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is.Steps["a"].Model != "none" || is.Roles["planner"].Model != "none" || is.ConfigSHA256 != was.ConfigSHA256 {
+		t.Errorf("run.json says %+v, %+v and the config %s, want what it said before: %+v, %+v, %s",
+			is.Steps, is.Roles, is.ConfigSHA256, was.Steps, was.Roles, was.ConfigSHA256)
+	}
+}
+
 // serial: uses a helper that changes the process environment or a package variable.
 func TestGradeRefusesWithExitTwoAndBuildsNothing(t *testing.T) {
 	dir, _, id, tk := gradedRun(t, true)

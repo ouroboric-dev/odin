@@ -30,7 +30,7 @@ func Store(cfg *schema.Factory) (*schema.GraphStore, error) {
 	}
 	if cfg.Graphs != nil {
 		s.GraphsDir = cfg.Graphs.Dir
-		packs, err := listPacks(cfg.Graphs.Dir)
+		packs, err := listPacks(cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -52,8 +52,9 @@ func Store(cfg *schema.Factory) (*schema.GraphStore, error) {
 }
 
 // listPacks reads the folders of graphs.dir by the rule of checkGraphs in `ygg doctor` (internal/cli), in the order
-// of the folder's names.
-func listPacks(graphsDir string) ([]schema.GraphStorePack, error) {
+// of the folder's names, each with who does the steps of its graph.
+func listPacks(cfg *schema.Factory) ([]schema.GraphStorePack, error) {
+	graphsDir := cfg.Graphs.Dir
 	entries, err := os.ReadDir(graphsDir)
 	if err != nil {
 		return nil, err
@@ -74,7 +75,11 @@ func listPacks(graphsDir string) ([]schema.GraphStorePack, error) {
 		case r.Pack.Graph == "":
 			// a realm, or a pack with no graph: a run named for it would refuse, and doctor says so
 		default:
-			packs = append(packs, schema.GraphStorePack{Name: r.Name, Version: r.Version, Dir: r.Dir})
+			p := schema.GraphStorePack{Name: r.Name, Version: r.Version, Dir: r.Dir}
+			if g, err := schema.LoadGraph(filepath.Join(r.Dir, r.Pack.Graph)); err == nil { // else the view of the pack says why
+				p.Steps = run.StepChoices(cfg, r.Name, g)
+			}
+			packs = append(packs, p)
 		}
 	}
 	return packs, nil
