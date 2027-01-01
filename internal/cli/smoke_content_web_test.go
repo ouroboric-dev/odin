@@ -10,14 +10,15 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/scripted"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 )
 
 // hostRunner stands in for the sandbox of a scripted session: it runs the script's commands, which are this repo's
-// own, in dir on this machine, and installs packages without their install scripts.
-type hostRunner struct{ dir string }
+// own, in dir on this machine with the PATH path, and installs packages without their install scripts.
+type hostRunner struct{ dir, path string }
 
 func (h hostRunner) Run(ctx context.Context, c gungnir.Cmd) (gungnir.ExecResult, error) {
-	cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
+	cmd := exec.CommandContext(ctx, "env", append([]string{"PATH=" + h.path}, c.Argv...)...) // env looks the program up on that PATH
 	cmd.Dir, cmd.Stdout, cmd.Stderr = h.dir, c.Stdout, c.Stderr
 	cmd.Env = append(os.Environ(), "npm_config_ignore_scripts=true")
 	err := cmd.Run()
@@ -28,10 +29,10 @@ func (h hostRunner) Run(ctx context.Context, c gungnir.Cmd) (gungnir.ExecResult,
 	return gungnir.ExecResult{}, err
 }
 
-// runIn runs a command in dir and fails the test with its output when it fails.
-func runIn(t *testing.T, dir string, argv ...string) {
+// runIn runs a command in dir with the PATH path and fails the test with its output when it fails.
+func runIn(t *testing.T, dir, path string, argv ...string) {
 	t.Helper()
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := exec.Command("env", append([]string{"PATH=" + path}, argv...)...)
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("%v: %v\n%s", argv, err, out)
@@ -59,10 +60,12 @@ func TestTheContentSmokeWebWritesHoldOnTheWebTemplate(t *testing.T) {
 func webWritesHold(t *testing.T, script string) {
 	t.Helper()
 	realm := copyBesideOdin(t, t.TempDir(), "midgard-react")
-	for _, tool := range []string{"node", "npm"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("%s is not installed: the web template cannot be checked", tool)
-		}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed: the web template cannot be checked")
+	}
+	path, ok := programtest.With(t, "npm") // the real one: it installs the template's packages and runs its checks
+	if !ok {
+		t.Skip("npm is not installed: the web template cannot be checked")
 	}
 	leaf := filepath.Join(realm, "templates", "web")
 	agent, err := scripted.Load(script)
@@ -71,7 +74,7 @@ func webWritesHold(t *testing.T, script string) {
 	}
 	logs := t.TempDir()
 	if _, err := agent.Run(context.Background(), gungnir.Task{Node: "version-t002-implement", Attempt: 1, Workdir: leaf,
-		Sandbox: hostRunner{leaf}, TranscriptDir: logs}); err != nil {
+		Sandbox: hostRunner{leaf, path}, TranscriptDir: logs}); err != nil {
 		names, _ := filepath.Glob(filepath.Join(logs, "*.log"))
 		for _, name := range names {
 			b, _ := os.ReadFile(name)
@@ -80,7 +83,7 @@ func webWritesHold(t *testing.T, script string) {
 		t.Fatalf("the script's writes: %v", err)
 	}
 	for _, name := range []string{"typecheck", "lint", "test"} {
-		t.Run(name, func(t *testing.T) { runIn(t, leaf, "npm", "run", name) })
+		t.Run(name, func(t *testing.T) { runIn(t, leaf, path, "npm", "run", name) })
 	}
 	t.Run("boundaries", func(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(leaf, "screen-model.md")); errors.Is(err, os.ErrNotExist) {
@@ -99,9 +102,9 @@ func webWritesHold(t *testing.T, script string) {
 				t.Fatal(err)
 			}
 		}
-		runIn(t, checker, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+		runIn(t, checker, path, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
 		if !t.Failed() {
-			runIn(t, leaf, "node", filepath.Join(checker, "check.mjs"))
+			runIn(t, leaf, path, "node", filepath.Join(checker, "check.mjs"))
 		}
 	})
 }
