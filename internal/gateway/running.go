@@ -14,6 +14,8 @@ import (
 type Try interface {
 	// Gateway is what the session is given.
 	Gateway() *gungnir.SessionGateway
+	// Signed is closed when an answer to it held signed reasoning that its program would not send back.
+	Signed() <-chan struct{}
 	// Finish ends the try and returns what the gateway said of it.
 	Finish(ctx context.Context) Report
 }
@@ -81,7 +83,9 @@ func (Podman) Open(ctx context.Context, engine string, cfg sandbox.Config, dir s
 	}
 	out := make([]Running, len(all))
 	for i, g := range all {
-		out[i] = running{g}
+		if g != nil {
+			out[i] = running{g}
+		}
 	}
 	return out, nil
 }

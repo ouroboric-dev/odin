@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -122,5 +124,37 @@ func TestAUsedUpQuotaPausesTheRunAndAResumeStartsTheNodeAgain(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.RepoDir("repos/app"), "half.txt")); err == nil {
 		t.Error("what the paused session wrote is still in the leaf; the node must start from the checkpoint")
+	}
+}
+
+// Each new try is a line on the terminal, at every endpoint: a person who waits sees why nothing happens. It names the
+// step, the reason and the wait, and no address.
+func TestARetryIsSaidOnTheTerminal(t *testing.T) {
+	t.Parallel()
+	const at = "http://192.0.2.7:8080/v1"
+	script := "steps:\n  a:\n    - { error: \"dial 192.0.2.7:8080 from 192.0.2.7\\n\\e[2Jrefused\", kind: transient }\n    - { error: down., kind: transient }\n" + goodStep
+	for _, endpoint := range []string{""} {
+		t.Run("at "+endpoint, func(t *testing.T) {
+			t.Parallel()
+			r := startWith(t, setup{nodes: oneNode, script: script, hooks: hooks(&waits{})})
+			r.Setup.Steps[0].Endpoint = endpoint
+			r.Setup.Config.Endpoints = map[string]schema.Endpoint{endpoint: {URL: at}}
+			var said []string
+			r.Say = func(line string) { said = append(said, line) }
+			if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
+				t.Fatalf("Advance() = %+v, %v; want done after two retries", out, err)
+			}
+			from := "dial [the address of " + endpoint + "] from [the address of " + endpoint + "]"
+			if endpoint == "" {
+				from = "dial 192.0.2.7:8080 from 192.0.2.7" // of no endpoint: nothing knows it for one
+			}
+			want := []string{
+				"the session a failed for a reason that is not the agent's: " + from + " [2Jrefused. ygg tries it again in 1s",
+				"the session a failed for a reason that is not the agent's: down. ygg tries it again in 2s",
+			}
+			if !slices.Equal(said, want) {
+				t.Errorf("said\n%q, want\n%q", said, want)
+			}
+		})
 	}
 }

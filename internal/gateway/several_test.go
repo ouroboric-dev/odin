@@ -206,6 +206,60 @@ func TestOneOfSeveralThatDoesNotStart(t *testing.T) {
 	}
 }
 
+// An endpoint that the others can do without is left out with whatever it has, and they go on.
+func TestTheOthersDoWithoutOne(t *testing.T) {
+	t.Parallel()
+	for what, c := range map[string]struct {
+		change func(w *world, at []Endpoint)
+		says   string
+		asked  bool // the engine was asked for its gateway
+	}{
+		"a credential": {func(_ *world, at []Endpoint) {
+			at[1].Token = func(context.Context) (string, error) { return "", errors.New("made up: locked") }
+		}, "made up: locked", false},
+		"a gateway": {func(w *world, _ []Endpoint) {
+			w.starter = func(n int) error {
+				if n > 1 && n < 5 { // the three tries of the second
+					return errors.New("made-up engine failure")
+				}
+				return nil
+			}
+		}, "the gateway of openrouter ended 3 times", true},
+	} {
+		w, at, why := newWorld(), three(), ""
+		c.change(w, at)
+		at[1].Without = func(err error) { why = err.Error() }
+		all, err := Open(t.Context(), w.options().Options, at...)
+		if err != nil || len(all) != 3 || all[0] == nil || all[1] != nil || all[2] == nil {
+			t.Fatalf("%s: Open() = %v, %v", what, all, err)
+		}
+		if !strings.Contains(why, c.says) || strings.Contains(why, "ygg ") || strings.Contains(why, "fault") || (len(w.starts) > 2) != c.asked {
+			t.Errorf("%s: it is left out for %q, after %d starts", what, why, len(w.starts))
+		}
+		if len(w.running) != 2 || w.count("network rm") != 0 {
+			t.Errorf("%s: %v run, after %q", what, w.running, w.calls())
+		}
+		if _, err := all[2].Begin(t.Context(), "pi", []string{"glimmer"}); err != nil {
+			t.Errorf("%s: a session at another: %v", what, err)
+		}
+		if err := CloseAll([]*Gateway{all[0], all[2]}); err != nil || len(w.running) != 0 || len(w.networks) != 0 {
+			t.Errorf("%s: left %v and %v, %v", what, w.running, w.networks, err)
+		}
+	}
+	// With none left there is nothing to make, and an interrupt leaves nothing out.
+	w, at := newWorld(), three()[:1]
+	at[0].Token = func(context.Context) (string, error) { return "short", nil }
+	at[0].Without = func(error) {}
+	if all, err := Open(t.Context(), w.options().Options, at...); err != nil || len(all) != 1 || all[0] != nil || w.count("network create") != 0 {
+		t.Errorf("Open() = %v, %v after %q", all, err, w.calls())
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	at[0].Token = func(context.Context) (string, error) { cancel(); return "", ctx.Err() }
+	if _, err := Open(ctx, w.options().Options, at...); !errors.Is(err, context.Canceled) {
+		t.Errorf("an interrupted Open() = %v", err)
+	}
+}
+
 // A look at the network waits for a start that is under way: the engine can show the container before ygg has its name.
 func TestALookWaitsForAStart(t *testing.T) {
 	t.Parallel()

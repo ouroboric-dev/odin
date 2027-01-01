@@ -63,6 +63,9 @@ type Endpoint struct {
 	// Token runs the credential's command, or is nil for an endpoint that needs none. It is called once, after the core
 	// limit is 0.
 	Token func(context.Context) (string, error)
+	// Without, when set, says that the others do without this one: it is told why the endpoint could not be opened, and Open
+	// then gives nil in its place.
+	Without func(error)
 }
 
 // Options are what the gateways of a run have in common.
@@ -181,6 +184,7 @@ type Gateway struct {
 	stuck     map[string]*process // whose containers could not be removed, by name
 	asked     smallLine           // the small request that was asked for
 	answer    chan *Small         // and where its answer goes; nil when none is
+	confirms  []Small             // its own requests after a 401 that no session's report has yet, one a minute at most
 
 	slots  chan struct{} // one for each live session
 	asking chan struct{} // one small request at a time
@@ -244,41 +248,72 @@ func Open(ctx context.Context, o Options, at ...Endpoint) ([]*Gateway, error) {
 	if err := removeLeft(ctx, o); err != nil {
 		return nil, fmt.Errorf("removing what is left of the run's gateways: %w", err)
 	}
+	// without leaves out the gateway i, when the others can do without it.
+	without := func(i int, why error) bool {
+		if all[i].at.Without == nil || ctx.Err() != nil {
+			return false
+		}
+		if lost := (*givenUpError)(nil); errors.As(why, &lost) { // what to do is for a run that stops
+			why = errors.New(lost.what)
+		}
+		all[i].at.Without(why)
+		all[i] = nil
+		return true
+	}
 	tokens := make([]string, len(all)) // "" for none
 	for i, g := range all {
 		var err error
-		if tokens[i], err = g.at.token(ctx); err != nil {
+		if tokens[i], err = g.at.token(ctx); err != nil && !without(i, err) {
 			return nil, err
 		}
 	}
-	for _, g := range all {
-		if g.where.socket {
+	for i, g := range all {
+		if g == nil || g.where.socket {
 			continue
 		}
 		var err error
 		if g.addresses, err = o.lookUp(ctx, g.at.Name, g.where.name, ""); err != nil {
 			o.sayDetail(err)
-			return nil, err
+			if !without(i, err) {
+				return nil, err
+			}
 		}
+	}
+	if len(started(all)) == 0 {
+		return all, nil
 	}
 	log, err := openLog(o.Log, o.now, tokens)
 	if err != nil {
 		return nil, err
 	}
-	network, err := makeNetwork(ctx, o, log, len(all))
+	network, err := makeNetwork(ctx, o, log, len(started(all)))
 	if err != nil {
 		return nil, err
 	}
-	for _, g := range all {
+	for _, g := range started(all) {
 		g.network, g.log = network, log.of(g.at.Name)
 		g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx)) // the gateway lives as long as the run, not as ctx
 	}
 	for i, g := range all {
+		if g == nil {
+			continue
+		}
 		if err := g.run(ctx, tokens[i]); err != nil {
-			return nil, errors.Join(err, CloseAll(all))
+			open := started(all) // with this one, whose container may be there
+			if !without(i, err) {
+				return nil, errors.Join(err, CloseAll(open))
+			}
+			if err := g.Close(); err != nil {
+				return nil, errors.Join(fmt.Errorf("endpoints.%s: closing what was opened: %w", g.at.Name, err), CloseAll(started(all)))
+			}
 		}
 	}
 	return all, nil
+}
+
+// started is all without those that were left out.
+func started(all []*Gateway) []*Gateway {
+	return slices.DeleteFunc(slices.Clone(all), func(g *Gateway) bool { return g == nil })
 }
 
 // CloseAll closes the gateways side by side, so that one whose engine or client hangs holds up no other.
@@ -538,7 +573,11 @@ type Session struct {
 	ended              chan *Ended
 	unauthorized, over atomic.Bool
 	seen               Report // what the lines said of it, under g.mu
+	signed             chan struct{}
 }
+
+// Signed is closed when an answer to the session held signed reasoning that its program would not send back (R19).
+func (s *Session) Signed() <-chan struct{} { return s.signed }
 
 // Begin gives a session a name and a placeholder of its own, tells the gateway, and returns once the gateway accepts
 // the placeholder. The session starts after that, and End follows it whatever way it ends. With Sessions of them live it
@@ -563,7 +602,7 @@ func (g *Gateway) Begin(ctx context.Context, program string, models []string) (*
 		return nil, fmt.Errorf("the gateway did not begin the session: %w", ctx.Err())
 	}
 	s := &Session{g: g, placeholder: base64.RawURLEncoding.EncodeToString(random[:]), program: program,
-		models: slices.Clone(models), begun: make(chan struct{}), ended: make(chan *Ended, 1)}
+		models: slices.Clone(models), begun: make(chan struct{}), ended: make(chan *Ended, 1), signed: make(chan struct{})}
 	g.log.secret(s.placeholder)
 	if err := g.add(s); err != nil {
 		<-g.slots
@@ -621,7 +660,8 @@ func (g *Gateway) serves(program string) bool {
 
 // Small has the gateway send one small request of its own (change model-endpoints, R20): model is its name at the
 // endpoint, and effort the config's word, "" for none. It can take five minutes, since a server may load the model first.
-// The error is that of a gateway that gave no answer; what the endpoint said is in Small.
+// The error is that of a gateway that gave no answer; what the endpoint said is in Small. A gateway that ends meanwhile is
+// started again, and asked again.
 func (g *Gateway) Small(ctx context.Context, program, model, effort string) (*Small, error) {
 	if effort == "off" {
 		effort = "none" // as the server gets it
@@ -637,28 +677,36 @@ func (g *Gateway) Small(ctx context.Context, program, model, effort string) (*Sm
 	}
 	answer, line := make(chan *Small, 1), smallLine{Model: model, Program: program, Effort: effort}
 	expect := func(c chan *Small) { g.mu.Lock(); defer g.mu.Unlock(); g.asked, g.answer = line, c }
-	expect(answer)
 	defer expect(nil)
 	g.in.Lock()
+	expect(answer) // from here on a gateway that is started again is asked too (spawn)
 	gen := g.gen
 	g.send(gen, command{Small: &line})
 	g.in.Unlock()
 	limit := time.NewTimer(g.o.smallWait)
 	defer limit.Stop()
 	var why error
-	select {
-	case a := <-answer:
-		return a, nil
-	case <-g.givenUp:
-		why = g.lost
-	case <-gen.gone:
-		why = gen.why
-	case <-g.stop:
-		why = errClosed
-	case <-limit.C:
-		why = fmt.Errorf("the gateway did not answer for the small request within %s", g.o.smallWait)
-	case <-ctx.Done():
-		why = fmt.Errorf("waiting for the small request: %w", ctx.Err())
+	for why == nil {
+		select {
+		case a := <-answer:
+			return a, nil
+		case <-g.givenUp:
+			why = g.lost
+		case <-g.stop:
+			why = errClosed
+		case <-limit.C:
+			g.mu.Lock()
+			now := g.gen
+			g.mu.Unlock()
+			if now != gen || !g.up() { // a restart has a limit of its own, and the next gateway has all the time again
+				gen = now
+				limit.Reset(g.o.smallWait)
+				continue
+			}
+			why = fmt.Errorf("the gateway did not answer for the small request within %s", g.o.smallWait)
+		case <-ctx.Done():
+			why = fmt.Errorf("waiting for the small request: %w", ctx.Err())
+		}
 	}
 	select {
 	case a := <-answer: // it came at the same moment
@@ -710,7 +758,7 @@ func (s *Session) Gateway() *gungnir.SessionGateway {
 
 // End takes the session's placeholder and returns the gateway's report. It waits 10 seconds for it, and 20 for a
 // session that had a 401, since the gateway then asks the provider about the token first (R9, R12). The report says
-// nothing of a connection that broke: a "cut" is seen through Observe alone.
+// nothing of a connection that broke at claude: that "cut" is in the Report of Finish.
 func (s *Session) End(ctx context.Context) (*Ended, error) {
 	if !s.over.CompareAndSwap(false, true) {
 		return nil, errors.New("the session was ended before")
@@ -817,7 +865,9 @@ func (g *Gateway) Rejected() <-chan struct{} { return g.rejected }
 // Report is all that the gateway said of one session, which is what it is judged by (R19).
 type Report struct {
 	Ended       *Ended   // the gateway's own report; nil when none came
-	Last        *Answer  // the last answer: of Ended, and of the lines when there is no report
+	Last        *Answer  // the last answer: of Ended, and of the lines when there is no report; none that a session left before it came
+	Sent        []Sent   // each request that was sent, at an endpoint that is not claude, also before a restart
+	Confirms    []Small  // the gateway's own requests after a 401: the first session that finishes after one has it
 	Refused     []Answer // the refusals of the session's requests
 	CountFailed []Answer // the requests to count tokens that the provider did not answer well
 	// The refusals and failed counts past the 200 of each that are kept.
@@ -827,10 +877,57 @@ type Report struct {
 	Stranger                     bool  // a request with no live placeholder came while the session ran
 	Signed                       bool  // an answer held signed reasoning that its program does not send back
 	Rejected                     bool  // the token was rejected
+	Left                         bool  // a request had no answer when the session left it, and no other one was answered after. Never at claude
 	NoReport                     bool  // the gateway lives, and its report did not come in time
 	Gone                         error // why the gateway ended or does not know the session
 	Died                         error // the gateway ended while the session ran, and no later answer followed
 }
+
+// Sent is a request that was sent. Past the first 200 of a session it is the sum of N of them, with one status and with
+// the same figures known: then its Status, Size and Spent alone are set.
+type Sent struct {
+	Answer
+	N int
+}
+
+// addSent adds a to all, so that no request is lost and all has a bound.
+func addSent(all []Sent, a Answer) []Sent {
+	if len(all) < reportKept {
+		return append(all, Sent{a, 1})
+	}
+	var spent Spent // of its own, since a sum is added to
+	if a.Spent != nil {
+		if t := a.Spent.Tokens; t != nil {
+			spent.Tokens = new(*t)
+		}
+		if c := a.Spent.Cost; c != nil {
+			spent.Cost = new(*c)
+		}
+	}
+	for i := range all[reportKept:] {
+		sum := &all[reportKept+i]
+		if sum.Status != a.Status || (sum.Spent.Tokens == nil) != (spent.Tokens == nil) || (sum.Spent.Cost == nil) != (spent.Cost == nil) {
+			continue
+		}
+		sum.N++
+		sum.Size += a.Size
+		if t := spent.Tokens; t != nil {
+			sum.Spent.Tokens.Input += t.Input
+			sum.Spent.Tokens.Cached += t.Cached
+			sum.Spent.Tokens.CacheWrite += t.CacheWrite
+			sum.Spent.Tokens.Output += t.Output
+		}
+		if c := spent.Cost; c != nil {
+			*sum.Spent.Cost += *c
+		}
+		return all
+	}
+	return append(all, Sent{Answer{Status: a.Status, Size: a.Size, Spent: &spent}, 1})
+}
+
+// left says of an answered line that its session went away before an answer came: at an endpoint that is not claude, the
+// program then reports what it sent, and no status.
+func (a *Answer) left() bool { return a.Size > 0 && a.Status == 0 }
 
 // The paths that are never the last answer of a session (R19).
 const (
@@ -855,10 +952,21 @@ func (g *Gateway) keep(l Line) {
 		return
 	}
 	if l.Signed != nil {
-		g.of(l.Signed.Name, func(s *Session) { s.seen.Signed = true })
+		g.of(l.Signed.Name, func(s *Session) {
+			if !s.seen.Signed { // a gateway that was started again can say it once more
+				close(s.signed)
+			}
+			s.seen.Signed = true
+		})
 		return
 	}
 	g.log.line(l)
+	if l.Small != nil && l.Small.Confirms {
+		g.mu.Lock()
+		g.confirms = append(g.confirms, *l.Small)
+		g.mu.Unlock()
+		return
+	}
 	a, refused, cut := l.Answered, false, false
 	switch {
 	case l.Refused != nil:
@@ -882,8 +990,15 @@ func (g *Gateway) keep(l Line) {
 		return
 	}
 	s.seen.Asked = true
+	if a.Size > 0 { // it was sent, and the endpoint is not claude
+		s.seen.Sent = addSent(s.seen.Sent, *a)
+	}
 	if refused {
 		s.seen.Refused, s.seen.RefusedLeft = bounded(s.seen.Refused, s.seen.RefusedLeft, *a)
+	}
+	if !refused && !cut && a.left() {
+		s.seen.Left = true
+		return
 	}
 	if a.Path == countPath {
 		if !refused && !cut && a.Status >= 400 {
@@ -893,9 +1008,10 @@ func (g *Gateway) keep(l Line) {
 	}
 	if !cut {
 		s.seen.Died = nil // the session went on after the gateway ended
+		s.seen.Left = false
 	}
 	s.seen.Cut = cut
-	if !cut {
+	if !cut || a.Size > 0 { // a cut with a size says what the provider answered
 		last := *a
 		s.seen.Last = &last
 	}
@@ -907,6 +1023,7 @@ func (s *Session) Finish(ctx context.Context) Report {
 	ended, err := s.End(ctx)
 	g.mu.Lock()
 	r, restarted := s.seen, s.restarted
+	r.Confirms, g.confirms = g.confirms, nil
 	g.mu.Unlock()
 	select {
 	case <-g.rejected:
@@ -923,8 +1040,11 @@ func (s *Session) Finish(ctx context.Context) Report {
 	default:
 		r.Ended = ended
 		// A gateway that was started again knows no answer of the one before it.
-		if ended.Last != nil || !restarted {
-			r.Last = ended.Last
+		switch last := ended.Last; {
+		case last == nil && !restarted:
+			r.Last = nil
+		case last != nil && !(last.left() && !last.Cut):
+			r.Last = last
 		}
 		for _, c := range ended.Counts {
 			r.Asked = r.Asked || c.Path != helloPath

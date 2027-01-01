@@ -70,6 +70,11 @@ func (st Step) change(key, cfgPath, graph string) string {
 	return fmt.Sprintf("change roles.%s.%s in %s", st.Role, key, cfgPath)
 }
 
+// Change is what a message says to change for another key of the choice of st, such as model.
+func (s *Setup) Change(st Step, key string) string {
+	return st.change(key, s.ConfigPath, s.graphName())
+}
+
 // byEntry says that the config's entry for the role chose.
 func (st Step) byEntry() bool { return st.Graph == "" && !st.Replaced }
 

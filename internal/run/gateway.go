@@ -31,6 +31,8 @@ type Gateway interface {
 	// Begin starts one try of the session key, which is of step, at the gateway of the step's endpoint. It returns nil and
 	// no error for a step that needs no gateway.
 	Begin(ctx context.Context, key, step string) (GatewaySession, error)
+	// Small has the gateway of the step's endpoint send one small request of its own, for what the sessions of step ask for.
+	Small(ctx context.Context, step string) (*gateway.Small, error)
 	// Rejected is closed when an endpoint has rejected its credential, and RejectedAt is then the endpoint.
 	Rejected() <-chan struct{}
 	RejectedAt() string
@@ -61,12 +63,40 @@ func gatewayModels(st Step) ([]string, error) {
 // it kept.
 func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	s.needsGateway = len(s.Endpoints()) > 0
-	if !s.needsGateway {
-		return nil
-	}
 	if err := checkReached(s.gateways, s.Steps); err != nil {
 		return err
 	}
+	needed, spare := s.toOpen()
+	for _, name := range slices.Concat(needed, spare) {
+		if s.Config.Endpoints[name].OnThisMachine() {
+			if err := relay.Check(runtimeFolder(), aRunID); err != nil {
+				if slices.Contains(needed, name) {
+					return fmt.Errorf("endpoints.%s: %w", name, err)
+				}
+				s.without(name, err)
+			}
+		}
+	}
+	if needed, spare = s.toOpen(); len(needed)+len(spare) == 0 {
+		return nil
+	}
+	if err := s.checkEngine(ctx, resumed); err != nil {
+		if len(needed) > 0 || ctx.Err() != nil {
+			return err
+		}
+		for _, name := range spare {
+			s.without(name, err)
+		}
+		return nil
+	}
+	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
+		return fmt.Errorf("the core limit cannot be set to 0, so no token is asked for: %w", err)
+	}
+	return nil
+}
+
+// checkEngine is the part of checkGateway that is no endpoint's own.
+func (s *Setup) checkEngine(ctx context.Context, resumed bool) error {
 	if s.Sandbox == nil {
 		return errors.New("a role needs the gateway, and the config has no sandbox section")
 	}
@@ -88,22 +118,12 @@ func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 			return u.names(err)
 		}
 	}
-	for _, name := range s.Endpoints() {
-		if s.Config.Endpoints[name].OnThisMachine() {
-			if err := relay.Check(runtimeFolder(), aRunID); err != nil {
-				return fmt.Errorf("endpoints.%s: %w", name, err)
-			}
-		}
-	}
 	has, err := s.gateways.HasImage(ctx, s.Sandbox.Engine, s.Sandbox.Config)
 	if err != nil {
 		return fmt.Errorf("cannot tell whether the gateway's image %s is there: %w", gleipnir.Image(), err)
 	}
 	if !has {
 		return fmt.Errorf("the gateway's image %s is not there; build it: %s", gleipnir.Image(), s.buildCommand())
-	}
-	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
-		return fmt.Errorf("the core limit cannot be set to 0, so no token is asked for: %w", err)
 	}
 	return nil
 }
@@ -233,25 +253,30 @@ func (r *Run) sessionGateways(ctx context.Context, hosts []string, svcs []gungni
 	}
 	var out []gungnir.Gateway
 	for _, name := range r.gateways.names {
-		if slices.ContainsFunc(s.Steps, func(st Step) bool { return st.Endpoint == name && in(st) }) {
+		if r.gateways.at[name] != nil && slices.ContainsFunc(s.Steps, func(st Step) bool { return st.Endpoint == name && in(st) }) {
 			out = append(out, r.gateways.at[name].Sandbox())
 		}
 	}
 	return out, nil
 }
 
-// openGateways opens a gateway for each endpoint of the run, and first a socket for each that is a server on this machine,
-// so that a socket that cannot be made is refused before a gateway asks for its credential.
+// openGateways opens a gateway for each endpoint of toOpen, and first a socket for each that is a server on this machine,
+// so that a socket that cannot be made is refused before a gateway asks for its credential. It says which spare ones the run
+// goes on without.
 func (r *Run) openGateways(ctx context.Context) (*gateways, error) {
 	s := r.Setup
 	// The run's lock is held, so what is there is of a ygg that is dead.
 	if err := relay.RemoveLeft(runtimeFolder(), r.State.ID); err != nil {
 		return nil, err
 	}
-	g := &gateways{setup: s, names: s.Endpoints(), at: map[string]gateway.Running{}, rejected: make(chan struct{}), closed: make(chan struct{})}
+	needed, spare := s.toOpen()
+	g := &gateways{run: r, setup: s, names: slices.Sorted(slices.Values(slices.Concat(needed, spare))), at: map[string]gateway.Running{}, said: map[string]bool{}, rejected: make(chan struct{}), closed: make(chan struct{})}
 	var at []gateway.Endpoint
 	for _, name := range g.names {
 		e := gateway.Endpoint{Name: name, Config: s.Config.Endpoints[name]}
+		if slices.Contains(spare, name) {
+			e.Without = func(err error) { s.without(name, err) }
+		}
 		if command, variable := credentials.SourceOf(s.Config, name); len(command) > 0 || variable != "" {
 			e.Token = func(ctx context.Context) (string, error) { return s.gatewayToken(ctx, name) }
 		}
@@ -262,10 +287,18 @@ func (r *Run) openGateways(ctx context.Context) (*gateways, error) {
 				g.relays, e.Socket = append(g.relays, socket), socket.Path()
 			}
 		}
+		if err != nil && e.Without != nil {
+			e.Without(err)
+			continue
+		}
 		if err != nil {
 			return nil, errors.Join(fmt.Errorf("endpoints.%s: %w", name, err), g.close())
 		}
 		at = append(at, e)
+	}
+	if len(at) == 0 {
+		g.sayWithout()
+		return g, nil
 	}
 	all, err := s.gateways.Open(ctx, s.Sandbox.Engine, s.Sandbox.Config, filepath.Join(r.Dir, "gateway"), gateway.Options{
 		Run: r.State.ID, Sessions: sessionsAtOnce(s.Graph.All()), Strict: s.Config.Privacy == "strict",
@@ -275,10 +308,54 @@ func (r *Run) openGateways(ctx context.Context) (*gateways, error) {
 		return nil, errors.Join(err, g.close())
 	}
 	for i, one := range all {
-		g.at[at[i].Name] = one
-		go g.watch(one)
+		if one != nil {
+			g.at[at[i].Name] = one
+			go g.watch(one)
+		}
 	}
+	g.sayWithout()
 	return g, nil
+}
+
+// hasWork says whether a step at the endpoint name has work left now: a rejection can have sent the work back to it.
+func (g *gateways) hasWork(name string) bool {
+	done := doneSteps(g.setup.Graph, g.run.State, false)
+	return slices.ContainsFunc(g.setup.Steps, func(st Step) bool { return st.Endpoint == name && !done[st.Name] })
+}
+
+// sayWithout says, once for each, which spare endpoints are not open. Of one whose step has work again it says nothing: the
+// refusal of the step's session does.
+func (g *gateways) sayWithout() {
+	g.saying.Lock()
+	defer g.saying.Unlock()
+	for _, name := range slices.Sorted(maps.Keys(g.setup.unopened)) {
+		if !g.said[name] && !g.hasWork(name) {
+			g.said[name] = true
+			g.run.say(fmt.Sprintf("endpoints.%s is not open: %s. Only steps that are done use it, so the run goes on.", name, strings.TrimSuffix(g.setup.unopened[name].Error(), ".")))
+		}
+	}
+}
+
+// StepsLeft are the steps with work from the run's position on that ask a model at an endpoint.
+func (r *Run) StepsLeft() []Step {
+	left := stepsLeft(r.Setup.Graph, r.State)
+	return slices.DeleteFunc(slices.Clone(r.Setup.Steps), func(st Step) bool { return st.Endpoint == "" || !left[st.Name] })
+}
+
+// BeforeSessions calls do before the first session that this ygg starts, while those beside it wait. Its error is every
+// session's, but for that of an interrupt.
+func (r *Run) BeforeSessions(ctx context.Context, do func() error) error {
+	b := &r.before
+	b.Lock()
+	defer b.Unlock()
+	if !b.done && ctx.Err() == nil {
+		err := do()
+		b.done, b.err = ctx.Err() == nil, err
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return b.err
 }
 
 // SayOnce shows line on the terminal, the first time that it is asked to.
@@ -316,10 +393,14 @@ func (e *GatewayStartError) Unwrap() error { return e.Err }
 
 // gateways are those of a run, by endpoint, with the sockets to the servers of this machine.
 type gateways struct {
+	run    *Run
 	setup  *Setup
-	names  []string // of the endpoints, sorted
+	names  []string // of the endpoints that toOpen gave, sorted
 	at     map[string]gateway.Running
 	relays []*relay.Relay
+
+	saying sync.Mutex      // what follows, and unopened of setup, once the gateways are open
+	said   map[string]bool // the endpoints of which the terminal was told that they are not open
 
 	rejected chan struct{} // closed when one of them says so
 	once     sync.Once
@@ -340,6 +421,9 @@ func (g *gateways) Rejected() <-chan struct{} { return g.rejected }
 // RejectedAt asks the gateways themselves: a session can have the report of its own before watch has seen it.
 func (g *gateways) RejectedAt() string {
 	for _, name := range g.names {
+		if g.at[name] == nil {
+			continue
+		}
 		select {
 		case <-g.at[name].Rejected():
 			return name
@@ -362,22 +446,91 @@ func (g *gateways) Begin(ctx context.Context, _, step string) (GatewaySession, e
 	if !ok { // an error of Odin's own
 		return nil, fmt.Errorf("the graph lacks the step %q", step)
 	}
-	// The run cannot end well without any of them, so it stops here and not where the first step of the lost one begins.
-	for _, name := range g.names {
-		if err := g.at[name].Lost(); err != nil {
-			return nil, err
-		}
+	if err := g.lost(); err != nil {
+		return nil, err
 	}
 	names, err := gatewayModels(st)
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
-	spec, _ := adapters.All.Find(st.Choice.Agent) // a step with an endpoint has an agent that is known
-	try, err := g.at[st.Endpoint].Begin(ctx, spec.Program, names)
+	one, err := g.of(st)
+	if err != nil {
+		return nil, err
+	}
+	try, err := one.Begin(ctx, programOf(st), names)
 	if err != nil {
 		return nil, err
 	}
 	return pathed{try, g.setup.path(st)}, nil
+}
+
+// lost is the error of a gateway that cannot be started again and that a step with work left needs: the run cannot end well
+// without it, so it stops now and not where the first such step begins. It goes on without any other.
+func (g *gateways) lost() error {
+	for _, name := range g.names {
+		if g.at[name] == nil {
+			continue
+		}
+		err := g.at[name].Lost()
+		if err == nil {
+			continue
+		}
+		g.saying.Lock()
+		dropped := g.setup.unopened[name] != nil
+		if !dropped && !g.hasWork(name) {
+			g.setup.without(name, errors.New("its gateway ended and could not be started again"))
+			dropped = true
+		}
+		g.saying.Unlock()
+		if !dropped {
+			return err
+		}
+	}
+	g.sayWithout()
+	return nil
+}
+
+// of is the gateway of a step that has an endpoint.
+func (g *gateways) of(st Step) (gateway.Running, error) {
+	g.saying.Lock()
+	defer g.saying.Unlock()
+	why := g.setup.unopened[st.Endpoint]
+	if one := g.at[st.Endpoint]; one != nil && why == nil {
+		return one, nil
+	}
+	if why == nil {
+		why = errors.New("the choice of the endpoints that this ygg started with does not name it")
+	}
+	return nil, &NotOpenError{fmt.Sprintf("the step %s has work again, and endpoints.%s, where it runs, is not open, since only steps that were done used it: %s. "+
+		"To open it, run: %s. To give the step another place, add --serve <endpoint> to that command",
+		st.Name, st.Endpoint, strings.TrimSuffix(why.Error(), "."), g.run.State.Command("run resume"))}
+}
+
+// NotOpenError is the refusal of a session whose step was done, and its endpoint not opened, when this ygg started.
+type NotOpenError struct{ Msg string }
+
+func (e *NotOpenError) Error() string { return e.Msg }
+
+func (g *gateways) Small(ctx context.Context, step string) (*gateway.Small, error) {
+	st, _ := g.setup.Step(step)
+	names, err := gatewayModels(st)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 { // an error of Odin's own
+		return nil, fmt.Errorf("the step %q asks no model at an endpoint", step)
+	}
+	one, err := g.of(st)
+	if err != nil {
+		return nil, err
+	}
+	return one.Small(ctx, programOf(st), names[0], st.Place.Effort)
+}
+
+// programOf is the program of the sessions of a step that has an endpoint, whose agent is known.
+func programOf(st Step) string {
+	spec, _ := adapters.All.Find(st.Choice.Agent)
+	return spec.Program
 }
 
 // close ends the gateways, and then the sockets that they used.

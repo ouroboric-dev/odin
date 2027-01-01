@@ -13,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/gateway"
+	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -108,6 +109,10 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 					return err
 				}
 			}
+			if r.Say != nil {
+				r.Say(fmt.Sprintf("the session %s failed for a reason that is not the agent's: %s. ygg tries it again in %s",
+					sp.key, strings.TrimSuffix(metrics.Clean(why), "."), wait))
+			}
 			return r.Log(gungnir.Event{Name: gungnir.EventRetry, Node: sp.key, Attempt: r.State.Attempts[sp.key],
 				Note: fmt.Sprintf("try %d failed for a reason that is not the agent's; it runs again in %s: %s", try, wait, why)})
 		}}
@@ -187,7 +192,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			task.Gateway = gs.Gateway()
 		}
 		if r.Gateway != nil { // a rejected token ends every live session, also one of a role that needs no gateway
-			actx, live = untilLost(actx, r.Gateway, sp.step)
+			actx, live = untilLost(actx, r.Gateway, sp.step, gs)
 		}
 		began := time.Now()
 		var res gungnir.Result
@@ -244,8 +249,8 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		}
 		// A session that the operator interrupted is not judged.
 		if gs != nil && ctx.Err() == nil {
-			res, runErr = judge(r, res, runErr, report, atCap, try > r.Setup.Backoff.Retries)
-			gatewayWarnings(r, report, runErr == nil && res.Status != gungnir.StatusFailed)
+			res, runErr = judgeAt(st, r, res, runErr, report, atCap, try > r.Setup.Backoff.Retries)
+			gatewayWarnings(r, st, report, runErr == nil && res.Status != gungnir.StatusFailed)
 		} else if r.Gateway != nil && ctx.Err() == nil {
 			select {
 			case <-r.Gateway.Rejected():

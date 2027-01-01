@@ -501,6 +501,11 @@ func TestStepsLeft(t *testing.T) {
 		if got := slices.Sorted(maps.Keys(stepsLeft(g, st))); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
+		// A task that is taken up again has the walk go back to it, wherever it stands: what comes before the tasks alone is done.
+		again := slices.Sorted(maps.Keys(doneSteps(g, st, true)))
+		if past := c.expanded && c.at > 1; past && !slices.Equal(again, all[3:]) || !past && len(again)+len(c.want) != len(all) {
+			t.Errorf("%s: %v are done for a retry", name, again)
+		}
 	}
 }
 

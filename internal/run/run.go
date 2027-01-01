@@ -73,6 +73,7 @@ type Options struct {
 	// Credentials gives the sessions their credentials, and is the caller's to close; nil is a holder of the run's
 	// own, which reads no environment.
 	Credentials *credentials.Holder
+	again       bool   // a resume: a task is taken up again (OpenForRetry)
 	noSessions  bool   // the run is opened to run no session, so no credential is asked for
 	process     bool   // Graph is a run's process pack, read as a plain folder (realm.LoadPlain)
 	graphRef    string // with process: the library graph that the pack was made from, <library>/<graph>
@@ -142,6 +143,8 @@ type Setup struct {
 	procSHA256   string                                           // a new library run: the hash of its process.json
 	fingerprint  string                                           // a new library run: the fingerprint of its process
 	pinLibs      map[string]string                                // a new library run: the libraries Start pins, at their commits
+	done         map[string]bool                                  // a resume: the steps with no work left
+	unopened     map[string]error                                 // why a spare endpoint is not opened (toOpen)
 	stepsChanged []string                                         // a resume: which steps go on with another agent, model or place, a line each
 	notes        []string                                         // a new run: what Start says on one line each
 	credentials  *credentials.Holder                              // what the agents read their credentials from
@@ -260,11 +263,9 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	for _, st := range s.Steps {
 		s.Agents[st.Name] = st.adapter
 	}
-	s.serve = serveRecord(s.Config, s.ConfigPath, o.Serve)
+	s.serve = was.chose(s.Config, s.ConfigPath, o.Serve)
 	if was != nil {
-		if o.Serve == nil && was.steps != nil {
-			s.serve = was.serve
-		}
+		s.done = doneSteps(s.Graph, o.Resume, o.again)
 		if !o.noSessions {
 			ends, _ := s.endpointRecords(false, was.ends)
 			s.stepsChanged = was.changes(s.Config, s.ConfigPath, s.graphName(), o.Serve, s.stepRecords(), ends)
@@ -402,8 +403,8 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 		}
 		trackers = TrackerOf(s.Config, backlog.MatchKey(ctx, project))
 	}
-	endpoints := s.Endpoints()
-	if err := s.credentials.NeedVariables(ctx, endpoints, trackers...); err != nil {
+	needed, _ := s.toOpen()
+	if err := s.credentials.NeedVariables(ctx, needed, trackers...); err != nil {
 		return refusalBeforeSessions{err}
 	}
 	if o.ReadItem != nil {
@@ -412,10 +413,46 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 			return err
 		}
 	}
-	if err := s.credentials.NeedCommands(ctx, endpoints, trackers...); err != nil {
+	if err := s.credentials.NeedCommands(ctx, needed, trackers...); err != nil {
 		return refusalBeforeSessions{err}
 	}
+	_, spare := s.toOpen()
+	for _, name := range spare {
+		if !s.credentials.AsMade(s.Config, name) { // a process that waited asked with the config of before
+			s.without(name, errors.New("its address, its protocol or its credential's source changed since the run began to wait"))
+			continue
+		}
+		if err := s.credentials.Need(ctx, []string{name}); err != nil {
+			if ctx.Err() != nil {
+				return refusalBeforeSessions{err}
+			}
+			s.without(name, err)
+		}
+	}
 	return nil
+}
+
+// toOpen are the endpoints that this ygg opens, sorted. Those that a step with work left uses are needed: the run is
+// refused, or fails, when one cannot be opened. Those that only done steps use are spare: they are opened, as long as the
+// choice of the run names them, for a rejection that sends the work back, and the run goes on without one that cannot be.
+func (s *Setup) toOpen() (needed, spare []string) {
+	for _, name := range s.Endpoints() {
+		switch uses := func(st Step) bool { return st.Endpoint == name && !s.done[st.Name] }; {
+		case slices.ContainsFunc(s.Steps, uses):
+			needed = append(needed, name)
+		case s.serve.names(name) && s.unopened[name] == nil:
+			spare = append(spare, name)
+		}
+	}
+	return needed, spare
+}
+
+// without keeps why the spare endpoint name is not opened.
+func (s *Setup) without(name string, why error) {
+	if s.unopened == nil {
+		s.unopened = map[string]error{}
+	}
+	s.unopened[name] = why
 }
 
 // Paid says whether the sessions of st cost money by use, so that the dollar caps count them.
@@ -432,17 +469,19 @@ func (s *Setup) Endpoints() []string {
 	return slices.Sorted(maps.Keys(used))
 }
 
-// EndpointsWith are the endpoints that serve the steps of the run when it goes on from st with the config f, sorted: those
-// that it recorded.
+// EndpointsWith are the endpoints that ygg must open when the run goes on from st with the config f, sorted: of those that
+// it recorded, the ones that a step with work left uses. It goes on without any other.
 func (s *Setup) EndpointsWith(f *schema.Factory, cfgPath string, st *State) ([]string, error) {
 	steps, err := choose(f, cfgPath, s.graphName(), s.Graph)
 	if err != nil {
 		return nil, err
 	}
-	if err := placeSteps(f, cfgPath, s.graphName(), nil, goesOnFrom(st, s.Graph, st.CommandProject), steps); err != nil {
+	was := goesOnFrom(st, s.Graph, st.CommandProject)
+	if err := placeSteps(f, cfgPath, s.graphName(), nil, was, steps); err != nil {
 		return nil, err
 	}
-	return (&Setup{Steps: steps}).Endpoints(), nil
+	needed, _ := (&Setup{Steps: steps, done: doneSteps(s.Graph, st, false)}).toOpen()
+	return needed, nil
 }
 
 // TrackerOf is the tracker entry of f whose token a run of the project with key needs: the first that matches, as
@@ -473,7 +512,7 @@ func ReadyCredentials(ctx context.Context, project, id string, goesOn bool, h Ho
 	if s.Outputs == nil || s.Status == StatusDone && !goesOn {
 		return nil, nil // Open refuses it, and it asks for nothing
 	}
-	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, h, opened, false)
+	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, h, opened, false, goesOn)
 	if err != nil {
 		return nil, err
 	}
@@ -1164,6 +1203,11 @@ type Run struct {
 
 	gateways   *gateways // those that this process opened, which Close ends
 	gatewayErr error     // why they could not be opened
+	before     struct {  // BeforeSessions
+		sync.Mutex
+		done bool
+		err  error
+	}
 }
 
 // Nodes returns the nodes the run walks, in order: the graph's, with each foreach node that has been
@@ -1767,6 +1811,19 @@ func (s *Setup) stepRecords() map[string]StepRecord {
 	return out
 }
 
+// chose is what chose the places of the run: --serve (given), else what did when the run started, else the config's serve.
+func (g *goingOn) chose(f *schema.Factory, cfgPath string, given *schema.Serve) *ServeRecord {
+	if g != nil && given == nil && g.steps != nil {
+		return g.serve
+	}
+	return serveRecord(f, cfgPath, given)
+}
+
+// names says whether the choice names the endpoint. One that nobody made leaves each step to the one that serves it.
+func (r *ServeRecord) names(endpoint string) bool {
+	return r == nil || slices.Contains(r.Default, endpoint) || slices.Contains(slices.Collect(maps.Values(r.Steps)), endpoint)
+}
+
 // serveRecord is what run.json keeps of given, which is --serve, or else of the serve of the config.
 func serveRecord(f *schema.Factory, cfgPath string, given *schema.Serve) *ServeRecord {
 	switch {
@@ -1968,7 +2025,7 @@ func CheckCredentials(ctx context.Context, project, id string, goesOn bool, h Ho
 	if err != nil || s.Outputs == nil || s.Status == StatusDone && !goesOn {
 		return nil //nolint:nilerr // Open refuses a run that cannot be read, and a done one asks for nothing
 	}
-	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, h, opened, false)
+	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, h, opened, false, goesOn)
 	var refusal refusalBeforeSessions
 	switch {
 	case errors.As(err, &refusal):
@@ -1979,8 +2036,8 @@ func CheckCredentials(ctx context.Context, project, id string, goesOn bool, h Ho
 	return nil
 }
 
-// prepareResumed is the Prepare of the run whose state is s. It writes nothing.
-func prepareResumed(ctx context.Context, project, dir string, s *State, mode gungnir.Mode, h Hooks, opened openOptions, noSessions bool) (*Setup, error) {
+// prepareResumed is the Prepare of the run whose state is s, one that takes up a task again when goesOn. It writes nothing.
+func prepareResumed(ctx context.Context, project, dir string, s *State, mode gungnir.Mode, h Hooks, opened openOptions, noSessions, goesOn bool) (*Setup, error) {
 	if err := s.checkKept(dir); err != nil {
 		return nil, err
 	}
@@ -1998,7 +2055,7 @@ func prepareResumed(ctx context.Context, project, dir string, s *State, mode gun
 		}
 	}
 	return Prepare(ctx, Options{Project: project, Operator: opened.operator.Project, Config: cmp.Or(opened.config, s.ConfigPath), Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
-		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process, graphRef: record.Graph, localLibs: record.Local, kept: dir,
+		Brief: s.Brief, Mode: mode, Resume: s, again: goesOn, Hooks: h, process: process, graphRef: record.Graph, localLibs: record.Local, kept: dir,
 		Credentials: opened.credentials, noSessions: noSessions, CommandProject: opened.project, serveArg: opened.serve})
 }
 
@@ -2017,7 +2074,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	if mode == "" {
 		mode = s.Mode
 	}
-	setup, err := prepareResumed(ctx, project, dir, s, mode, h, opened, ended || !ready)
+	setup, err := prepareResumed(ctx, project, dir, s, mode, h, opened, ended || !ready, goesOn)
 	if err != nil {
 		return nil, err
 	}

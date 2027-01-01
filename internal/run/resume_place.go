@@ -54,6 +54,23 @@ func stepsLeft(g *schema.Graph, st *State) map[string]bool {
 	return left
 }
 
+// doneSteps are the steps of g with no work from the position of st on. again says that a task is taken up again
+// (OpenForRetry), which one is not known yet: then the nodes of the tasks and all after them have work.
+func doneSteps(g *schema.Graph, st *State, again bool) map[string]bool {
+	if i := slices.IndexFunc(g.Nodes, func(n schema.Node) bool { return st.Expanded[n.ID] }); again && i >= 0 && i < st.Position {
+		back := *st
+		back.Position = i // each node before the first with tasks stands for itself
+		st = &back
+	}
+	left, done := stepsLeft(g, st), map[string]bool{}
+	for _, step := range stepsOf(g) {
+		if !left[step.Name] {
+			done[step.Name] = true
+		}
+	}
+	return done
+}
+
 // settle picks the endpoint of a step of a run that goes on, or says why it has none and what to do. given is --serve. A
 // step that is done keeps its place while that serves it, since a rejection can send the work back to it.
 func (g *goingOn) settle(f *schema.Factory, cfgPath, graph string, given *schema.Serve, st Step) (at, why string) {

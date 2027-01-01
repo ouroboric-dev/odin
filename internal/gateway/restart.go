@@ -38,9 +38,9 @@ type generation struct {
 }
 
 // givenUpError is the message of a run whose gateway cannot be started again.
-type givenUpError struct{ text string }
+type givenUpError struct{ what, toDo string }
 
-func (e *givenUpError) Error() string        { return e.text }
+func (e *givenUpError) Error() string        { return e.what + ". " + e.toDo }
 func (e *givenUpError) Is(target error) bool { return target == ErrGivenUp }
 
 // spawn starts a gateway at address, "" for any, and writes its first lines: the endpoint, its addresses, a begin for each
@@ -78,7 +78,11 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 	}
 	g.mu.Lock()
 	g.gen = gen // before the first write, so that Close finds it
-	addresses := g.addresses
+	addresses, asked := g.addresses, (*smallLine)(nil)
+	if g.answer != nil { // a small request that is waited for
+		line := g.asked
+		asked = &line
+	}
 	var live []*Session
 	for i := 1; i <= g.count; i++ {
 		if s := g.sessions["s"+strconv.Itoa(i)]; s != nil && !s.over.Load() {
@@ -98,6 +102,9 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 		g.send(gen, s.begin())
 	}
 	g.send(gen, command{Beat: true})
+	if asked != nil {
+		g.send(gen, command{Small: asked})
+	}
 	return gen
 }
 
@@ -372,8 +379,8 @@ func (g *Gateway) giveUp(times int, span time.Duration, last string) error {
 	}
 	g.log.gaveUp(times, last)
 	// The command ends the message, with nothing after it: it can end in a path.
-	g.lost = &givenUpError{fmt.Sprintf("the gateway of %s ended %d times in %d %s (last: %s). This is a fault of the factory, "+
-		"and no attempt was spent. %sRun: ygg doctor. Then: %s", g.at.Name, times, minutes, unit, last, held, g.o.Resume)}
+	g.lost = &givenUpError{fmt.Sprintf("the gateway of %s ended %d times in %d %s (last: %s)", g.at.Name, times, minutes, unit, last),
+		fmt.Sprintf("This is a fault of the factory, and no attempt was spent. %sRun: ygg doctor. Then: %s", held, g.o.Resume)}
 	close(g.givenUp)
 	return g.lost
 }
