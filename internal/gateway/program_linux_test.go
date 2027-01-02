@@ -155,6 +155,22 @@ func aServer(t *testing.T) (begin func(*testing.T) (*Session, func(context.Conte
 		}
 }
 
+// recorded waits until the gateway has the lines of n requests: a line can come after its client has the answer, or went.
+func recorded(t *testing.T, s *Session, n int) {
+	t.Helper()
+	got := 0
+	for range 500 {
+		s.g.mu.Lock()
+		got = len(s.seen.Sent)
+		s.g.mu.Unlock()
+		if got >= n {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("the gateway has the lines of %d requests, want %d", got, n)
+}
+
 // A request that its session left before any answer came is sent, and is no answer: what the server said to another one,
 // beside it or before it, stays the last. All of it through the gateway's own program.
 func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
@@ -171,7 +187,6 @@ func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, ask := begin(t)
-			g := s.g
 			sent := 1
 			for _, status := range []int{c.first, c.then} {
 				if status != 0 {
@@ -198,15 +213,7 @@ func TestARequestThatWasLeftIsNoAnswer(t *testing.T) {
 			}
 			leave()
 			<-left
-			for range 500 { // the line of the request that was left can come after its client went
-				g.mu.Lock()
-				n := len(s.seen.Sent)
-				g.mu.Unlock()
-				if n == sent {
-					break
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+			recorded(t, s, sent)
 			r := s.Finish(t.Context())
 			if r.Ended == nil || !r.Asked || len(r.Sent) != sent {
 				t.Fatalf("report %+v; want its end and %d requests sent", r, sent)
@@ -245,6 +252,7 @@ func TestARequestThatIsOpenAtTheEnd(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			recorded(t, s, len(c.first)) // Left is read only for a session that stalled, long after its last answer
 			ctx, kill := context.WithCancel(t.Context())
 			defer kill()
 			left := make(chan error, 1)
@@ -261,15 +269,7 @@ func TestARequestThatIsOpenAtTheEnd(t *testing.T) {
 				}
 			}
 			if c.then != 0 {
-				for range 500 {
-					s.g.mu.Lock()
-					n := len(s.seen.Sent)
-					s.g.mu.Unlock()
-					if n > 0 {
-						break
-					}
-					time.Sleep(10 * time.Millisecond)
-				}
+				recorded(t, s, 1)
 				if err := ask(t.Context(), c.then); err != nil {
 					t.Fatal(err)
 				}
@@ -300,6 +300,7 @@ func TestAServerThatIsGone(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			recorded(t, s, c.good)
 			down(t, c.hangsUp)
 			for range 2 {
 				if err := ask(t.Context(), 502); err != nil { // the gateway's own
