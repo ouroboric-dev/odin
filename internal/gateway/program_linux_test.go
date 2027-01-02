@@ -307,8 +307,20 @@ func TestAServerThatIsGone(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if r := s.Finish(t.Context()); r.Ended == nil || !r.Cut || r.Left || c.good > 0 && (r.Last == nil || r.Last.Status != 200) {
+			r := s.Finish(t.Context())
+			if r.Ended == nil || !r.Cut || r.Left {
 				t.Errorf("%+v", r)
+			}
+			if c.good == 0 {
+				return
+			}
+			// A try that the old connection still took was sent, and is the last answer, with no status. Else the good one is.
+			status, cut := 200, len(r.Sent) > c.good
+			if cut {
+				status = 0
+			}
+			if r.Last == nil || r.Last.Status != status || r.Last.Cut != cut || r.Last.Size == 0 {
+				t.Errorf("the last answer is %+v, want the status %d: %+v", r.Last, status, r)
 			}
 		})
 	}
