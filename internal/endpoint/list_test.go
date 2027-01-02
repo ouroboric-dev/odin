@@ -257,7 +257,7 @@ func TestAnAddressThatARunRefuses(t *testing.T) {
 		if err != nil {
 			t.Skipf("this system has no %s: %v", c.at, err)
 		}
-		s := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		s := &http.Server{ReadHeaderTimeout: 30 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(c.code)
 			_, _ = io.WriteString(w, oneServer)
 		})}
@@ -387,7 +387,11 @@ func TestAListIsBounded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := limits{wait: 500 * time.Millisecond, bytes: 4096}.list(context.Background(), "home", c.e)
+			wait := 30 * time.Second // a slow machine must not end the other cases
+			if c.want == "did not end its answer" {
+				wait = 500 * time.Millisecond
+			}
+			got, err := limits{wait: wait, bytes: 4096}.list(context.Background(), "home", c.e)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("list() = %+v, %v; want a refusal with %q", got, err, c.want)
 			}
